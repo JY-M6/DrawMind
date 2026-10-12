@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import asdict, dataclass
+from typing import Any, Mapping
+
+DEMO_DRAWING_TEXT = """\
+零件号：JX-2024-001
+图纸名称：传动轴组件
+材料：45钢
+尺寸：Ø32×120，M8×1.25，R5，120±0.05 mm
+数量：2
+表面处理：发黑
+技术要求
+1. 未注圆角R2。
+2. 未注公差按GB/T 1804-m执行。
+3. 安装前去除毛刺。
+备注：装配时注意方向标记。
+DWG-2024-001-A
+"""
+
+
+@dataclass
+class OCRBlock:
+    text: str
+    left: float = 0.0
+    top: float = 0.0
+    width: float = 0.0
+    height: float = 0.0
+    confidence: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class OCRProvider:
+    name = "unknown"
+
+    def recognize(
+        self,
+        image_bytes: bytes,
+        filename: str = "",
+        demo_text: str = "",
+    ) -> list[OCRBlock]:
+        raise NotImplementedError
+
+
+class DemoOCRProvider(OCRProvider):
+    """无需云凭证的演示提供方，便于先验证前后端和规则引擎。"""
+
+    name = "demo"
+
+    def recognize(
+        self,
+        image_bytes: bytes,
+        filename: str = "",
+        demo_text: str = "",
+    ) -> list[OCRBlock]:
+        text = (demo_text or DEMO_DRAWING_TEXT).strip()
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        blocks: list[OCRBlock] = []
+        for index, line in enumerate(lines):
+            blocks.append(
+                OCRBlock(
+                    text=line,
+                    left=12.0,
+                    top=float(index * 24),
+                    width=float(max(80, len(line) * 14)),
+                    height=20.0,
+                    confidence=1.0,
+                )
+            )
+        return blocks
+
+
+class HuaweiOCRProvider(OCRProvider):
+    """华为云通用文字识别适配器。
+
+    使用华为云 Python SDK + AK/SK。不同区域的 OCR 产品名和 API
+    版本可能不同，具体以控制台“API参考”页面为准。
+    """
+
+    name = "huaweicloud-ocr"
+
+    def __init__(
+        self,
+        ak: str,
+        sk: str,
+        project_id: str,
+        region: str = "cn-north-4",
+        endpoint: str = "",
+    ) -> None:
+        missing = [
+            key
+            for key, value in {
+                "HUAWEI_AK": ak,
+                "HUAWEI_SK": sk,
+                "HUAWEI_PROJECT_ID": project_id,
+            }.items()
+            if not value
+        ]
+        if missing:
+            raise RuntimeError("缺少华为云配置：" + "、".join(missing))
+
+        self._client = self._build_client(ak, sk, project_id, region, endpoint)
+
+    @staticmethod
+    def _build_client(
+        ak: str,
+        sk: str,
+        project_id: str,
+        region: str,
+        endpoint: str,
+    ) -> Any:
+        try:
+            from huaweicloudsdkcore.auth.credentials import BasicCredentials
+            from huaweicloudsdkocr.v1 import GeneralTextRequestBody
+            from huaweicloudsdkocr.v1 import OcrClient
+            from huaweicloudsdkocr.v1 import RecognizeGeneralTextRequest
+        except ImportError as exc:
+            raise RuntimeError(
+                "未安装华为云 OCR SDK，请执行："
+                "pip install huaweicloudsdkcore huaweicloudsdkocr"
+            ) from exc
+
+        credentials = BasicCredentials(ak, sk, project_id)
+        builder = OcrClient.new_builder().with_credentials(credentials)
+
+        if endpoint:
+            builder = builder.with_endpoint(endpoint)
+        else:
+            try:
+                from huaweicloudsdkocr.v1.region.ocr_region import OcrRegion
+
+                builder = builder.with_region(OcrRegion.value_of(region))
+            except ImportError:
+                from huaweicloudsdkcore.region.region import Region
+
+                builder = builder.with_region(Region.value_of(region))
+
+        return builder.build()
+
+    def recognize(
+        self,
+        image_bytes: bytes,
+        filename: str = "",
+        demo_text: str = "",
+    ) -> list[OCRBlock]:
+        try:
+            from huaweicloudsdkocr.v1 import GeneralTextRequestBody
+            from huaweicloudsdkocr.v1 import RecognizeGeneralTextRequest
+        except ImportError as exc:
+            raise RuntimeError("华为云 OCR SDK 导入失败") from exc
+
+        image_base64 = base64.b64encode(image_bytes).decode("ascii")
+        request = RecognizeGeneralTextRequest()
+        request.body = GeneralTextRequestBody(image=image_base64)
+
+        try:
+            response = self._client.recognize_general_text(request)
+        except Exception as exc:
+            raise RuntimeError(f"华为云 OCR 调用失败：{exc}") from exc
+
+        payload = _to_plain_value(response)
+        blocks = _parse_ocr_payload(payload)
+        if not blocks:
+            raise RuntimeError(
+                "华为云 OCR 已返回，但未解析到 words_result / words_block_list。"
+                "请检查服务区域、接口版本和返回结构。"
+            )
+        return blocks
+
+
+def _to_plain_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {key: _to_plain_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_plain_value(item) for item in value]
+
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        try:
+            return _to_plain_value(to_dict())
+        except Exception:
+            pass
+
+    to_json = getattr(value, "to_json", None)
+    if callable(to_json):
+        try:
+            raw = to_json()
+            return json.loads(raw) if isinstance(raw, str) else _to_plain_value(raw)
+        except Exception:
+            pass
+
+    return str(value)
+
+
+def _find_words_results(value: Any) -> list[dict[str, Any]]:
+    result_keys = ("words_result", "words_block_list")
+    if isinstance(value, dict):
+        for key in result_keys:
+            direct = value.get(key)
+            if isinstance(direct, list):
+                return [item for item in direct if isinstance(item, dict)]
+
+        result = value.get("result")
+        if isinstance(result, dict):
+            for key in result_keys:
+                nested = result.get(key)
+                if isinstance(nested, list):
+                    return [item for item in nested if isinstance(item, dict)]
+
+        for item in value.values():
+            found = _find_words_results(item)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _find_words_results(item)
+            if found:
+                return found
+    return []
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_confidence(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return None
+        value = value[0]
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _location_box(location: Any) -> tuple[float, float, float, float]:
+    if isinstance(location, dict):
+        return (
+            _as_float(location.get("left", location.get("x"))),
+            _as_float(location.get("top", location.get("y"))),
+            _as_float(location.get("width")),
+            _as_float(location.get("height")),
+        )
+
+    if not isinstance(location, (list, tuple)) or not location:
+        return 0.0, 0.0, 0.0, 0.0
+
+    if len(location) >= 4 and all(isinstance(item, (int, float)) for item in location[:4]):
+        x1, y1, x2, y2 = (_as_float(item) for item in location[:4])
+        return min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)
+
+    points = [
+        point
+        for point in location
+        if isinstance(point, (list, tuple)) and len(point) >= 2
+    ]
+    if points:
+        xs = [_as_float(point[0]) for point in points]
+        ys = [_as_float(point[1]) for point in points]
+        return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def _parse_ocr_payload(payload: Any) -> list[OCRBlock]:
+    blocks: list[OCRBlock] = []
+    for item in _find_words_results(payload):
+        text = str(item.get("words") or item.get("text") or "").strip()
+        if not text:
+            continue
+
+        left, top, width, height = _location_box(item.get("location"))
+        blocks.append(
+            OCRBlock(
+                text=text,
+                left=left,
+                top=top,
+                width=width,
+                height=height,
+                confidence=_as_confidence(item.get("confidence")),
+            )
+        )
+    return blocks
+
+
+def build_ocr_provider(config: Mapping[str, Any]) -> OCRProvider:
+    mode = str(config.get("HUAWEI_MODE", "demo")).strip().lower()
+    if mode in {"demo", "mock", "offline"}:
+        return DemoOCRProvider()
+    if mode in {"sdk", "huawei", "huaweicloud", "cloud"}:
+        return HuaweiOCRProvider(
+            ak=str(config.get("HUAWEI_AK", "")),
+            sk=str(config.get("HUAWEI_SK", "")),
+            project_id=str(config.get("HUAWEI_PROJECT_ID", "")),
+            region=str(config.get("HUAWEI_REGION", "cn-north-4")),
+            endpoint=str(config.get("HUAWEI_OCR_ENDPOINT", "")),
+        )
+    raise RuntimeError(f"不支持的 HUAWEI_MODE：{mode}")
+
+
+
+

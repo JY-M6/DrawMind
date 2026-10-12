@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1f3a">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1f3a'/%3E%3Cpath d='16 20h32M16 32h32M16 44h20' stroke='%236ce7ee' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <title>工程图纸智能提取 | ICT 创新赛</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/">
+        <span class="brand-mark">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        </span>
+        <span>
+          <strong>图纸智析</strong>
+          <small>Drawing Intelligence</small>
+        </span>
+      </a>
+
+      <nav class="side-nav" aria-label="主导航">
+        <a class="active" href="#workspace">
+          <span class="nav-icon">⌁</span>
+          <span>智能识别</span>
+        </a>
+        <a href="#result-panel">
+          <span class="nav-icon">▤</span>
+          <span>结构化结果</span>
+        </a>
+        <a href="#raw-panel">
+          <span class="nav-icon">≡</span>
+          <span>OCR 文本块</span>
+        </a>
+        <a href="#export-area">
+          <span class="nav-icon">⇩</span>
+          <span>数据导出</span>
+        </a>
+      </nav>
+
+      <div class="engine-card">
+        <div class="engine-card-head">
+          <span class="pulse-dot"></span>
+          <span>{{ '演示引擎已就绪' if ocr_mode in ['demo', 'mock', 'offline'] else '华为云引擎在线' }}</span>
+        </div>
+        <strong>{{ 'Demo OCR' if ocr_mode in ['demo', 'mock', 'offline'] else 'Huawei Cloud OCR' }}</strong>
+        <p>{{ '无需云凭证，可完整体验流程' if ocr_mode in ['demo', 'mock', 'offline'] else 'AK/SK 服务端签名调用' }}</p>
+      </div>
+
+      <div class="sidebar-footer">
+        <span>ICT Innovation 2026</span>
+        <span>v1.1.0</span>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <div class="breadcrumb">工作台 / 工程图纸识别</div>
+          <h1>工程图纸智能提取</h1>
+        </div>
+        <div class="topbar-actions">
+          <span class="mode-badge">
+            <span class="status-dot"></span>
+            {{ '演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else '华为云 OCR' }}
+          </span>
+          <span class="date-chip">2026 · 工业数字化</span>
+        </div>
+      </header>
+
+      <section class="hero-panel">
+        <div class="hero-copy">
+          <span class="eyebrow">OCR + RULE ENGINE + EXCEL</span>
+          <h2>让图纸上的每一组参数，都能被检索和复用。</h2>
+          <p>上传机械图或电路图，自动完成文字识别、坐标重排、工程符号归一化，并提取标题、零件号、尺寸、材料和技术要求。</p>
+          <div class="hero-actions">
+            <a class="primary-link" href="#workspace">开始识别</a>
+            <button id="load-demo-button" class="secondary-link" type="button">一键加载示例</button>
+          </div>
+        </div>
+        <div class="hero-visual" aria-hidden="true">
+          <div class="blueprint-grid"></div>
+          <svg viewBox="0 0 420 220">
+            <path class="line-main" d="M52 125h45v-36h80v-30h115v48h55v42H52z"/>
+            <path class="line-dim" d="M52 174h295M52 166v16M347 166v16"/>
+            <path class="line-dim" d="M180 44v-18M97 59v-18M97 59h83M292 59v-18M292 59h55"/>
+            <circle class="line-accent" cx="193" cy="126" r="14"/>
+            <path class="line-center" d="M35 126h365"/>
+          </svg>
+          <div class="visual-tag tag-a">Ø32</div>
+          <div class="visual-tag tag-b">120±0.05</div>
+          <div class="visual-tag tag-c">R5</div>
+        </div>
+      </section>
+
+      <section class="stats-grid">
+        <article class="stat-card"><span class="stat-icon">①</span><div><strong>2 类</strong><span>机械图 / 电路图</span></div></article>
+        <article class="stat-card"><span class="stat-icon">②</span><div><strong>5+ 字段</strong><span>标题 · 编号 · 尺寸 · 材料 · 备注</span></div></article>
+        <article class="stat-card"><span class="stat-icon">③</span><div><strong>15 秒</strong><span>目标单图处理时间</span></div></article>
+        <article class="stat-card"><span class="stat-icon">④</span><div><strong>3 工作表</strong><span>结构化结果 / 明细 / OCR 原文</span></div></article>
+      </section>
+
+      <div id="workspace" class="workspace-grid">
+        <section class="panel upload-panel">
+          <div class="panel-header">
+            <div><span class="panel-kicker">STEP 01</span><h2>上传与预览</h2></div>
+            <span class="panel-note">单张最大 {{ max_size_mb }} MB</span>
+          </div>
+
+          <div class="progress-strip" id="progress-strip">
+            <div class="progress-item active" data-step="upload"><span>1</span><small>上传</small></div>
+            <div class="progress-line"></div>
+            <div class="progress-item" data-step="ocr"><span>2</span><small>识别</small></div>
+            <div class="progress-line"></div>
+            <div class="progress-item" data-step="parse"><span>3</span><small>结构化</small></div>
+          </div>
+
+          <label id="drop-zone" class="drop-zone" for="file-input">
+            <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" hidden>
+            <span class="drop-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></span>
+            <strong>拖拽图纸到这里</strong>
+            <span>或点击选择本地图片</span>
+            <small>支持 PNG / JPG / BMP / TIFF / WEBP</small>
+          </label>
+
+          <div id="preview-wrap" class="preview-wrap hidden">
+            <div class="preview-toolbar"><span class="preview-label">图纸预览</span><button id="clear-button" class="icon-button" type="button" title="清空">×</button></div>
+            <img id="preview" alt="图纸预览">
+            <div class="preview-meta"><strong id="file-name">未选择文件</strong><span id="file-size"></span></div>
+          </div>
+
+          <div class="sample-section">
+            <div class="section-title-row">
+              <div><span class="panel-kicker">QUICK DEMO</span><h3>示例图纸</h3></div>
+              <span>点击即加载</span>
+            </div>
+            <div class="sample-grid">
+              {% for sample in samples %}
+              <button class="sample-card" type="button" data-sample-id="{{ sample.id }}">
+                <span class="sample-thumb"><img src="{{ sample.url }}" alt="{{ sample.name }}"></span>
+                <span class="sample-copy"><strong>{{ sample.name }}</strong><small>{{ sample.kind }}</small></span>
+                <span class="sample-arrow">→</span>
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+
+          <details class="demo-details">
+            <summary><span>演示文本 / 规则测试数据</span><small>{{ '当前为演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else 'SDK 模式忽略此内容' }}</small></summary>
+            <textarea id="demo-text" rows="8" spellcheck="false">{{ demo_text }}</textarea>
+          </details>
+
+          <div id="process-strip" class="process-strip hidden">
+            <div class="process-item" data-process="upload"><span></span><small>文件校验</small></div>
+            <div class="process-item" data-process="ocr"><span></span><small>OCR 识别</small></div>
+            <div class="process-item" data-process="parse"><span></span><small>字段提取</small></div>
+            <div class="process-item" data-process="done"><span></span><small>生成结果</small></div>
+          </div>
+
+          <form id="recognize-form">
+            <button id="submit-button" class="primary-button" type="submit">
+              <span class="button-label">开始智能识别</span>
+              <span class="button-spinner hidden"></span>
+            </button>
+          </form>
+          <p id="form-message" class="form-message" role="status"></p>
+        </section>
+
+        <section id="result-panel" class="panel result-panel">
+          <div class="panel-header">
+            <div><span class="panel-kicker">STEP 02</span><h2>结构化结果</h2></div>
+            <div id="export-area" class="result-actions">
+              <button id="copy-button" class="icon-text-button" type="button" disabled>复制结果</button>
+              <button id="export-button" class="primary-small-button" type="button" disabled>导出 Excel</button>
+            </div>
+          </div>
+
+          <div id="empty-state" class="empty-state">
+            <div class="empty-visual"><span class="scan-line"></span><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 22V10h12M42 10h12v12M54 42v12H42M22 54H10V42"/><path d="M19 32h26"/></svg></div>
+            <strong>等待图纸输入</strong>
+            <p>选择示例图纸或上传自己的工程图，结果会在这里按字段自动归类。</p>
+            <div class="empty-tags"><span>零件号</span><span>尺寸</span><span>材料</span><span>技术要求</span></div>
+          </div>
+
+          <div id="result-content" class="result-content hidden">
+            <div class="result-summary">
+              <div class="score-ring" id="score-ring"><strong id="quality-score">--</strong><small>完整度</small></div>
+              <div class="summary-copy">
+                <div class="summary-head"><span class="success-badge">识别完成</span><span id="result-file-name">-</span></div>
+                <h3 id="result-title">-</h3>
+                <div class="summary-metrics"><span><b id="metric-blocks">0</b> OCR 文本块</span><span><b id="metric-confidence">-</b> 平均置信度</span><span><b id="metric-fields">0</b> 命中字段</span></div>
+              </div>
+            </div>
+
+            <div id="field-cards" class="field-cards"></div>
+
+            <div class="result-tabs" role="tablist">
+              <button class="tab active" type="button" data-tab="structured">结构化数据</button>
+              <button class="tab" type="button" data-tab="blocks">OCR 文本块</button>
+              <button class="tab" type="button" data-tab="raw">原始文本</button>
+              <button class="tab" type="button" data-tab="json">JSON</button>
+            </div>
+
+            <div class="tab-panels">
+              <div class="tab-panel active" data-panel="structured"><div class="table-wrap"><table><thead><tr><th>字段</th><th>提取结果</th><th>状态</th></tr></thead><tbody id="result-table-body"></tbody></table></div></div>
+              <div class="tab-panel" data-panel="blocks"><div id="block-list" class="block-list"></div></div>
+              <div class="tab-panel" data-panel="raw"><pre id="raw-text"></pre></div>
+              <div class="tab-panel" data-panel="json"><pre id="json-text"></pre></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section id="raw-panel" class="panel info-panel">
+        <div class="panel-header"><div><span class="panel-kicker">QUALITY NOTE</span><h2>识别说明</h2></div></div>
+        <div class="info-grid">
+          <article><strong>坐标重排</strong><p>OCR 返回顺序不稳定时，系统按照文本块坐标恢复阅读顺序。</p></article>
+          <article><strong>工程符号归一化</strong><p>处理 Ø、Φ、±、× 和全角字符，提高机械图尺寸识别质量。</p></article>
+          <article><strong>规则分类</strong><p>用标签、正则、词典和上下文将文本归类为不同业务字段。</p></article>
+        </div>
+      </section>
+
+      <footer class="page-footer"><span>华为 ICT 创新赛 · 工程图纸智能提取</span><span>云端 AI + 工程规则 + 结构化数据</span></footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script>
+    window.APP_CONFIG = {
+      ocrMode: {{ ocr_mode|tojson }},
+      samples: {{ samples|tojson }}
+    };
+  </script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
+

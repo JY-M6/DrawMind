@@ -1,0 +1,157 @@
+# DrawMind
+
+**基于华为云的机械工程图纸智能理解与辅助校核平台**
+
+[![基础验证](https://github.com/JY-M6/DrawMind/actions/workflows/ci.yml/badge.svg)](https://github.com/JY-M6/DrawMind/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![开发状态](https://img.shields.io/badge/开发状态-初版迭代中-8A641D)
+
+[快速开始](#快速开始) · [当前状态](#当前状态) · [团队分工](#团队分工) · [执行路线图](docs/roadmap.md) · [文档导航](#文档导航)
+
+DrawMind 面向二维机械零件图的资料管理与教学实训，将基础字段、工程标注和技术要求转为结构化记录。团队沿用现有 Flask 初版，逐步补齐真实OCR、版面与工程语义解析、原图证据定位、人工复核和独立评测。
+
+## 当前状态
+
+首次上传保留初版运行逻辑。2026年10月12日本地基线如下；CI实际结果见顶部徽章和Actions页面。
+
+| 能力 | 状态 | 验证范围 |
+| --- | --- | --- |
+| 页面和健康接口 | 已核验 | 本地HTTP返回200，未做浏览器交互验收 |
+| Demo上传、规则及JSON保存 | 已核验 | 使用预设文本，不识别图片内容 |
+| Excel下载 | 已核验 | 工作簿可打开，3个工作表存在，标题与结果一致 |
+| 自动化测试 | 已核验 | 原有8项通过，覆盖Demo、规则及模拟OCR响应 |
+| 华为云SDK适配 | 导入已核验 | 空配置明确失败；真实鉴权及调用待验证 |
+| 校核、证据定位和人工修订 | 待开发 | 按P0任务推进 |
+| 图纸库、小批量及独立评测 | 待开发 | 主链路稳定后推进 |
+
+当前缺口包括上传只验后缀、部分工程语义丢失、展示评分口径不准确等。历史9份输出均为Demo，尚无真实准确率成绩；详情见[接管记录](docs/A接管记录.md)。
+
+## 应用链路
+
+```mermaid
+flowchart LR
+    A[二维机械零件图] --> B[华为云 OCR]
+    B --> C[文本 坐标 置信度]
+    C --> D[版面与工程语义解析]
+    D --> E[信息完整性与可靠性校核]
+    E --> F[原图证据与人工复核]
+    F --> G[结构化版本]
+    G --> H[Excel 导出]
+    G --> I[图纸库与查询]
+```
+
+这是目标链路，当前实现及限制见[架构说明](docs/architecture.md)。辅助校核只检查信息完整性与识别可靠性，设计正确性仍由工程人员判断。
+
+## 快速开始
+
+建议使用Python 3.12；本地基线在Windows核验，离线CI使用Windows和Linux。私有仓库需要先取得访问权限。
+
+### Windows PowerShell
+
+以下命令克隆仓库，在项目内建立虚拟环境并安装已记录的基线依赖，不修改系统Python。复制命令只在首次创建空配置时执行，已有个人`.env`时跳过。
+
+```powershell
+git clone https://github.com/JY-M6/DrawMind.git
+cd DrawMind
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-baseline.txt
+Copy-Item .env.example .env
+```
+
+以下命令在当前终端启用Demo并只监听本机回环地址；按Ctrl+C结束。
+
+```powershell
+$env:HUAWEI_MODE = 'demo'
+.\.venv\Scripts\python.exe -m waitress --listen=127.0.0.1:5000 app:app
+```
+
+访问[http://127.0.0.1:5000](http://127.0.0.1:5000)。Python指向系统占位程序时，用已安装的Python 3.12绝对路径创建虚拟环境。
+
+### Linux
+
+以下命令创建项目环境并启动本机Demo；已有`.env`时跳过复制。
+
+```bash
+git clone https://github.com/JY-M6/DrawMind.git
+cd DrawMind
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-baseline.txt
+cp .env.example .env
+HUAWEI_MODE=demo .venv/bin/python -m waitress --listen=127.0.0.1:5000 app:app
+```
+
+### 真实OCR
+
+在本机`.env`配置`HUAWEI_MODE=sdk`、`HUAWEI_AK`、`HUAWEI_SK`、`HUAWEI_PROJECT_ID`及`HUAWEI_REGION`。先确认服务开通、权限、区域、授权图纸和调用预算，再调用云服务；真实密钥只保存在服务端。
+
+PowerShell若设置过Demo覆盖，先运行`Remove-Item Env:HUAWEI_MODE -ErrorAction SilentlyContinue`清除当前终端覆盖，再重启服务。健康接口的`ok`不代表云识别通过。详见[运行与部署](docs/deployment.md)。
+
+## 本地验证
+
+以下命令运行基线测试、依赖检查和短时HTTP核验；核验脚本强制Demo和空云凭证，结束后自动关闭服务。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe .\基线核验.py
+```
+
+Linux使用`.venv/bin/python`替换路径。生成的`核验记录/`不提交。`requirements.txt`保留原依赖范围，`requirements-baseline.txt`记录首次环境，依赖升级通过PR验证。
+
+## 团队分工
+
+| 岗位 | 主责 | 交叉验收 |
+| --- | --- | --- |
+| A 后端与云 | 云调用、OCR标准化、任务版本、保存导出和部署 | B检查数据契约，C验证端到端；A协调技术集成 |
+| B 算法与评测 | 区域关联、工程规则、校核、数据与独立评测 | A验证接入，C检查来源；真值三人共同确认 |
+| C 前端与验证 | 上传状态、证据交互、复核、图纸库与浏览器测试 | A检查坐标与保存，B检查语义；各人供稿，C整合演示 |
+
+你承担A，B/C姓名与账号待补齐。三人均承担技术任务、标注与材料供稿，详见[团队协作](docs/team.md)和[贡献规范](CONTRIBUTING.md)。
+
+## 开发阶段
+
+| 阶段 | 目标 | 放行依据 |
+| --- | --- | --- |
+| 第1周 M1 | 接管、真实OCR及契约 | 10张真实输入和失败记录，样例可联调 |
+| 第2周 M2 | 区域解析和证据 | 20张开发图结构化结果，测试清单封存 |
+| 第3周 M3 | 修订、校核与同版导出 | 正常、疑点、失败、冲突闭环通过 |
+| 第4周 M4 | 评测及P1 | 冻结待评代码，独立报告和图纸库小批量验收 |
+| 第5周 M5 | 部署与稳定性 | 部署回归、备份恢复和离线演示 |
+| 第6周 M6 | 冻结和彩排 | 材料同版、三人签认、两次完整彩排 |
+
+周次按启动日相对编制，截止日期与每人投入待确认。P0识别复核闭环优先；P1为图纸库和小批量；模型、PDF和存储云化为P2。T01—T23详见[路线图](docs/roadmap.md)。
+
+## 文档导航
+
+| 文档 | 用途 |
+| --- | --- |
+| [现有API](docs/api.md) | 路由、响应、失败与未实现接口 |
+| [架构](docs/architecture.md) | 当前结构、目标改进与边界 |
+| [运行与部署](docs/deployment.md) | 环境、模式和拟定部署验收 |
+| [团队协作](docs/team.md) | 主责、交接和验收 |
+| [路线图](docs/roadmap.md) | 阶段任务及依赖 |
+| [评测](docs/evaluation.md) | 数据合法性、分组、冻结和指标 |
+| [答辩](docs/competition.md) | 团队贡献、演示和交付 |
+| [接管记录](docs/A接管记录.md) | 基线结果及已确认缺口 |
+| [示例来源](examples/README.md) | 合成图纸与历史素材说明 |
+| [安全说明](SECURITY.md) | 凭证、图纸和问题报告 |
+
+## 项目目录
+
+```text
+.github/                  离线CI与Issue PR模板
+app.py config.py          Flask入口和配置
+services/                 OCR 规则提取与Excel
+templates/ static/        初版页面和资源
+tests/                    基线测试
+docs/                     执行 评测和协作说明
+examples/                 合成图纸及生成脚本
+基线核验.py               短时HTTP和问题复现
+requirements-baseline.txt 首次环境依赖版本
+```
+
+## 范围与授权
+
+新版聚焦二维机械零件图。初版电气示例和测试作为历史资产保留，页面收口待开发，不代表新版支持电路图。复杂装配、DWG、三维重建和自动判定设计正确性暂不纳入。
+
+仓库为私有团队项目，暂未授予开源许可证。正式公开或比赛提交前确认代码、图纸及素材授权，并核验当届要求；目标值和实测成绩分别标注。

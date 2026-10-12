@@ -1,0 +1,26 @@
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+uploads/*
+outputs/*
+!uploads/.gitkeep
+!outputs/.gitkeep
+*.xlsx
+.DS_Store
+
+.testdeps/
+
+# 本地凭证与核验产物不进入仓库
+.env.*
+!.env.example
+核验记录/
+*.log
+.coverage
+htmlcov/
+examples/redesigned_page.png
+.vscode/
+.idea/
+Thumbs.db

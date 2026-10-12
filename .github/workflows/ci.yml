@@ -1,0 +1,45 @@
+name: 基础验证
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: 离线基线 ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      HUAWEI_MODE: demo
+      HUAWEI_AK: ''
+      HUAWEI_SK: ''
+      HUAWEI_PROJECT_ID: ''
+      PYTHONUTF8: '1'
+    steps:
+      - name: 读取源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 固定官方v7.0.1
+        with:
+          persist-credentials: false
+      - name: 设置Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # 固定官方v7.0.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-baseline.txt
+      - name: 安装基线依赖
+        run: python -m pip install -r requirements-baseline.txt
+      - name: 检查依赖冲突
+        run: python -m pip check
+      - name: 执行自动化测试
+        run: python -m pytest -q
+      - name: 核验本地HTTP与SDK导入
+        run: python 基线核验.py
