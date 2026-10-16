@@ -41,11 +41,18 @@
   const resultFileName = document.getElementById("result-file-name");
   const resultTitle = document.getElementById("result-title");
   const qualityScore = document.getElementById("quality-score");
-  const scoreRing = document.getElementById("score-ring");
+  const qualityBar = document.getElementById("quality-bar");
+  const metricProvider = document.getElementById("metric-provider");
+  const metricMode = document.getElementById("metric-mode");
   const metricBlocks = document.getElementById("metric-blocks");
   const metricConfidence = document.getElementById("metric-confidence");
   const metricFields = document.getElementById("metric-fields");
-  const fieldCards = document.getElementById("field-cards");
+  const metricImage = document.getElementById("metric-image");
+  const metricEvidence = document.getElementById("metric-evidence");
+  const fieldList = document.getElementById("field-list");
+  const fieldCount = document.getElementById("field-count");
+  const evidenceCount = document.getElementById("evidence-count");
+  const resultStatus = document.getElementById("result-status");
   const resultTableBody = document.getElementById("result-table-body");
   const evidenceViewport = document.getElementById("evidence-viewport");
   const evidenceStage = document.getElementById("evidence-stage");
@@ -62,6 +69,9 @@
   const copyButton = document.getElementById("copy-button");
   const exportButton = document.getElementById("export-button");
   const toast = document.getElementById("toast");
+
+  const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
+  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注（非 OCR）", none: "不可用" };
 
   const CARD_META = {
     "标题": ["题", "#246bfd", "#edf3ff"],
@@ -232,46 +242,38 @@
       (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail;
   }
 
-  function renderFieldCards(rows) {
-    fieldCards.replaceChildren();
+  // 字段清单：点一行即回看该字段在原图中的证据。
+  // 当前按原文匹配，待 B 交付 source_block_ids 后改为按来源 ID 精确关联。
+  function renderFieldList(rows) {
+    fieldList.replaceChildren();
+    if (fieldCount) fieldCount.textContent = String(rows.length);
     rows.forEach((row) => {
       const meta = CARD_META[row.field] || ["数", "#246bfd", "#edf3ff"];
-      const card = document.createElement("article");
-      card.className = `field-card${emptyValue(row.value) ? " empty" : ""}`;
-      card.style.setProperty("--card-color", meta[1]);
-      card.style.setProperty("--card-tint", meta[2]);
+      const empty = emptyValue(row.value);
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "field-row" + (empty ? " is-empty" : "");
 
-      const head = document.createElement("div");
-      head.className = "field-card-head";
-      const icon = document.createElement("span");
-      icon.className = "field-card-icon";
-      icon.textContent = meta[0];
-      const status = document.createElement("span");
-      status.textContent = emptyValue(row.value) ? "未命中" : "已识别";
-      head.append(icon, status);
+      const dot = document.createElement("span");
+      dot.className = "field-row-dot";
+      dot.style.setProperty("--dot", meta[1]);
 
-      const value = document.createElement("strong");
-      value.textContent = emptyValue(row.value) ? "未识别" : row.value;
-      card.append(head, value);
+      const name = document.createElement("span");
+      name.className = "field-row-name";
+      name.textContent = row.field;
 
-      if (!emptyValue(row.value)) {
-        const badge = document.createElement("span");
-        badge.className = "field-card-badge";
-        badge.textContent = isMainField(row.field) ? "核心字段" : "扩展字段";
-        card.appendChild(badge);
+      const value = document.createElement("span");
+      value.className = "field-row-value";
+      value.textContent = empty ? "未识别" : row.value;
+      if (!empty) value.title = row.value;
+
+      item.append(dot, name, value);
+      if (empty) {
+        item.disabled = true;
+      } else {
+        item.addEventListener("click", () => linkFieldEvidence(row.value));
       }
-      if (!emptyValue(row.value)) {
-        card.classList.add("is-clickable");
-        card.tabIndex = 0;
-        card.addEventListener("click", () => linkFieldEvidence(row.value));
-        card.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            linkFieldEvidence(row.value);
-          }
-        });
-      }
-      fieldCards.appendChild(card);
+      fieldList.appendChild(item);
     });
   }
 
@@ -326,6 +328,7 @@
     state.evidence.sourceLabel = label;
     evidenceSource.textContent = label;
     evidenceSource.setAttribute("data-kind", kind);
+    if (metricEvidence) metricEvidence.textContent = SOURCE_TEXT[kind] || "未知";
   }
 
   function setEvidenceNote(text) {
@@ -366,6 +369,7 @@
   function renderEvidenceList() {
     const items = state.evidence.items;
     evidenceList.replaceChildren();
+    if (evidenceCount) evidenceCount.textContent = String(items.length);
     if (!items.length) {
       const empty = document.createElement("li");
       empty.className = "evidence-empty";
@@ -473,24 +477,28 @@
     const rows = Array.isArray(result.rows) ? result.rows : [];
     const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
     const completeness = completenessOf(result);
+    const provider = String(payload.provider || "");
+    const demo = !provider || provider === "demo";
+    const mode = payload.mode || (demo ? "demo" : "live");
 
     renderResultMode(payload);
-    if (completeness.ratio === null) {
-      scoreRing.style.setProperty("--score-angle", "0deg");
-      qualityScore.textContent = "不适用";
-    } else {
-      scoreRing.style.setProperty("--score-angle", `${completeness.ratio * 360}deg`);
-      qualityScore.textContent = `${Math.round(completeness.ratio * 100)}%`;
-    }
+    const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
+    if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
+    qualityScore.textContent = percent === null ? "不适用" : percent + "%";
     resultFileName.textContent = result.file_name || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
+    metricProvider.textContent = provider || "未返回";
+    metricMode.textContent = MODE_TEXT[mode] || mode;
     metricBlocks.textContent = blocks.length;
     metricConfidence.textContent = Number.isFinite(result.confidence)
       ? `${(result.confidence * 100).toFixed(1)}%`
       : "未提供";
     metricFields.textContent = `${completeness.recognized}/${completeness.total}`;
+    if (resultStatus) {
+      resultStatus.textContent = "已返回结果 · 完整度 " + completeness.recognized + "/" + completeness.total;
+    }
 
-    renderFieldCards(rows);
+    renderFieldList(rows);
     renderTable(rows);
     mountEvidence(payload);
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
@@ -548,6 +556,10 @@
       return;
     }
     await ensureImageSize();
+    if (metricImage) {
+      metricImage.textContent = state.imageWidth && state.imageHeight
+        ? state.imageWidth + "×" + state.imageHeight : "未获取";
+    }
     const provider = String(payload.provider || "");
     const isDemo = !provider || provider === "demo";
     const sample = samples.find((item) => item.id === state.sampleId);

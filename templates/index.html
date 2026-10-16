@@ -56,7 +56,7 @@
       <div id="workspace" class="workspace-grid">
         <section class="panel upload-panel">
           <div class="panel-header">
-            <div><h2>上传与预览</h2></div>
+            <div class="panel-title"><span class="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0L7 10m5-5 5 5M5 19h14"/></svg></span><div><h2>上传与预览</h2></div></div>
             <span class="panel-note">单张最大 {{ max_size_mb }} MB</span>
           </div>
 
@@ -68,6 +68,8 @@
             <div class="progress-item" data-step="parse"><span>3</span><small>结构化</small></div>
           </div>
 
+          <div class="upload-grid">
+          <div class="upload-col">
           <label id="drop-zone" class="drop-zone" for="file-input">
             <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" hidden>
             <span class="drop-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></span>
@@ -82,6 +84,8 @@
             <div class="preview-meta"><strong id="file-name">未选择文件</strong><span id="file-size"></span></div>
           </div>
 
+          </div>
+          <div class="upload-col">
           <div class="sample-section">
             <div class="section-title-row">
               <div><h3>示例图纸</h3></div>
@@ -103,6 +107,9 @@
             <textarea id="demo-text" rows="8" spellcheck="false">{{ demo_text }}</textarea>
           </details>
 
+          </div>
+          </div>
+
           <div id="process-strip" class="process-strip hidden">
             <div class="process-item" data-process="upload"><span></span><small>文件校验</small></div>
             <div class="process-item" data-process="ocr"><span></span><small>OCR 识别</small></div>
@@ -122,11 +129,11 @@
 
         <section id="result-panel" class="panel result-panel">
           <div class="panel-header">
-            <div><h2>结构化结果</h2></div>
-            <div id="export-area" class="result-actions">
-              <button id="copy-button" class="icon-text-button" type="button" disabled>复制结果</button>
-              <button id="export-button" class="primary-small-button" type="button" disabled>导出 Excel</button>
+            <div class="panel-title">
+              <span class="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7M17 15l3 3-3 3"/></svg></span>
+              <div><h2>结构化结果</h2></div>
             </div>
+            <span class="panel-note" id="result-status">等待识别</span>
           </div>
 
           <div id="empty-state" class="empty-state">
@@ -142,26 +149,43 @@
               <span class="result-mode-text" id="result-mode-text">识别模式未知</span>
               <span class="result-mode-detail" id="result-mode-detail"></span>
             </div>
-            <div class="result-summary">
-              <div class="score-ring" id="score-ring" title="完整度＝已识别的必要字段数 ÷ 适用必要字段总数，不是准确率"><strong id="quality-score">--</strong><small>完整度</small></div>
-              <div class="summary-copy">
-                <div class="summary-head"><span class="success-badge">识别完成</span><span id="result-file-name">-</span></div>
-                <h3 id="result-title">-</h3>
-                <div class="summary-metrics"><span><b id="metric-blocks">0</b> OCR 文本块</span><span><b id="metric-confidence">-</b> 平均置信度</span><span><b id="metric-fields">0</b> 已识别必要字段</span></div>
-                <p class="result-metric-note">完整度只表示必要字段是否被识别，<b>不等于准确率</b>；平均置信度来自 OCR 服务，也不是准确率，缺失时保持「未提供」。</p>
+            <div class="doc-head">
+              <div class="doc-title">
+                <strong id="result-file-name">-</strong>
+                <span id="result-title">-</span>
+              </div>
+              <div class="doc-actions" id="export-area">
+                <button id="copy-button" class="icon-text-button" type="button" disabled>复制结果</button>
+                <button id="export-button" class="primary-small-button" type="button" disabled>导出 Excel</button>
               </div>
             </div>
 
-            <div id="field-cards" class="field-cards"></div>
-
-            <section class="evidence" aria-labelledby="evidence-title">
-              <div class="evidence-head">
-                <h3 id="evidence-title">原图证据</h3>
-                <span id="evidence-source" class="evidence-source" data-kind="unknown">坐标来源未知</span>
-                <span class="evidence-tip-text">点文字块或字段可定位原图；滚轮缩放，拖拽平移，Esc 取消选中</span>
+            <dl class="metric-strip">
+              <div class="metric"><dt>识别提供方</dt><dd id="metric-provider">-</dd></div>
+              <div class="metric"><dt>运行模式</dt><dd id="metric-mode">-</dd></div>
+              <div class="metric"><dt>文字块</dt><dd><b id="metric-blocks">0</b></dd></div>
+              <div class="metric"><dt>平均置信度</dt><dd id="metric-confidence">-</dd></div>
+              <div class="metric"><dt>已识别必要字段</dt><dd><b id="metric-fields">0</b></dd></div>
+              <div class="metric metric--bar">
+                <dt>必要字段完整度</dt>
+                <dd>
+                  <span class="meter" role="img" aria-label="必要字段完整度"><i id="quality-bar"></i></span>
+                  <b id="quality-score">--</b>
+                </dd>
               </div>
-              <p id="evidence-note" class="evidence-note" hidden></p>
-              <div class="evidence-layout">
+              <div class="metric"><dt>原图像素</dt><dd id="metric-image">-</dd></div>
+              <div class="metric"><dt>证据坐标来源</dt><dd id="metric-evidence">-</dd></div>
+            </dl>
+            <p class="result-metric-note">完整度只表示必要字段是否被识别，<b>不等于准确率</b>；平均置信度来自 OCR 服务，也不是准确率，缺失时保持「未提供」。</p>
+
+            <div class="result-body">
+              <section class="evidence" aria-labelledby="evidence-title">
+                <div class="evidence-head">
+                  <h3 id="evidence-title">原图证据</h3>
+                  <span id="evidence-source" class="evidence-source" data-kind="unknown">坐标来源未知</span>
+                  <span class="evidence-tip-text">滚轮缩放 · 拖拽平移 · Esc 取消选中</span>
+                </div>
+                <p id="evidence-note" class="evidence-note" hidden></p>
                 <div class="evidence-canvas">
                   <div id="evidence-viewport" class="ev-viewport" tabindex="0" role="application" aria-label="原图证据画布">
                     <div id="evidence-stage" class="ev-stage">
@@ -178,12 +202,26 @@
                     <span id="evidence-zoom" class="evidence-zoom">--</span>
                   </div>
                 </div>
-                <div class="evidence-side">
+              </section>
+
+              <aside class="inspector-col">
+                <section class="inspector-block">
+                  <div class="inspector-head">
+                    <h3>字段</h3>
+                    <span class="inspector-count" id="field-count">0</span>
+                  </div>
+                  <div id="field-list" class="field-list"></div>
+                </section>
+                <section class="inspector-block inspector-block--grow">
+                  <div class="inspector-head">
+                    <h3>证据块</h3>
+                    <span class="inspector-count" id="evidence-count">0</span>
+                  </div>
                   <div id="evidence-inspector" class="evidence-inspector"></div>
                   <ol id="evidence-list" class="evidence-list"></ol>
-                </div>
-              </div>
-            </section>
+                </section>
+              </aside>
+            </div>
 
             <div class="result-tabs" role="tablist">
               <button class="tab active" type="button" data-tab="structured">结构化数据</button>
