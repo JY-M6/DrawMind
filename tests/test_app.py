@@ -30,6 +30,9 @@ def test_index_renders():
     # 示例图纸只保留本期范围内的机械零件图
     assert "mechanical_shaft" in html
     assert "electrical_control" not in html
+    # 原图证据视图必须挂载，否则页面无法定位证据
+    assert "evidence-viewport" in html
+    assert "js/evidence.js" in html
 
 
 def test_health():

@@ -154,16 +154,45 @@
 
             <div id="field-cards" class="field-cards"></div>
 
+            <section class="evidence" aria-labelledby="evidence-title">
+              <div class="evidence-head">
+                <h3 id="evidence-title">原图证据</h3>
+                <span id="evidence-source" class="evidence-source" data-kind="unknown">坐标来源未知</span>
+                <span class="evidence-tip-text">点文字块或字段可定位原图；滚轮缩放，拖拽平移，Esc 取消选中</span>
+              </div>
+              <p id="evidence-note" class="evidence-note" hidden></p>
+              <div class="evidence-layout">
+                <div class="evidence-canvas">
+                  <div id="evidence-viewport" class="ev-viewport" tabindex="0" role="application" aria-label="原图证据画布">
+                    <div id="evidence-stage" class="ev-stage">
+                      <img id="evidence-image" class="ev-image" alt="图纸原图">
+                      <svg id="evidence-svg" class="ev-svg" aria-hidden="true"></svg>
+                    </div>
+                    <span id="evidence-tip" class="ev-tip" hidden></span>
+                  </div>
+                  <div class="evidence-toolbar">
+                    <button class="ev-btn" type="button" data-ev="out" title="缩小">−</button>
+                    <button class="ev-btn" type="button" data-ev="in" title="放大">＋</button>
+                    <button class="ev-btn ev-btn--text" type="button" data-ev="fit">适宽</button>
+                    <button class="ev-btn ev-btn--text" type="button" data-ev="one">1:1</button>
+                    <span id="evidence-zoom" class="evidence-zoom">--</span>
+                  </div>
+                </div>
+                <div class="evidence-side">
+                  <div id="evidence-inspector" class="evidence-inspector"></div>
+                  <ol id="evidence-list" class="evidence-list"></ol>
+                </div>
+              </div>
+            </section>
+
             <div class="result-tabs" role="tablist">
               <button class="tab active" type="button" data-tab="structured">结构化数据</button>
-              <button class="tab" type="button" data-tab="blocks">OCR 文本块</button>
               <button class="tab" type="button" data-tab="raw">原始文本</button>
               <button class="tab" type="button" data-tab="json">JSON</button>
             </div>
 
             <div class="tab-panels">
               <div class="tab-panel active" data-panel="structured"><div class="table-wrap"><table><thead><tr><th>字段</th><th>提取结果</th><th>状态</th></tr></thead><tbody id="result-table-body"></tbody></table></div></div>
-              <div class="tab-panel" data-panel="blocks"><div id="block-list" class="block-list"></div></div>
               <div class="tab-panel" data-panel="raw"><pre id="raw-text"></pre></div>
               <div class="tab-panel" data-panel="json"><pre id="json-text"></pre></div>
             </div>
@@ -193,6 +222,7 @@
       samples: {{ samples|tojson }}
     };
   </script>
+  <script src="{{ url_for('static', filename='js/evidence.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>
