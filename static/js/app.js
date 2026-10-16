@@ -27,7 +27,6 @@
   const buttonSpinner = submitButton.querySelector(".button-spinner");
   const formMessage = document.getElementById("form-message");
   const clearButton = document.getElementById("clear-button");
-  const loadDemoButton = document.getElementById("load-demo-button");
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
@@ -138,8 +137,7 @@
     }
   }
 
-  // 同步接口可观测的事实只有「已提交」和「已返回」两件。
-  // 除本地文件校验外，不按定时器伪造 OCR、字段提取等阶段（方案4.4：页面不得伪造阶段进度）。
+  // 同步接口只有「已提交 / 已返回」两个可观测事实，除本地校验外不推进阶段。
   function startProcessAnimation() {
     processToken += 1;
     processStrip.classList.remove("hidden");
@@ -181,18 +179,16 @@
     return ["标题", "零件号", "尺寸", "材料", "备注/技术要求"].includes(field);
   }
 
-  // 必要字段及其分母由结果口径给出，前端不臆造权重。
+  // 完整度＝已识别的必要字段数 ÷ 适用必要字段总数；不掺置信度、不设下限。
   const REQUIRED_FIELDS = ["title", "part_numbers", "dimensions", "materials", "remarks"];
 
-  // 完整度＝已识别的适用必要字段数 ÷ 适用必要字段总数（方案6.2）。
-  // 不掺入置信度、不设最低分：缺失就如实低分，分母为零记为不适用。
   function completenessOf(result) {
     const total = REQUIRED_FIELDS.length;
     const recognized = REQUIRED_FIELDS.filter((key) => !emptyValue(result[key])).length;
     return { recognized, total, ratio: total ? recognized / total : null };
   }
 
-  // 以服务端返回的 provider 为准区分真实识别与演示样例，前端不改写、不推测。
+  // 真实识别与演示样例以服务端 provider 为准。
   function describeProvider(provider) {
     const name = String(provider || "").trim();
     if (!name || name === "demo") {
@@ -377,10 +373,6 @@
   sampleButtons.forEach((button) => {
     button.addEventListener("click", () => loadSample(button.dataset.sampleId));
   });
-
-  if (loadDemoButton) {
-    loadDemoButton.addEventListener("click", () => loadSample(samples[0] && samples[0].id));
-  }
 
   if (clearButton) {
     clearButton.addEventListener("click", clearSelection);
