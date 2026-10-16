@@ -410,3 +410,37 @@ tbody tr:hover td { background: #fbfdff; }
   .tab { min-width: 88px; }
   .page-footer { flex-direction: column; }
 }
+
+/* ------------------------------------------------------------------
+   C：结果区模式与示例标识 + 完整度口径说明
+   依据方案 2.2 / 4.4 / 6.2：Demo 与真实识别必须区分，
+   完整度不得与准确率混用。
+   ------------------------------------------------------------------ */
+.result-mode-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #f8fbfd;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.result-mode-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.result-mode-text { font-weight: 700; color: var(--ink); }
+.result-mode-detail { color: var(--muted); }
+.result-mode-banner[data-mode="live"] { border-color: #bfe6cf; background: var(--green-soft); }
+.result-mode-banner[data-mode="live"] .result-mode-dot { background: var(--green); }
+.result-mode-banner[data-mode="demo"] { border-color: #f2d9a8; background: #fff7e8; }
+.result-mode-banner[data-mode="demo"] .result-mode-dot { background: var(--orange); }
+.result-mode-banner[data-mode="demo"] .result-mode-text { color: #9a5b12; }
+.result-mode-banner[data-mode="unknown"] .result-mode-dot { background: var(--muted); }
+.result-metric-note { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.result-metric-note b { color: var(--ink-soft); }
+
+.process-item.waiting { color: var(--muted); }
+.process-item.waiting span { border-color: var(--line-strong); background: #eef3f8; }
+.process-note { grid-column: 1 / -1; margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }

@@ -157,6 +157,7 @@
             <div class="process-item" data-process="ocr"><span></span><small>OCR 识别</small></div>
             <div class="process-item" data-process="parse"><span></span><small>字段提取</small></div>
             <div class="process-item" data-process="done"><span></span><small>生成结果</small></div>
+            <p id="process-note" class="process-note"></p>
           </div>
 
           <form id="recognize-form">
@@ -185,12 +186,18 @@
           </div>
 
           <div id="result-content" class="result-content hidden">
+            <div id="result-mode-banner" class="result-mode-banner" data-mode="unknown" role="status" aria-live="polite">
+              <span class="result-mode-dot" aria-hidden="true"></span>
+              <span class="result-mode-text" id="result-mode-text">识别模式未知</span>
+              <span class="result-mode-detail" id="result-mode-detail"></span>
+            </div>
             <div class="result-summary">
-              <div class="score-ring" id="score-ring"><strong id="quality-score">--</strong><small>完整度</small></div>
+              <div class="score-ring" id="score-ring" title="完整度＝已识别的必要字段数 ÷ 适用必要字段总数，不是准确率"><strong id="quality-score">--</strong><small>完整度</small></div>
               <div class="summary-copy">
                 <div class="summary-head"><span class="success-badge">识别完成</span><span id="result-file-name">-</span></div>
                 <h3 id="result-title">-</h3>
-                <div class="summary-metrics"><span><b id="metric-blocks">0</b> OCR 文本块</span><span><b id="metric-confidence">-</b> 平均置信度</span><span><b id="metric-fields">0</b> 命中字段</span></div>
+                <div class="summary-metrics"><span><b id="metric-blocks">0</b> OCR 文本块</span><span><b id="metric-confidence">-</b> 平均置信度</span><span><b id="metric-fields">0</b> 已识别必要字段</span></div>
+                <p class="result-metric-note">完整度只表示必要字段是否被识别，<b>不等于准确率</b>；平均置信度来自 OCR 服务，也不是准确率，缺失时保持「未提供」。</p>
               </div>
             </div>
 

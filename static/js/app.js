@@ -31,6 +31,7 @@
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
+  const processNote = document.getElementById("process-note");
   const processItems = Array.from(document.querySelectorAll(".process-item"));
   const emptyState = document.getElementById("empty-state");
   const resultContent = document.getElementById("result-content");
@@ -137,37 +138,33 @@
     }
   }
 
+  // 同步接口可观测的事实只有「已提交」和「已返回」两件。
+  // 除本地文件校验外，不按定时器伪造 OCR、字段提取等阶段（方案4.4：页面不得伪造阶段进度）。
   function startProcessAnimation() {
     processToken += 1;
-    const token = processToken;
     processStrip.classList.remove("hidden");
-    processItems.forEach((item) => item.className = "process-item");
+    processItems.forEach((item) => { item.className = "process-item"; });
+    processStrip.querySelector('[data-process="upload"]').classList.add("done");
+    ["ocr", "parse", "done"].forEach((stage) => {
+      processStrip.querySelector(`[data-process="${stage}"]`).classList.add("waiting");
+    });
+    if (processNote) {
+      processNote.textContent =
+        "已提交到服务端，等待同步识别返回；本指示只表示请求进行中，不表示云端已完成的内部阶段。";
+    }
     progressItems.forEach((item) => item.classList.remove("active"));
     progressItems[0].classList.add("active");
-
-    const stages = [
-      ["upload", "ocr", 180],
-      ["ocr", "parse", 480],
-      ["parse", "done", 820],
-    ];
-    stages.forEach(([doneStage, runningStage, delay]) => {
-      window.setTimeout(() => {
-        if (token !== processToken) return;
-        document.querySelector(`[data-process="${doneStage}"]`).classList.add("done");
-        document.querySelector(`[data-process="${runningStage}"]`).classList.add("running");
-        if (runningStage === "ocr") progressItems[1].classList.add("active");
-        if (runningStage === "parse") progressItems[2].classList.add("active");
-      }, delay);
-    });
+    progressItems[1].classList.add("active");
   }
 
   function completeProcessAnimation() {
     processToken += 1;
     processItems.forEach((item) => {
-      item.classList.remove("running");
+      item.classList.remove("running", "waiting");
       item.classList.add("done");
     });
     progressItems.forEach((item) => item.classList.add("active"));
+    if (processNote) processNote.textContent = "服务端已返回结果。";
   }
 
   function setLoading(loading) {
@@ -184,11 +181,43 @@
     return ["标题", "零件号", "尺寸", "材料", "备注/技术要求"].includes(field);
   }
 
-  function resultScore(result) {
-    const mainKeys = ["title", "part_numbers", "dimensions", "materials", "remarks"];
-    const hits = mainKeys.filter((key) => !emptyValue(result[key])).length;
-    const confidence = Number.isFinite(result.confidence) ? result.confidence : 0.8;
-    return Math.max(35, Math.min(99, Math.round((hits / mainKeys.length) * 72 + confidence * 28)));
+  // 必要字段及其分母由结果口径给出，前端不臆造权重。
+  const REQUIRED_FIELDS = ["title", "part_numbers", "dimensions", "materials", "remarks"];
+
+  // 完整度＝已识别的适用必要字段数 ÷ 适用必要字段总数（方案6.2）。
+  // 不掺入置信度、不设最低分：缺失就如实低分，分母为零记为不适用。
+  function completenessOf(result) {
+    const total = REQUIRED_FIELDS.length;
+    const recognized = REQUIRED_FIELDS.filter((key) => !emptyValue(result[key])).length;
+    return { recognized, total, ratio: total ? recognized / total : null };
+  }
+
+  // 以服务端返回的 provider 为准区分真实识别与演示样例，前端不改写、不推测。
+  function describeProvider(provider) {
+    const name = String(provider || "").trim();
+    if (!name || name === "demo") {
+      return {
+        demo: true,
+        label: "演示样例（预置文本）",
+        detail: "本次结果来自内置演示文本，不是真实识别结果，不能作为识别效果或准确率证据。",
+      };
+    }
+    return {
+      demo: false,
+      label: "真实识别",
+      detail: `服务端返回 provider=${name}；请同时核对调用时间与输入摘要。`,
+    };
+  }
+
+  function renderResultMode(payload) {
+    const banner = document.getElementById("result-mode-banner");
+    if (!banner) return;
+    const info = describeProvider(payload.provider);
+    const sample = samples.find((item) => item.id === state.sampleId);
+    banner.dataset.mode = info.demo ? "demo" : "live";
+    document.getElementById("result-mode-text").textContent = info.label;
+    document.getElementById("result-mode-detail").textContent =
+      (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail;
   }
 
   function renderFieldCards(rows) {
@@ -264,7 +293,7 @@
 
       const meta = document.createElement("span");
       meta.className = "block-meta";
-      const confidence = Number.isFinite(block.confidence) ? `${Math.round(block.confidence * 100)}%` : "--";
+      const confidence = Number.isFinite(block.confidence) ? `${Math.round(block.confidence * 100)}%` : "未提供";
       meta.textContent = `${Math.round(block.left || 0)},${Math.round(block.top || 0)} · ${confidence}`;
 
       item.append(number, text, meta);
@@ -276,18 +305,23 @@
     const result = payload.result || {};
     const rows = Array.isArray(result.rows) ? result.rows : [];
     const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
-    const score = resultScore(result);
-    const hitCount = rows.filter((row) => !emptyValue(row.value)).length;
+    const completeness = completenessOf(result);
 
-    scoreRing.style.setProperty("--score-angle", `${score * 3.6}deg`);
-    qualityScore.textContent = `${score}%`;
+    renderResultMode(payload);
+    if (completeness.ratio === null) {
+      scoreRing.style.setProperty("--score-angle", "0deg");
+      qualityScore.textContent = "不适用";
+    } else {
+      scoreRing.style.setProperty("--score-angle", `${completeness.ratio * 360}deg`);
+      qualityScore.textContent = `${Math.round(completeness.ratio * 100)}%`;
+    }
     resultFileName.textContent = result.file_name || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
     metricBlocks.textContent = blocks.length;
     metricConfidence.textContent = Number.isFinite(result.confidence)
       ? `${(result.confidence * 100).toFixed(1)}%`
       : "未提供";
-    metricFields.textContent = hitCount;
+    metricFields.textContent = `${completeness.recognized}/${completeness.total}`;
 
     renderFieldCards(rows);
     renderTable(rows);
