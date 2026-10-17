@@ -161,3 +161,42 @@
 1. A 的 T05 落地后，把 `annotation` 分支切回 `ocr`，用真实云响应核对四点顺序与旋转映射。
 2. B 的 T06 交付 `source_block_ids` 后，把字段关联换成按来源 ID 精确关联，撤掉临时关联提示。
 3. 补失败态、版本冲突态与手工指定区域的浏览器用例；窄屏下证据区已改为单列，仍需在平板逐项走查。
+
+## 第五轮：按 PR #2 评审修复
+
+评审（`CHANGES_REQUESTED`）用原始 JavaScript 加 DOM 桩复现了 3 个问题，全部成立，已修：
+
+| 级别 | 问题 | 根因 | 修法 |
+| --- | --- | --- | --- |
+| P1 | 识别请求返回前换图，A 的文字框会画到 B 的图上 | `mountEvidence` 用 `state.previewUrl`（当前预览）而不是本次请求的图片 | 提交瞬间生成请求快照（独立 object URL + sampleId），结果与证据全部使用快照；过期回写按 `requestSeq` 丢弃；快照 URL 由证据图持有并在换图时回收 |
+| P2 | 菱形四点排序丢顶点 | 按 `x+y` / `y-x` 取极值，并列时同一顶点被取两次 | 改为按中心点方位角环绕排序，再旋转到「最上、其次最左」起点；保证 4 个独立顶点各出现一次 |
+| P2 | 换图后复用上一张的尺寸 | `state.imageWidth/Height` 是全局缓存，新图未解码也会判定就绪 | 删除全局尺寸缓存，每次用 `measureImage(snapshot.objectUrl)` 从本次快照直接量取；失败显示「解码失败」，不回退旧值 |
+
+### 回归脚本（评审要求随修复提交）
+
+新增 `tests/browser/`，可独立复跑：
+
+| 脚本 | 依赖 | 覆盖 |
+| --- | --- | --- |
+| `quad.test.cjs` | 无 | `normalizeQuad`：菱形、旋转矩形、顺/逆时针、打乱顺序、非法点 |
+| `ui.cjs` | Playwright | 页面结构、8 项指标、字段与证据联动、坐标映射精度、四档宽度 |
+| `regressions.cjs` | Playwright | R1 等待期间换图、R2 标注过期回写、R3a 尺寸复用、R3b 解码失败、R4 菱形四点 |
+
+结果：`quad.test.cjs` 16 项、`ui.cjs` 18 项、`regressions.cjs` 17 项，全部通过；`pytest` 8 项通过。
+
+### 变异校验（证明回归用例真的能抓到问题）
+
+把 P1 的修复临时改回 `state.previewUrl` 后重跑 `regressions.cjs`：
+
+```
+FAIL  R1 证据画布加载的是请求快照而非当前预览  :: 1px
+```
+
+指标仍显示 `1700×1200`、画布却是 `1×1`，正是评审描述的"A 的框画到 B 上"。恢复修复后 17/17 通过。
+`normalizeQuad` 的旧实现对菱形用例同样会输出重复点，`quad.test.cjs` 会失败。
+
+### 已知边界（本轮未涉及）
+
+- 字段到证据仍是按原文匹配的临时关联，待 B 交付 `source_block_ids`。
+- `result_version` 与 `PATCH` 路由（T10）未落地，人工复核与版本冲突未实现。
+- 浏览器脚本不在 CI 中执行（需要本地服务与浏览器），`tests/browser/README.md` 已说明。

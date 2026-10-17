@@ -35,7 +35,9 @@
     return node;
   }
 
-  /* 四点归一化：左上、右上、右下、左下。只按几何位置重排，不改坐标值。 */
+  /* 四点归一化：按围绕中心的方位角排成环，再旋转到「最上、其次最左」的顶点起始。
+     不能按 x+y / y-x 取极值：菱形或存在并列时会把同一顶点取两次、丢掉另一个顶点，
+     证据框会退化成三角或一条线。输出保证四个独立顶点各出现一次。 */
   function normalizeQuad(points) {
     var pts = (points || []).map(function (p) {
       return { x: Number(p.x), y: Number(p.y) };
@@ -43,9 +45,27 @@
       return isFinite(p.x) && isFinite(p.y);
     });
     if (pts.length !== 4) return pts;
-    var bySum = pts.slice().sort(function (a, b) { return (a.x + a.y) - (b.x + b.y); });
-    var byDiff = pts.slice().sort(function (a, b) { return (a.y - a.x) - (b.y - b.x); });
-    return [bySum[0], byDiff[0], bySum[3], byDiff[3]];
+
+    var cx = 0;
+    var cy = 0;
+    pts.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= 4;
+    cy /= 4;
+
+    var ordered = pts.slice().sort(function (a, b) {
+      return Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx);
+    });
+
+    var start = 0;
+    for (var i = 1; i < ordered.length; i++) {
+      var best = ordered[start];
+      var cur = ordered[i];
+      if (cur.y < best.y - 1e-9 ||
+          (Math.abs(cur.y - best.y) <= 1e-9 && cur.x < best.x)) {
+        start = i;
+      }
+    }
+    return ordered.slice(start).concat(ordered.slice(0, start));
   }
 
   /* 兼容矩形与四点两种输入：{left,top,width,height} 或 {polygon:[...]} */
@@ -385,4 +405,4 @@
     toQuad: toQuad,
     formatConfidence: formatConfidence
   };
-})(window);
+})(typeof window !== "undefined" ? window : this);

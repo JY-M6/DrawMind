@@ -9,13 +9,13 @@
     jobId: "",
     payload: null,
     sampleId: "",
-    imageWidth: 0,
-    imageHeight: 0,
     evidence: { viewer: null, items: [], sourceKind: "unknown", sourceLabel: "" },
   };
 
   let processToken = 0;
   let toastTimer = null;
+  let requestSeq = 0;            // 每次提交递增，用于丢弃过期回写
+  let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
 
   const form = document.getElementById("recognize-form");
   const fileInput = document.getElementById("file-input");
@@ -136,11 +136,8 @@
     fileSize.textContent = humanSize(file.size);
     previewWrap.classList.remove("hidden");
     resetPreviewUrl();
+    // 尺寸不再缓存在全局：每次识别都用本次请求的快照重新量取，避免切图后沿用上一张的尺寸。
     state.previewUrl = URL.createObjectURL(file);
-    preview.onload = () => {
-      state.imageWidth = preview.naturalWidth || 0;
-      state.imageHeight = preview.naturalHeight || 0;
-    };
     preview.src = state.previewUrl;
     setMessage("");
   }
@@ -231,11 +228,11 @@
     };
   }
 
-  function renderResultMode(payload) {
+  function renderResultMode(payload, snapshot) {
     const banner = document.getElementById("result-mode-banner");
     if (!banner) return;
     const info = describeProvider(payload.provider);
-    const sample = samples.find((item) => item.id === state.sampleId);
+    const sample = samples.find((item) => item.id === (snapshot ? snapshot.sampleId : ""));
     banner.dataset.mode = info.demo ? "demo" : "live";
     document.getElementById("result-mode-text").textContent = info.label;
     document.getElementById("result-mode-detail").textContent =
@@ -472,7 +469,7 @@
       " 处候选证据；这是临时关联，待 B 交付 source_block_ids 后改为按来源精确关联。");
   }
 
-  function renderResult(payload) {
+  function renderResult(payload, snapshot) {
     const result = payload.result || {};
     const rows = Array.isArray(result.rows) ? result.rows : [];
     const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
@@ -481,7 +478,7 @@
     const demo = !provider || provider === "demo";
     const mode = payload.mode || (demo ? "demo" : "live");
 
-    renderResultMode(payload);
+    renderResultMode(payload, snapshot);
     const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
     if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
     qualityScore.textContent = percent === null ? "不适用" : percent + "%";
@@ -500,7 +497,7 @@
 
     renderFieldList(rows);
     renderTable(rows);
-    mountEvidence(payload);
+    mountEvidence(payload, snapshot);
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
 
@@ -528,48 +525,64 @@
 
   /* 坐标来源分三级：真实 OCR / 示例自带标注 / 不可用。
      演示提供方返回的是占位坐标，直接画框等于伪造证据，因此单独处理。 */
-  // 原图尺寸可能还没解码完成，这里等一次，避免证据框按 0 尺寸渲染。
-  function ensureImageSize() {
+  // 用一个独立的图片探针量取本次快照的真实像素尺寸。
+  // 解码失败返回 null，界面按「不可用」处理，绝不回退到上一张图的尺寸。
+  function measureImage(url) {
     return new Promise((resolve) => {
-      const done = () => {
-        state.imageWidth = preview.naturalWidth || state.imageWidth || 0;
-        state.imageHeight = preview.naturalHeight || state.imageHeight || 0;
-        resolve();
-      };
-      if (state.imageWidth && state.imageHeight) { resolve(); return; }
-      if (preview.naturalWidth) { done(); return; }
-      preview.addEventListener("load", done, { once: true });
-      preview.addEventListener("error", done, { once: true });
-      window.setTimeout(done, 1500);
+      const probe = new Image();
+      probe.onload = () => resolve({ width: probe.naturalWidth || 0, height: probe.naturalHeight || 0 });
+      probe.onerror = () => resolve(null);
+      probe.src = url;
     });
   }
 
-  async function mountEvidence(payload) {
+  // 证据图当前持有的 object URL；换图时回收上一份，避免泄漏。
+  function adoptEvidenceUrl(url) {
+    if (evidenceObjectUrl && evidenceObjectUrl !== url) URL.revokeObjectURL(evidenceObjectUrl);
+    evidenceObjectUrl = url;
+  }
+
+  function evidenceUnavailable(note, imageText) {
     const viewer = state.evidence.viewer;
-    if (!viewer) return;
-    if (!state.previewUrl) {
-      state.evidence.items = [];
-      setEvidenceSource("none", "坐标来源：不可用");
-      setEvidenceNote("没有可显示的原图，无法定位证据。");
-      renderEvidenceList();
-      selectEvidence(-1);
+    state.evidence.items = [];
+    if (viewer) { viewer.loadImage("", 0, 0); viewer.setItems([]); }
+    if (metricImage) metricImage.textContent = imageText;
+    setEvidenceSource("none", "坐标来源：不可用");
+    setEvidenceNote(note);
+    renderEvidenceList();
+    selectEvidence(-1);
+  }
+
+  async function mountEvidence(payload, snapshot) {
+    const viewer = state.evidence.viewer;
+    if (!viewer || !snapshot) return;
+
+    const measured = await measureImage(snapshot.objectUrl);
+    // 期间已有更新的请求：丢弃本次回写，并回收快照 URL。
+    if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
+
+    if (!measured || !measured.width || !measured.height) {
+      adoptEvidenceUrl(snapshot.objectUrl);
+      evidenceUnavailable(
+        "原图未能解码（文件损坏或格式不支持），本面板不绘制证据框，避免把框画到错误的位置。",
+        "解码失败"
+      );
       return;
     }
-    await ensureImageSize();
-    if (metricImage) {
-      metricImage.textContent = state.imageWidth && state.imageHeight
-        ? state.imageWidth + "×" + state.imageHeight : "未获取";
-    }
+
+    const width = measured.width;
+    const height = measured.height;
+    if (metricImage) metricImage.textContent = width + "×" + height;
+    adoptEvidenceUrl(snapshot.objectUrl);
+    viewer.loadImage(snapshot.objectUrl, width, height);
+
     const provider = String(payload.provider || "");
     const isDemo = !provider || provider === "demo";
-    const sample = samples.find((item) => item.id === state.sampleId);
-    const width = state.imageWidth || 0;
-    const height = state.imageHeight || 0;
+    const sample = samples.find((item) => item.id === snapshot.sampleId);
 
     if (!isDemo) {
       const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
       state.evidence.items = blocks.map(toEvidenceItem);
-      viewer.loadImage(state.previewUrl, width, height);
       viewer.setItems(state.evidence.items);
       setEvidenceSource("ocr", "坐标来源：OCR 输出（provider=" + provider + "）");
       setEvidenceNote("");
@@ -583,11 +596,12 @@
         const response = await fetch(sample.url.replace(/\.png$/i, ".boxes.json"), { cache: "no-store" });
         if (!response.ok) throw new Error("annotation-missing");
         const doc = await response.json();
+        // 标注是异步返回的：若期间已有更新的请求，直接丢弃，避免旧结果覆盖新结果。
+        if (snapshot.id !== requestSeq) return;
         const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
-        const scaleX = doc.image_width && width ? width / doc.image_width : 1;
-        const scaleY = doc.image_height && height ? height / doc.image_height : 1;
+        const scaleX = doc.image_width ? width / doc.image_width : 1;
+        const scaleY = doc.image_height ? height / doc.image_height : 1;
         state.evidence.items = toEvidenceItems(blocks, scaleX, scaleY);
-        viewer.loadImage(state.previewUrl, width || doc.image_width, height || doc.image_height);
         viewer.setItems(state.evidence.items);
         setEvidenceSource("annotation", "坐标来源：示例图纸自带标注（非 OCR 输出）");
         setEvidenceNote("演示提供方的坐标是占位值、与本图文字不对应，本面板改用示例图纸自带标注，仅用于演示与联调；接入真实 OCR 后自动切换为 OCR 坐标。");
@@ -595,17 +609,14 @@
         selectEvidence(-1);
         return;
       } catch (error) {
-        // 没有标注文件时落到下面的不可用分支
+        if (snapshot.id !== requestSeq) return;
       }
     }
 
-    state.evidence.items = [];
-    viewer.loadImage(state.previewUrl, width, height);
-    viewer.setItems([]);
-    setEvidenceSource("none", "坐标来源：不可用");
-    setEvidenceNote("当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。");
-    renderEvidenceList();
-    selectEvidence(-1);
+    evidenceUnavailable(
+      "当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。",
+      "未获取"
+    );
   }
 
 
@@ -681,9 +692,19 @@
       return;
     }
 
+    // 提交瞬间固定本次请求的图片与示例标识：
+    // 等待期间用户换图，也只能影响到下一次请求，不会把本次文字块画到新图上。
+    const snapshot = {
+      id: ++requestSeq,
+      objectUrl: URL.createObjectURL(state.file),
+      sampleId: state.sampleId,
+      fileName: state.file.name,
+      demoText: demoText ? demoText.value : "",
+    };
+
     const formData = new FormData();
     formData.append("file", state.file);
-    if (demoText) formData.append("demo_text", demoText.value);
+    if (snapshot.demoText) formData.append("demo_text", snapshot.demoText);
 
     setLoading(true);
     setMessage("");
@@ -692,17 +713,20 @@
       const response = await fetch("/api/recognize", { method: "POST", body: formData });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "识别失败，请检查服务配置。");
+      if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
       completeProcessAnimation();
-      renderResult(payload);
+      renderResult(payload, snapshot);
       setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
       showToast("识别完成");
     } catch (error) {
+      URL.revokeObjectURL(snapshot.objectUrl);
+      if (snapshot.id !== requestSeq) return;
       processToken += 1;
       processStrip.classList.add("hidden");
       setMessage(error.message || "请求失败，请稍后重试。");
       showToast("识别失败，请查看错误提示");
     } finally {
-      setLoading(false);
+      if (snapshot.id === requestSeq) setLoading(false);
     }
   });
 
