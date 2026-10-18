@@ -126,6 +126,8 @@
     this.height = Number(height) || 0;
     if (!this.width || !this.height) {
       this.image.removeAttribute("src");
+      this.stage.style.width = "0px";
+      this.stage.style.height = "0px";
       return;
     }
     this.stage.style.width = this.width + "px";

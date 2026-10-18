@@ -64,6 +64,7 @@
   const evidenceSource = document.getElementById("evidence-source");
   const evidenceNote = document.getElementById("evidence-note");
   const evidenceZoom = document.getElementById("evidence-zoom");
+  const evidenceStatus = document.getElementById("evidence-status");
   const rawText = document.getElementById("raw-text");
   const jsonText = document.getElementById("json-text");
   const copyButton = document.getElementById("copy-button");
@@ -71,7 +72,7 @@
   const toast = document.getElementById("toast");
 
   const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
-  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注（非 OCR）", none: "不可用" };
+  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注（非 OCR）", none: "不可用", loading: "准备中" };
 
   const CARD_META = {
     "标题": ["题", "#246bfd", "#edf3ff"],
@@ -542,39 +543,90 @@
     evidenceObjectUrl = url;
   }
 
-  function evidenceUnavailable(note, imageText) {
+  function showEvidenceStatus(text) {
+    if (!evidenceStatus) return;
+    evidenceStatus.textContent = text;
+    evidenceStatus.hidden = false;
+  }
+
+  function hideEvidenceStatus() {
+    if (evidenceStatus) evidenceStatus.hidden = true;
+  }
+
+  /* 新结果发布时先整体清空上一轮证据：画布、框、列表、检查器、来源、像素指标。
+     否则在解码/标注等待期间会出现"新图配旧框、旧列表、旧来源"的中间态。 */
+  function beginEvidenceLoading() {
     const viewer = state.evidence.viewer;
     state.evidence.items = [];
-    if (viewer) { viewer.loadImage("", 0, 0); viewer.setItems([]); }
-    if (metricImage) metricImage.textContent = imageText;
-    setEvidenceSource("none", "坐标来源：不可用");
+    if (viewer) {
+      viewer.setItems([]);
+      viewer.loadImage("", 0, 0);
+    }
+    evidenceList.replaceChildren();
+    const loading = document.createElement("li");
+    loading.className = "evidence-empty";
+    loading.textContent = "正在准备证据…";
+    evidenceList.appendChild(loading);
+    if (evidenceCount) evidenceCount.textContent = "—";
+    evidenceInspector.replaceChildren();
+    const hint = document.createElement("p");
+    hint.className = "evidence-inspector-empty";
+    hint.textContent = "正在准备证据…";
+    evidenceInspector.appendChild(hint);
+    setEvidenceSource("loading", "坐标来源：准备中");
+    if (metricEvidence) metricEvidence.textContent = "准备中";
+    if (metricImage) metricImage.textContent = "—";
+    setEvidenceNote("");
+    showEvidenceStatus("正在解码原图并准备证据…");
+  }
+
+  /* 图、框、列表、来源、指标在同一段同步代码里一次性发布，中间不插入 await。 */
+  function publishEvidence(snapshot, measured, items, kind, label, note) {
+    const viewer = state.evidence.viewer;
+    adoptEvidenceUrl(snapshot.objectUrl);
+    viewer.loadImage(snapshot.objectUrl, measured.width, measured.height);
+    state.evidence.items = items;
+    viewer.setItems(items);
+    if (metricImage) metricImage.textContent = measured.width + "×" + measured.height;
+    setEvidenceSource(kind, label);
     setEvidenceNote(note);
     renderEvidenceList();
+    renderInspector(-1);
     selectEvidence(-1);
+    hideEvidenceStatus();
+  }
+
+  function evidenceDecodeFailed() {
+    const viewer = state.evidence.viewer;
+    state.evidence.items = [];
+    if (viewer) { viewer.setItems([]); viewer.loadImage("", 0, 0); }
+    evidenceList.replaceChildren();
+    const empty = document.createElement("li");
+    empty.className = "evidence-empty";
+    empty.textContent = "原图无法解码，未生成证据。";
+    evidenceList.appendChild(empty);
+    if (evidenceCount) evidenceCount.textContent = "0";
+    renderInspector(-1);
+    setEvidenceSource("none", "坐标来源：不可用");
+    if (metricEvidence) metricEvidence.textContent = "不可用";
+    if (metricImage) metricImage.textContent = "解码失败";
+    setEvidenceNote("原图未能解码（文件损坏或格式不支持），本面板不绘制证据框，避免把框画到错误的位置。");
+    showEvidenceStatus("原图解码失败");
   }
 
   async function mountEvidence(payload, snapshot) {
     const viewer = state.evidence.viewer;
     if (!viewer || !snapshot) return;
 
-    const measured = await measureImage(snapshot.objectUrl);
-    // 期间已有更新的请求：丢弃本次回写，并回收快照 URL。
-    if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
+    beginEvidenceLoading();
 
+    const measured = await measureImage(snapshot.objectUrl);
+    // 期间已有更新的请求：丢弃本次回写并回收快照 URL，不触碰当前画面。
+    if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
     if (!measured || !measured.width || !measured.height) {
-      adoptEvidenceUrl(snapshot.objectUrl);
-      evidenceUnavailable(
-        "原图未能解码（文件损坏或格式不支持），本面板不绘制证据框，避免把框画到错误的位置。",
-        "解码失败"
-      );
+      evidenceDecodeFailed();
       return;
     }
-
-    const width = measured.width;
-    const height = measured.height;
-    if (metricImage) metricImage.textContent = width + "×" + height;
-    adoptEvidenceUrl(snapshot.objectUrl);
-    viewer.loadImage(snapshot.objectUrl, width, height);
 
     const provider = String(payload.provider || "");
     const isDemo = !provider || provider === "demo";
@@ -582,12 +634,8 @@
 
     if (!isDemo) {
       const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
-      state.evidence.items = blocks.map(toEvidenceItem);
-      viewer.setItems(state.evidence.items);
-      setEvidenceSource("ocr", "坐标来源：OCR 输出（provider=" + provider + "）");
-      setEvidenceNote("");
-      renderEvidenceList();
-      selectEvidence(-1);
+      publishEvidence(snapshot, measured, blocks.map(toEvidenceItem),
+                      "ocr", "坐标来源：OCR 输出（provider=" + provider + "）", "");
       return;
     }
 
@@ -596,27 +644,22 @@
         const response = await fetch(sample.url.replace(/\.png$/i, ".boxes.json"), { cache: "no-store" });
         if (!response.ok) throw new Error("annotation-missing");
         const doc = await response.json();
-        // 标注是异步返回的：若期间已有更新的请求，直接丢弃，避免旧结果覆盖新结果。
         if (snapshot.id !== requestSeq) return;
         const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
-        const scaleX = doc.image_width ? width / doc.image_width : 1;
-        const scaleY = doc.image_height ? height / doc.image_height : 1;
-        state.evidence.items = toEvidenceItems(blocks, scaleX, scaleY);
-        viewer.setItems(state.evidence.items);
-        setEvidenceSource("annotation", "坐标来源：示例图纸自带标注（非 OCR 输出）");
-        setEvidenceNote("演示提供方的坐标是占位值、与本图文字不对应，本面板改用示例图纸自带标注，仅用于演示与联调；接入真实 OCR 后自动切换为 OCR 坐标。");
-        renderEvidenceList();
-        selectEvidence(-1);
+        const scaleX = doc.image_width ? measured.width / doc.image_width : 1;
+        const scaleY = doc.image_height ? measured.height / doc.image_height : 1;
+        publishEvidence(snapshot, measured, toEvidenceItems(blocks, scaleX, scaleY),
+                        "annotation", "坐标来源：示例图纸自带标注（非 OCR 输出）",
+                        "演示提供方的坐标是占位值、与本图文字不对应，本面板改用示例图纸自带标注，仅用于演示与联调；接入真实 OCR 后自动切换为 OCR 坐标。");
         return;
       } catch (error) {
         if (snapshot.id !== requestSeq) return;
       }
     }
 
-    evidenceUnavailable(
-      "当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。",
-      "未获取"
-    );
+    // 有图但没有可用坐标：仍然发布图片，只是不画框并写明原因。
+    publishEvidence(snapshot, measured, [], "none", "坐标来源：不可用",
+                    "当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。");
   }
 
 

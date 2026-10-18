@@ -250,6 +250,96 @@ async function submitAndWait(page) {
     await page.close();
   }
 
+  // ---------- R5：已有结果后再识别，等待期间不得残留上一轮证据 ----------
+  {
+    const { page, errors } = await newPage(browser);
+    let call = 0;
+    await page.route("**/api/recognize", (route) => {
+      call += 1;
+      const body = call === 1 ? ocrPayload(THREE_BLOCKS) : DEMO_PAYLOAD;
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    });
+    await loadSample(page);
+    await submitAndWait(page);
+    await page.waitForTimeout(500);
+    const firstState = await page.evaluate(() => ({
+      kind: document.getElementById("evidence-source").dataset.kind,
+      boxes: document.querySelectorAll(".ev-layer--base polygon").length,
+    }));
+
+    // 第二次识别：标注故意慢返回，检查"请求挂起期间"的中间态
+    await page.route(BOXES, async (route) => { await sleep(1500); await route.continue(); });
+    await page.waitForFunction(() => !document.getElementById("submit-button").disabled, { timeout: 10000 });
+    await page.click("#submit-button");
+    await page.waitForTimeout(400);
+    const mid = await page.evaluate(() => {
+      const img = document.getElementById("evidence-image");
+      return {
+        boxes: document.querySelectorAll(".ev-layer--base polygon").length,
+        imgSrc: img.getAttribute("src"),
+        listText: document.getElementById("evidence-list").textContent,
+        kind: document.getElementById("evidence-source").dataset.kind,
+        metricEvidence: document.getElementById("metric-evidence").textContent,
+        metricImage: document.getElementById("metric-image").textContent,
+        statusHidden: document.getElementById("evidence-status").hidden,
+      };
+    });
+
+    check("R5 上一轮为 OCR 结果（3 个框）", firstState.kind === "ocr" && firstState.boxes === 3,
+      firstState.kind + " | " + firstState.boxes);
+    check("R5 等待期间旧框已清空", mid.boxes === 0, mid.boxes + " 个");
+    check("R5 等待期间画布不再显示旧图", !mid.imgSrc, String(mid.imgSrc).slice(0, 30));
+    check("R5 等待期间列表与来源进入准备中",
+      mid.listText.indexOf("正在准备证据") >= 0 && mid.kind === "loading" &&
+      mid.metricEvidence === "准备中" && mid.metricImage === "—",
+      mid.kind + " | " + mid.metricEvidence + " | " + mid.metricImage);
+    check("R5 等待期间显示加载遮罩", mid.statusHidden === false);
+
+    await page.waitForTimeout(1700);
+    const fin = await page.evaluate(() => ({
+      kind: document.getElementById("evidence-source").dataset.kind,
+      boxes: document.querySelectorAll(".ev-layer--base polygon").length,
+      statusHidden: document.getElementById("evidence-status").hidden,
+    }));
+    check("R5 标注返回后原子发布为新证据",
+      fin.kind === "annotation" && fin.boxes === 31 && fin.statusHidden === true,
+      fin.kind + " | " + fin.boxes + " | hidden=" + fin.statusHidden);
+    check("R5 无 JS 运行时错误", errors.length === 0, errors.join(" | ").slice(0, 120));
+    await page.close();
+  }
+
+  // ---------- R6：标注请求失败 -> 发布图片但不画框 ----------
+  {
+    const { page, errors } = await newPage(browser);
+    await page.route("**/api/recognize", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(DEMO_PAYLOAD) }));
+    await page.route(BOXES, (route) => route.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+    await loadSample(page);
+    await submitAndWait(page);
+    await page.waitForTimeout(900);
+    const out = await page.evaluate(() => ({
+      kind: document.getElementById("evidence-source").dataset.kind,
+      boxes: document.querySelectorAll(".ev-layer--base polygon").length,
+      imgWidth: document.getElementById("evidence-image").naturalWidth,
+      metricImage: document.getElementById("metric-image").textContent,
+      note: document.getElementById("evidence-note").textContent,
+      statusHidden: document.getElementById("evidence-status").hidden,
+    }));
+    check("R6 标注失败时不画框并标记不可用",
+      out.kind === "none" && out.boxes === 0, out.kind + " | " + out.boxes);
+    check("R6 仍显示原图并给出真实像素",
+      out.imgWidth === 1700 && out.metricImage === "1700×1200",
+      out.imgWidth + " | " + out.metricImage);
+    check("R6 说明未返回对应坐标并退出加载态",
+      out.note.indexOf("没有返回与本图对应的坐标") >= 0 && out.statusHidden === true,
+      String(out.statusHidden));
+    // 本用例故意让标注请求 404，这类资源加载错误属预期，只排查真正的脚本异常
+    const unexpected = errors.filter((e) => !/404|Failed to load resource/.test(e));
+    check("R6 无脚本运行时异常（忽略用例制造的 404）", unexpected.length === 0,
+      unexpected.join(" | ").slice(0, 120));
+    await page.close();
+  }
+
   await browser.close();
   const failed = results.filter((r) => !r.ok);
   console.log("\n===== " + (results.length - failed.length) + "/" + results.length + " 通过 =====");

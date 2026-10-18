@@ -576,3 +576,16 @@ tbody tr:hover td { background: #fbfdff; }
   .result-body .ev-viewport { height: 380px; }
   .inspector-block .evidence-list { max-height: 240px; }
 }
+
+/* 证据准备中的遮罩：新结果发布时先整体清空再原子发布，避免"新图配旧框" */
+.ev-status {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: rgba(246, 250, 252, 0.86);
+  font-size: 12.5px;
+}
+.evidence-source[data-kind="loading"] { border-color: var(--line-strong); color: var(--muted); background: #f4f7fa; }
