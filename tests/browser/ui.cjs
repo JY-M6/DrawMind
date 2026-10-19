@@ -91,6 +91,23 @@ async function recognize(page) {
   check("结果头状态位已回填", st.status.indexOf("完整度") >= 0, st.status);
   check("演示路径来源标注为示例自带标注", st.sourceKind === "annotation", st.sourceKind);
 
+  // 遮罩必须真正隐藏：只读 hidden 属性会被作者样式里的 display:grid 骗过
+  const overlay = await page.evaluate(() => {
+    const el = document.getElementById("evidence-status");
+    const vp = document.getElementById("evidence-viewport").getBoundingClientRect();
+    const top = document.elementFromPoint(vp.left + vp.width / 2, vp.top + vp.height / 2);
+    return {
+      hidden: el.hidden,
+      display: getComputedStyle(el).display,
+      detached: el.offsetParent === null,
+      topClass: top ? (top.getAttribute("class") || top.tagName) : null,
+    };
+  });
+  check("成功结果后遮罩真正隐藏（display:none 且不占位）",
+    overlay.hidden && overlay.display === "none" && overlay.detached,
+    overlay.display + " | detached=" + overlay.detached);
+  check("画布中心命中的不是遮罩层", overlay.topClass !== "ev-status", String(overlay.topClass).slice(0, 30));
+
   // 原图坐标 -> 屏幕坐标
   const worst = await page.evaluate(async () => {
     const doc = await (await fetch("/static/samples/mechanical_shaft.boxes.json")).json();
@@ -124,6 +141,27 @@ async function recognize(page) {
     return w;
   });
   check("原图坐标→屏幕坐标误差 < 1.5px", worst < 1.5, "worst=" + worst.toFixed(3) + "px");
+
+  // 真实点击画布上的文字块（不使用 force，也不用元素选择器：
+  // 相邻 ev-hit 的宽描边会互相遮挡，用户实际点的就是坐标处最上层的那个）
+  const hitPoint = await page.evaluate(() => {
+    const poly = document.querySelector('.ev-layer--base polygon[data-index="3"]');
+    const r = poly.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const el = document.elementFromPoint(x, y);
+    return { x, y, topClass: el ? (el.getAttribute("class") || el.tagName) : null };
+  });
+  check("文字块位置命中的是可点击文字块而非遮罩", hitPoint.topClass === "ev-hit", String(hitPoint.topClass));
+  await page.mouse.click(hitPoint.x, hitPoint.y);
+  await page.waitForTimeout(250);
+  const picked = await page.evaluate(() => ({
+    selected: document.querySelectorAll(".ev-box--select.is-on").length,
+    inspector: document.getElementById("evidence-inspector").textContent,
+  }));
+  check("真实点击画布文字块可选中（遮罩未拦截）",
+    picked.selected === 1 && picked.inspector.indexOf("原图像素") >= 0,
+    picked.selected + " 个选中");
 
   await page.click("#field-list .field-row:not(:disabled)");
   await page.waitForTimeout(350);

@@ -187,6 +187,46 @@ FAIL  R5 等待期间显示加载遮罩
 
 `pytest` 8 项；`quad.test.cjs` 16 项、`ui.cjs` 18 项、`regressions.cjs` 28 项，全部通过。
 
+## 第七轮：加载遮罩的可点击性回归
+
+第三次复审（`CHANGES_REQUESTED`，针对 `3f4d81f`）指出：上一轮新增的加载遮罩本身有可见性回归。
+
+### 问题
+
+`.ev-status { display: grid; }` 属于作者样式，**覆盖了 `hidden` 属性对应的 UA 规则 `display: none`**。
+于是 `hideEvidenceStatus()` 只把 `hidden` 设为 `true`，遮罩实际仍为 `display: grid`：
+31 个证据框已生成后遮罩仍然盖在画布上，`elementFromPoint` 命中 `evidence-status`，并且拦截画布点击。
+此前的 R5/R6 只断言 `hidden` 属性，属于"测属性不测实际效果"。
+
+### 修法
+
+```css
+.ev-status[hidden] { display: none; }
+```
+
+### 断言升级
+
+- `ui.cjs` 新增 4 项：`getComputedStyle` 的 `display === "none"`、`offsetParent === null`、
+  画布中心与文字块位置 `elementFromPoint` 均不命中 `ev-status`、按坐标**真实点击**后选中框唯一且检查器有内容；
+- `regressions.cjs` 的 R5/R6 终态断言由 `hidden` 改为 `hidden && display === "none"`。
+
+### 变异校验
+
+去掉 `[hidden]` 规则后重跑 `ui.cjs`，四条新断言全部转红：
+
+```
+FAIL  成功结果后遮罩真正隐藏（display:none 且不占位）  :: grid | detached=false
+FAIL  画布中心命中的不是遮罩层  :: ev-status
+FAIL  文字块位置命中的是可点击文字块而非遮罩  :: ev-status
+FAIL  真实点击画布文字块可选中（遮罩未拦截）  :: 0 个选中
+```
+
+恢复后 `ui.cjs` 22/22。
+
+### 结果
+
+`pytest` 8 项；`quad.test.cjs` 16 项、`ui.cjs` 22 项、`regressions.cjs` 29 项，全部通过。
+
 ## 阻塞清单
 
 1. T04 与 T05 未落地：没有 `block_id`、`polygon` 与原图 `image_width/image_height`，

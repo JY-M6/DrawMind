@@ -296,14 +296,20 @@ async function submitAndWait(page) {
     check("R5 等待期间显示加载遮罩", mid.statusHidden === false);
 
     await page.waitForTimeout(1700);
-    const fin = await page.evaluate(() => ({
-      kind: document.getElementById("evidence-source").dataset.kind,
-      boxes: document.querySelectorAll(".ev-layer--base polygon").length,
-      statusHidden: document.getElementById("evidence-status").hidden,
-    }));
+    const fin = await page.evaluate(() => {
+      const el = document.getElementById("evidence-status");
+      return {
+        kind: document.getElementById("evidence-source").dataset.kind,
+        boxes: document.querySelectorAll(".ev-layer--base polygon").length,
+        statusHidden: el.hidden,
+        statusDisplay: getComputedStyle(el).display,
+      };
+    });
     check("R5 标注返回后原子发布为新证据",
-      fin.kind === "annotation" && fin.boxes === 31 && fin.statusHidden === true,
-      fin.kind + " | " + fin.boxes + " | hidden=" + fin.statusHidden);
+      fin.kind === "annotation" && fin.boxes === 31, fin.kind + " | " + fin.boxes);
+    check("R5 发布后遮罩真正隐藏（display:none）",
+      fin.statusHidden === true && fin.statusDisplay === "none",
+      "hidden=" + fin.statusHidden + " display=" + fin.statusDisplay);
     check("R5 无 JS 运行时错误", errors.length === 0, errors.join(" | ").slice(0, 120));
     await page.close();
   }
@@ -324,15 +330,17 @@ async function submitAndWait(page) {
       metricImage: document.getElementById("metric-image").textContent,
       note: document.getElementById("evidence-note").textContent,
       statusHidden: document.getElementById("evidence-status").hidden,
+      statusDisplay: getComputedStyle(document.getElementById("evidence-status")).display,
     }));
     check("R6 标注失败时不画框并标记不可用",
       out.kind === "none" && out.boxes === 0, out.kind + " | " + out.boxes);
     check("R6 仍显示原图并给出真实像素",
       out.imgWidth === 1700 && out.metricImage === "1700×1200",
       out.imgWidth + " | " + out.metricImage);
-    check("R6 说明未返回对应坐标并退出加载态",
-      out.note.indexOf("没有返回与本图对应的坐标") >= 0 && out.statusHidden === true,
-      String(out.statusHidden));
+    check("R6 说明未返回对应坐标并真正退出加载态",
+      out.note.indexOf("没有返回与本图对应的坐标") >= 0 &&
+      out.statusHidden === true && out.statusDisplay === "none",
+      "hidden=" + out.statusHidden + " display=" + out.statusDisplay);
     // 本用例故意让标注请求 404，这类资源加载错误属预期，只排查真正的脚本异常
     const unexpected = errors.filter((e) => !/404|Failed to load resource/.test(e));
     check("R6 无脚本运行时异常（忽略用例制造的 404）", unexpected.length === 0,

@@ -588,4 +588,7 @@ tbody tr:hover td { background: #fbfdff; }
   background: rgba(246, 250, 252, 0.86);
   font-size: 12.5px;
 }
+/* 作者样式里的 display:grid 会覆盖 hidden 属性的 UA 默认 display:none，
+   必须显式声明，否则遮罩隐藏后仍会拦截画布点击。 */
+.ev-status[hidden] { display: none; }
 .evidence-source[data-kind="loading"] { border-color: var(--line-strong); color: var(--muted); background: #f4f7fa; }
