@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import uuid
+import warnings
 from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_file
+from PIL import Image
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
@@ -95,20 +97,40 @@ def recognize():
     if not _allowed_file(file.filename):
         return jsonify({"error": "仅支持 png、jpg、jpeg、bmp、tif、tiff、webp 图片。"}), 400
 
+    extension = file.filename.rsplit(".", 1)[1].lower()
+    image_format = {"jpg": "JPEG", "jpeg": "JPEG", "tif": "TIFF", "tiff": "TIFF"}.get(
+        extension, extension.upper()
+    )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(file.stream, formats=[image_format]) as image:
+                image.verify()
+            file.stream.seek(0)
+            with Image.open(file.stream, formats=[image_format]) as image:
+                image.load()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
+        return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
+    finally:
+        file.stream.seek(0)
+
     safe_name = secure_filename(file.filename) or "drawing"
     job_id = uuid.uuid4().hex
     _ensure_storage_dirs()
     upload_path = _upload_folder() / f"{job_id}_{safe_name}"
     file.save(upload_path)
 
+    stage = "初始化"
     try:
         provider = build_ocr_provider(app.config)
         image_bytes = upload_path.read_bytes()
+        stage = "OCR"
         blocks = provider.recognize(
             image_bytes=image_bytes,
             filename=file.filename,
             demo_text=request.form.get("demo_text", ""),
         )
+        stage = "结构化解析"
         result = extract_structured(blocks, filename=file.filename)
         result.update(
             {
@@ -118,7 +140,22 @@ def recognize():
             }
         )
     except Exception as exc:
-        return jsonify({"error": str(exc), "job_id": job_id}), 502
+        # 不记录异常全文，避免第三方异常携带认证头、密钥或请求正文。
+        app.logger.warning("识别任务失败：job_id=%s，stage=%s，exception_type=%s", job_id, stage, type(exc).__name__)
+        failure = {
+            "job_id": job_id,
+            "status": "failed",
+            "error_code": "RECOGNITION_FAILED",
+            "error": "识别失败，请凭任务编号检查服务配置或稍后重试。",
+        }
+        record = {
+            **failure,
+            "stage": stage,
+            "ocr_mode": app.config["HUAWEI_MODE"],
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        _json_path(job_id).write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        return jsonify(failure), 502
 
     payload = {
         "job_id": job_id,
@@ -141,6 +178,8 @@ def export(job_id: str):
     payload = _load_job(job_id)
     if not payload:
         return jsonify({"error": "找不到该识别任务，请重新识别。"}), 404
+    if payload.get("status") == "failed":
+        return jsonify({"error": "识别失败的任务不能导出，请重新识别。", "error_code": "JOB_FAILED", "job_id": job_id}), 409
 
     result = payload["result"]
     _ensure_storage_dirs()
