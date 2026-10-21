@@ -1,0 +1,84 @@
+{
+  "说明": "手工构造的契约草案，非真实云响应；除识别失败外的增量字段与版本接口尚未实现。",
+  "正常": {
+    "http_status": 200,
+    "method": "POST",
+    "path": "/api/recognize",
+    "body": {
+      "job_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "provider": "huaweicloud-ocr",
+      "schema_version": "1.0-draft",
+      "result_version": 1,
+      "image_width": 1700,
+      "image_height": 1200,
+      "coordinate_space": "ocr_input_pixels",
+      "result": {
+        "file_name": "contract_sample.png",
+        "title": "支架",
+        "part_numbers": ["EXAMPLE-001"],
+        "dimensions": [],
+        "materials": ["45钢"],
+        "remarks": [],
+        "confidence": null,
+        "rows": [{"field": "材料", "value": "45钢"}],
+        "rule_version": null,
+        "review_status": "unreviewed",
+        "field_sources": {"materials": [{"source_block_ids": ["b001"]}]},
+        "issues": []
+      },
+      "blocks": [{
+        "block_id": "b001",
+        "text": "材料：45钢",
+        "text_raw": "材料：45钢",
+        "left": 70,
+        "top": 210,
+        "width": 130,
+        "height": 40,
+        "polygon": [{"x": 70, "y": 210}, {"x": 200, "y": 210}, {"x": 200, "y": 250}, {"x": 70, "y": 250}],
+        "confidence": null
+      }]
+    }
+  },
+  "待复核": {
+    "http_status": 200,
+    "method": "POST",
+    "path": "/api/recognize",
+    "body": {
+      "job_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "provider": "huaweicloud-ocr",
+      "schema_version": "1.0-draft",
+      "result_version": 1,
+      "image_width": 1700,
+      "image_height": 1200,
+      "coordinate_space": "ocr_input_pixels",
+      "result": {
+        "file_name": "review_sample.png",
+        "title": "支架",
+        "part_numbers": [],
+        "dimensions": [],
+        "materials": ["45钢 A A"],
+        "remarks": [],
+        "confidence": null,
+        "rows": [{"field": "材料", "value": "45钢 A A"}],
+        "rule_version": null,
+        "review_status": "needs_review",
+        "field_sources": {"materials": [{"source_block_ids": ["b001"]}]},
+        "issues": [{"code": "FIELD_CONTAMINATION", "field": "materials", "message": "材料候选混入剖面标记，需要复核。", "source_block_ids": ["b001"]}]
+      },
+      "blocks": [{"block_id": "b001", "text": "材料：45钢 A A", "text_raw": "材料：45钢 A A", "left": 0, "top": 0, "width": 0, "height": 0, "polygon": null, "confidence": null}]
+    }
+  },
+  "识别失败": {
+    "http_status": 502,
+    "method": "POST",
+    "path": "/api/recognize",
+    "body": {"job_id": "cccccccccccccccccccccccccccccccc", "status": "failed", "error_code": "RECOGNITION_FAILED", "error": "识别失败，请凭任务编号检查服务配置或稍后重试。"}
+  },
+  "版本冲突": {
+    "http_status": 409,
+    "method": "PATCH",
+    "path": "/api/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "request": {"base_result_version": 1, "changes": {"materials": ["45钢"]}},
+    "body": {"job_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "error_code": "VERSION_CONFLICT", "error": "结果已更新，请读取当前版本后重新复核。", "current_result_version": 2}
+  }
+}

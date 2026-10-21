@@ -60,4 +60,6 @@ Excel包含结构化结果、字段明细、OCR原文，尚无指定历史版本
 
 ## T04拟定契约
 
+2026年10月21日已准备[A契约草案](tasks/T04.md)及[四类JSON样例](contracts/t04-examples.json)。草案不是当前运行接口，需B/C确认后再按任务实施。
+
 复用已有路由，先共同确认任务状态、schema_version、result_version、rule_version、原图元数据、OCR块ID与polygon、字段来源和review_status。正常、待复核、失败、冲突四类样例需三方会签；确认、补录、不适用、手工证据及指定版本导出随后实现。接口落地后更新本页。
