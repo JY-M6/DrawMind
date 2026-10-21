@@ -1,0 +1,299 @@
+"""信息完整性与识别可靠性校核。
+
+边界（与 docs/contracts/fields.md 一致）：
+- 只判断“能不能提取、是否可追溯、表达是否残缺”，不判断零件设计是否正确。
+- 未实现的规则不假装通过：issues 为空只表示已定义的规则未发现问题。
+- 低置信度阈值是暂定值，尚未在验证集上标定，报告时必须说明。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Mapping
+
+RULE_VERSION = "2026.10-b0.1"
+
+# 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
+DEFAULT_LOW_CONFIDENCE = 0.9
+
+# 方案 6-1：图号、名称、材料为必要字段。
+REQUIRED_FIELDS = ("drawing_number", "title", "material")
+
+SEVERITY_FAILED = "failed"
+SEVERITY_NEEDS_REVIEW = "needs_review"
+SEVERITY_INFO = "info"
+
+INCOMPLETE_TAIL_RE = re.compile(r"(?:±|[+\-]|/)\s*$")
+
+_ENGINEERING_SYMBOL_RE = re.compile(r"(?:Ø|±|°|\bR[az]\s*\d|\bM\s*\d|\bC\s*\d|\d\s*×\s*\d)")
+
+
+def _fields_by_type(result: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in result.get("fields", []) or []:
+        grouped.setdefault(str(item.get("type", "")), []).append(item)
+    return grouped
+
+
+def _issue(
+    *,
+    rule_id: str,
+    severity: str,
+    message: str,
+    suggested_action: str,
+    field_id: str | None = None,
+    item_id: str | None = None,
+    source_block_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "issue_id": "",
+        "rule_id": rule_id,
+        "rule_version": RULE_VERSION,
+        "severity": severity,
+        "field_id": field_id,
+        "item_id": item_id,
+        "source_block_ids": list(source_block_ids or []),
+        "message": message,
+        "suggested_action": suggested_action,
+    }
+
+
+def _confidence_value(value: Any) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _check_required_fields(
+    grouped: dict[str, list[dict[str, Any]]], issues: list[dict[str, Any]]
+) -> None:
+    for field_type in REQUIRED_FIELDS:
+        candidates = [item for item in grouped.get(field_type, []) if str(item.get("value", "")).strip()]
+        if not candidates:
+            issues.append(
+                _issue(
+                    rule_id="required_field_missing",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"未识别到必要字段 {field_type}，请人工确认图上是否存在。",
+                    suggested_action="对照原图补录，或确认该字段不适用。",
+                )
+            )
+
+    # 零件号不是所有图纸都标注，缺失只作一般提示，不判为必要字段缺失。
+    if not grouped.get("part_number"):
+        issues.append(
+            _issue(
+                rule_id="part_number_absent",
+                severity=SEVERITY_INFO,
+                message="未识别到零件号，图号与零件号需分别保留。",
+                suggested_action="如原图有零件号，人工补录并注明来源。",
+            )
+        )
+
+
+def _check_confidence(
+    result: Mapping[str, Any], issues: list[dict[str, Any]], threshold: float
+) -> None:
+    entries = list(result.get("fields", []) or []) + list(result.get("engineering_items", []) or [])
+    seen_confidence = False
+    low_items: list[dict[str, Any]] = []
+    missing_items: list[dict[str, Any]] = []
+
+    for entry in entries:
+        confidence = _confidence_value(entry.get("ocr_confidence"))
+        if confidence is None:
+            if entry.get("source_block_ids"):
+                missing_items.append(entry)
+            continue
+        seen_confidence = True
+        if confidence < threshold:
+            low_items.append(entry)
+
+    if not seen_confidence and entries:
+        issues.append(
+            _issue(
+                rule_id="confidence_missing",
+                severity=SEVERITY_NEEDS_REVIEW,
+                message="OCR 响应未提供置信度，不能以任何默认高分替代。",
+                suggested_action="页面显示“未提供”，并将相关字段置为待复核。",
+            )
+        )
+    elif missing_items:
+        issues.append(
+            _issue(
+                rule_id="confidence_missing",
+                severity=SEVERITY_INFO,
+                message=f"{len(missing_items)} 个字段或条目的来源块未提供置信度。",
+                suggested_action="仅对这些字段显示“未提供”，其余字段按实际分数展示。",
+                source_block_ids=missing_items[0].get("source_block_ids"),
+            )
+        )
+
+    for entry in low_items:
+        issues.append(
+            _issue(
+                rule_id="low_confidence",
+                severity=SEVERITY_NEEDS_REVIEW,
+                message=(
+                    f"字段 {entry.get('type')} 的来源置信度 {entry.get('ocr_confidence')} "
+                    f"低于暂定阈值 {threshold}。"
+                ),
+                suggested_action="对照原图复核该字段，不要直接采用识别值。",
+                field_id=entry.get("field_id"),
+                item_id=entry.get("item_id"),
+                source_block_ids=entry.get("source_block_ids"),
+            )
+        )
+
+
+def _check_conflicts(
+    grouped: dict[str, list[dict[str, Any]]], issues: list[dict[str, Any]]
+) -> None:
+    for field_type, entries in grouped.items():
+        if field_type in {"remarks", "technical_requirements"}:
+            continue
+        values = [str(entry.get("value", "")).strip() for entry in entries]
+        distinct = {value.casefold() for value in values if value}
+        if len(distinct) > 1:
+            issues.append(
+                _issue(
+                    rule_id="field_conflict",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"字段 {field_type} 存在多个不同候选：{'、'.join(values)}。",
+                    suggested_action="并列展示候选来源，由人工确认，禁止静默选取。",
+                    source_block_ids=entries[0].get("source_block_ids"),
+                )
+            )
+
+
+def _check_material_misclassified(
+    grouped: dict[str, list[dict[str, Any]]], issues: list[dict[str, Any]]
+) -> None:
+    materials = {
+        str(entry.get("value", "")).strip().casefold()
+        for entry in grouped.get("material", [])
+        if str(entry.get("value", "")).strip()
+    }
+    if not materials:
+        return
+    for entry in grouped.get("part_number", []):
+        value = str(entry.get("value", "")).strip()
+        if value.casefold() in materials:
+            issues.append(
+                _issue(
+                    rule_id="material_misclassified",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"材料值 {value} 同时出现在零件号候选，属于字段归属冲突。",
+                    suggested_action="按区域和标签确认归属，材料不兼任零件号。",
+                    field_id=entry.get("field_id"),
+                    source_block_ids=entry.get("source_block_ids"),
+                )
+            )
+
+
+def _check_items(
+    result: Mapping[str, Any], issues: list[dict[str, Any]]
+) -> None:
+    for item in result.get("engineering_items", []) or []:
+        raw_text = str(item.get("raw_text", "")).strip()
+        tolerance = item.get("tolerance") or {}
+
+        if INCOMPLETE_TAIL_RE.search(raw_text):
+            issues.append(
+                _issue(
+                    rule_id="incomplete_expression",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"工程表达 {raw_text} 在公差或分隔符后缺少数值。",
+                    suggested_action="对照原文确认完整表达，禁止补猜数值。",
+                    item_id=item.get("item_id"),
+                    source_block_ids=item.get("source_block_ids"),
+                )
+            )
+
+        upper = tolerance.get("upper")
+        lower = tolerance.get("lower")
+        if upper is not None and lower is not None and float(upper) < float(lower):
+            issues.append(
+                _issue(
+                    rule_id="value_suspected",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"尺寸 {raw_text} 的上偏差小于下偏差，疑似上下颠倒。",
+                    suggested_action="标记识别疑点并由人工核对，不判定设计错误。",
+                    item_id=item.get("item_id"),
+                    source_block_ids=item.get("source_block_ids"),
+                )
+            )
+
+        if item.get("value") is not None and not item.get("source_block_ids"):
+            issues.append(
+                _issue(
+                    rule_id="evidence_missing",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"条目 {raw_text} 无法绑定 OCR 文本块。",
+                    suggested_action="保留数值为待复核，不呈现为确定结论。",
+                    item_id=item.get("item_id"),
+                )
+            )
+
+
+def _check_title_suspected(
+    grouped: dict[str, list[dict[str, Any]]], issues: list[dict[str, Any]]
+) -> None:
+    for entry in grouped.get("title", []):
+        value = str(entry.get("value", "")).strip()
+        if value and _ENGINEERING_SYMBOL_RE.search(value):
+            issues.append(
+                _issue(
+                    rule_id="value_suspected",
+                    severity=SEVERITY_NEEDS_REVIEW,
+                    message=f"名称字段 {value} 含工程符号或尺寸表达，疑似误归类。",
+                    suggested_action="确认该文本是否属于尺寸或粗糙度标注，不要当作图纸名称。",
+                    field_id=entry.get("field_id"),
+                    source_block_ids=entry.get("source_block_ids"),
+                )
+            )
+
+
+def compute_completeness(fields: list[dict[str, Any]]) -> dict[str, Any]:
+    """字段完整度 = 已识别的适用必要字段数 ÷ 适用必要字段总数。"""
+
+    recognized = {
+        str(item.get("type", ""))
+        for item in fields
+        if str(item.get("value", "")).strip()
+    }
+    applicable = list(REQUIRED_FIELDS)
+    hit = [field for field in applicable if field in recognized]
+    denominator = len(applicable)
+    return {
+        "applicable_fields": applicable,
+        "recognized_fields": hit,
+        "numerator": len(hit),
+        "denominator": denominator,
+        "ratio": round(len(hit) / denominator, 4) if denominator else None,
+    }
+
+
+def validate_result(
+    result: Mapping[str, Any], config: Mapping[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """按已实现的规则返回问题清单；不修改入参。"""
+
+    config = config or {}
+    threshold = _confidence_value(config.get("low_confidence_threshold"))
+    if threshold is None:
+        threshold = DEFAULT_LOW_CONFIDENCE
+
+    grouped = _fields_by_type(result)
+    issues: list[dict[str, Any]] = []
+    _check_required_fields(grouped, issues)
+    _check_confidence(result, issues, threshold)
+    _check_conflicts(grouped, issues)
+    _check_material_misclassified(grouped, issues)
+    _check_items(result, issues)
+    _check_title_suspected(grouped, issues)
+
+    for index, issue in enumerate(issues, start=1):
+        issue["issue_id"] = f"I{index:02d}"
+    return issues

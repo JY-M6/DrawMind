@@ -1,0 +1,191 @@
+"""B 侧工程解析与校核回归：覆盖 A 接管记录中的失败样例及新规则正反例。"""
+
+from services.extractor import build_blocks, parse_document
+
+
+def _run(*lines: str) -> dict:
+    return parse_document(build_blocks(list(lines)), "case.png")
+
+
+def _items(result: dict, item_type: str) -> list[dict]:
+    return [item for item in result["engineering_items"] if item["type"] == item_type]
+
+
+def _issues(result: dict, rule_id: str) -> list[dict]:
+    return [issue for issue in result["issues"] if issue["rule_id"] == rule_id]
+
+
+def test_quantity_and_diameter_are_kept():
+    result = _run("尺寸：4-Φ10")
+    items = _items(result, "diameter")
+
+    assert len(items) == 1
+    assert items[0]["quantity"] == 4
+    assert items[0]["value"] == 10.0
+    assert items[0]["raw_text"] == "4-Ø10"
+    assert "4-Ø10" in result["dimensions"]
+    # 数量前缀不能作为独立尺寸再次计入。
+    assert _items(result, "linear") == []
+
+
+def test_asymmetric_tolerance_is_split():
+    result = _run("尺寸：Φ50 +0.02/-0.01")
+    item = _items(result, "diameter")[0]
+
+    assert item["value"] == 50.0
+    assert item["tolerance"]["upper"] == 0.02
+    assert item["tolerance"]["lower"] == -0.01
+    assert item["tolerance"]["kind"] == "deviation"
+
+
+def test_thread_keeps_pitch_and_accuracy_class():
+    result = _run("尺寸：M8×1.25-6H")
+    item = _items(result, "thread")[0]
+
+    assert item["thread"]["nominal_diameter"] == 8.0
+    assert item["thread"]["pitch"] == 1.25
+    assert item["thread"]["tolerance_class"] == "6H"
+    # 螺纹的 M8 不能被当成配合代号。
+    assert item["fit_code"] is None
+
+
+def test_roughness_and_chamfer_are_not_dimensions():
+    result = _run("尺寸：Ra3.2，C2")
+
+    assert _items(result, "roughness")[0]["value"] == 3.2
+    assert _items(result, "chamfer")[0]["value"] == 2.0
+    assert result["dimensions"] == []
+
+
+def test_fit_code_is_recognized():
+    result = _run("尺寸：Φ20 H7/h6")
+    item = _items(result, "diameter")[0]
+
+    assert item["value"] == 20.0
+    assert item["fit_code"] == "H7/h6"
+    # 未接入标准公差表时不推算偏差。
+    assert item["tolerance"] is None
+
+
+def test_material_is_not_part_number():
+    result = _run("材料：SUS304", "图号：DWG-2024-001-A", "SUS304")
+
+    assert result["materials"] == ["SUS304"]
+    assert "SUS304" not in result["part_numbers"]
+    assert "DWG-2024-001-A" in result["part_numbers"]
+
+
+def test_title_ignores_engineering_marks():
+    result = _run("Ra3.2", "C1", "尺寸：Ø20")
+
+    assert result["title"] == "case"
+    assert _issues(result, "required_field_missing")
+
+
+def test_title_is_taken_from_label():
+    result = _run("图纸名称：传动轴组件", "材料：45钢")
+
+    assert result["title"] == "传动轴组件"
+
+
+def test_field_sources_are_bound_to_split_blocks():
+    blocks = [
+        {
+            "text": "图纸名称",
+            "left": 100,
+            "top": 60,
+            "width": 70,
+            "height": 20,
+            "confidence": 0.99,
+        },
+        {
+            "text": "传动轴组件",
+            "left": 220,
+            "top": 60,
+            "width": 100,
+            "height": 20,
+            "confidence": 0.98,
+        },
+        {
+            "text": "材料",
+            "left": 100,
+            "top": 100,
+            "width": 40,
+            "height": 20,
+            "confidence": 0.97,
+        },
+        {
+            "text": "45钢",
+            "left": 200,
+            "top": 101,
+            "width": 60,
+            "height": 20,
+            "confidence": 0.96,
+        },
+        {
+            "text": "45",
+            "left": 300,
+            "top": 101,
+            "width": 20,
+            "height": 20,
+            "confidence": 0.95,
+        },
+    ]
+    result = parse_document(blocks, "split.png")
+    by_type = {field["type"]: field for field in result["fields"]}
+
+    assert by_type["title"]["value"] == "传动轴组件"
+    assert by_type["title"]["source_block_ids"] == ["block-0", "block-1"]
+    # 只关联最近同排列，不把更右侧的其它列当作材料值。
+    assert by_type["material"]["value"] == "45钢"
+    assert by_type["material"]["source_block_ids"] == ["block-2", "block-3"]
+    assert by_type["material"]["value_origin"] == "ocr_adjacent_block"
+    assert by_type["material"]["review_status"] == "needs_review"
+
+
+def test_reversed_tolerance_is_flagged_as_suspected():
+    result = _run("尺寸：Φ50 -0.01/+0.02")
+
+    assert _issues(result, "value_suspected")
+
+
+def test_incomplete_tolerance_is_flagged_not_guessed():
+    result = _run("尺寸：120±", "尺寸：Φ50 +0.02/")
+
+    incomplete = _issues(result, "incomplete_expression")
+    assert len(incomplete) == 2
+    assert {item["raw_text"] for item in result["engineering_items"]} == {"120±", "Ø50 +0.02/"}
+
+
+def test_required_fields_missing_are_reported():
+    result = _run("尺寸：Ø20")
+
+    missing = _issues(result, "required_field_missing")
+    assert len(missing) == 3
+    assert result["completeness"]["ratio"] == 0.0
+    assert result["completeness"]["denominator"] == 3
+
+
+def test_low_confidence_is_reported():
+    blocks = [
+        {
+            "text": "材料：45钢",
+            "left": 10,
+            "top": 10,
+            "width": 100,
+            "height": 20,
+            "confidence": 0.55,
+        }
+    ]
+    result = parse_document(blocks, "low.png")
+
+    assert _issues(result, "low_confidence")
+    assert result["fields"][0]["ocr_confidence"] == 0.55
+
+
+def test_missing_confidence_never_defaults_to_high_score():
+    blocks = [{"text": "材料：45钢", "left": 10, "top": 10, "width": 100, "height": 20}]
+    result = parse_document(blocks, "noconf.png")
+
+    assert result["fields"][0]["ocr_confidence"] is None
+    assert _issues(result, "confidence_missing")

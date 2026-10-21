@@ -1,0 +1,157 @@
+# 字段与解析契约（B 提供，待 A/C 会签）
+
+状态：草案，未冻结。`schema_version` 与 `rule_version` 均为 `2026.10-b0.1`。
+本文件由 B 维护字段口径、来源约定和校核规则，A 在 T04 会签接口样例，C 会签展示与证据消费。
+会签前可按本文件联调，但不能作为冻结评测口径。
+
+## 解析入口
+
+```python
+from services.extractor import parse_document
+from services.validator import validate_result
+
+result = parse_document(blocks, filename="drawing.png", image_meta=None, config=None)
+issues = validate_result(result, {"low_confidence_threshold": 0.9})
+```
+
+- `blocks`：标准 OCR 块，至少包含 `text`、`left`、`top`；建议带 `width`、`height`、`confidence`、`block_id`。
+  缺少 `block_id` 时按数组下标生成 `block-序号`，与响应中 `blocks` 顺序一致，A 在 T05 补真实块 ID 后替换。
+- `image_meta`：原图元数据（宽高、变换参数等），原样写入结果，B 不解释。
+- B 不处理 HTTP、文件保存、密钥、任务状态；A 负责调用与持久化。
+- 旧键全部保留（`title`、`part_numbers`、`dimensions`、`materials`、`remarks`、`rows` 等），现有页面与 Excel 不需要同步改动即可运行。
+
+## 结果结构
+
+| 键 | 说明 |
+| --- | --- |
+| `schema_version` / `rule_version` | 结构版本与规则版本，规则调整必须同时升级 `rule_version` |
+| `fields` | 基础字段列表，含类型、值、原文、来源块、置信度、来源方式、复核状态 |
+| `engineering_items` | 工程条目列表，含类型、原文、数量、数值、公差、螺纹、配合代号、单位、来源 |
+| `issues` | 校核问题列表，规则 ID 见下文 |
+| `completeness` | 适用必要字段、已识别字段、分子分母与比值 |
+| `dimensions` / `materials` / `part_numbers` | 兼容旧消费方的扁平视图，不再作为评测口径 |
+
+## 基础字段
+
+| 类型 | 中文 | 取值规则 | 空值 |
+| --- | --- | --- | --- |
+| `drawing_number` | 图号 | 图号/图纸编号标签后的编号，保留原字符 | 缺失即为空，不填文件名 |
+| `part_number` | 零件号 | 零件号/件号标签后的编号，与图号分开保存 | 可为空 |
+| `title` | 名称 | 图纸名称/标题标签后的文本 | 缺失时扁平键 `title` 退化为文件名，但 `fields` 不记录，校核报缺失 |
+| `material` | 材料 | 材料/材质标签后的牌号，可带状态说明 | 缺失即为空 |
+| `scale` | 比例 | `数字:数字` 形式 | 缺失即为空 |
+
+字段对象：
+
+```json
+{
+  "field_id": "F03",
+  "type": "material",
+  "value": "45钢",
+  "raw_text": "材料 45钢",
+  "source_block_ids": ["block-23", "block-24"],
+  "ocr_confidence": 0.98,
+  "value_origin": "ocr_adjacent_block",
+  "review_status": "needs_review"
+}
+```
+
+- `value_origin`：`ocr`（同块命中）、`ocr_adjacent_block`（标签与值分块，同行右侧或下一行同列）、
+  `ocr_adjacent_line`（预留，当前实现不再使用）。
+- 分块关联一律 `needs_review`：几何邻近不等于确定归属，必须由人工或后续区域分析确认。
+- 同类型同值多次出现时合并来源块，取最低置信度；同类型不同值保留为多个候选，由校核报冲突，禁止静默选取。
+
+## 工程条目
+
+```json
+{
+  "item_id": "E01",
+  "type": "diameter",
+  "raw_text": "4-Ø10",
+  "raw_line": "尺寸：4-Φ10",
+  "line_index": 3,
+  "quantity": 4,
+  "value": 10.0,
+  "value_text": "10",
+  "extra_values": [],
+  "unit": null,
+  "tolerance": null,
+  "incomplete_tail": false,
+  "thread": null,
+  "fit_code": null,
+  "source_block_ids": ["block-6"],
+  "ocr_confidence": 0.97,
+  "value_origin": "ocr",
+  "review_status": "unreviewed"
+}
+```
+
+| 类型 | 中文 | 示例原文 | 结构化结果 |
+| --- | --- | --- | --- |
+| `linear` | 线性尺寸 | `120±0.05 mm` | value=120，tolerance 对称 ±0.05，unit=mm |
+| `diameter` | 直径 | `4-Φ10`、`Ø32×120` | quantity=4，value=10；`Ø32×120` 记 value=32、extra_values=[120] |
+| `radius` | 半径 | `R5` | value=5 |
+| `angle` | 角度 | `30°` | value=30 |
+| `thread` | 螺纹 | `M8×1.25-6H` | thread={nominal_diameter:8, pitch:1.25, tolerance_class:"6H"} |
+| `roughness` | 粗糙度 | `Ra3.2` | value=3.2，roughness={kind:"ra"} |
+| `chamfer` | 倒角 | `C2` | value=2 |
+
+### 公差
+
+| 写法 | kind | upper | lower |
+| --- | --- | --- | --- |
+| `120±0.05` | `symmetric` | 0.05 | -0.05 |
+| `Φ50 +0.02/-0.01` | `deviation` | 0.02 | -0.01 |
+| `Φ50 -0.01/+0.02` | `deviation` | -0.01 | 0.02，同时报 `value_suspected` |
+
+- 只支持同一文本块内的公差；跨块公差暂不配对，避免错配（见支持边界）。
+- 公差符号后缺值时保留残缺原文并报 `incomplete_expression`，不补猜数值。
+- 公差在 `raw_text` 中完整保留，`raw_text` 是评测与证据展示的基准。
+
+### 配合代号与单位
+
+- 配合代号只接受常见公差带字母，且排除 `M`（螺纹）、`R`（粗糙度）、`C`（倒角）开头；
+  未接入标准公差表时不推算偏差，`fit_code` 仅保留代号原文。
+- `unit` 仅在原文出现 `mm` 时填写，否则为 `null`；禁止给全部数值默认加 `mm`，也禁止用比例换算真实尺寸。
+- `Ø`、`Φ`、`φ`、`∅`、`ø` 统一为 `Ø`；数字间 `x`、`X`、`*` 统一为 `×`；全角转半角。原文另存于 `raw_text` / `raw_line`。
+
+## 校核规则
+
+| rule_id | 触发条件 | 严重度 | 建议动作 |
+| --- | --- | --- | --- |
+| `required_field_missing` | 图号、名称、材料任一缺失 | needs_review | 对照原图补录或确认不适用 |
+| `part_number_absent` | 未识别到零件号 | info | 如有则补录，图号与零件号分开保存 |
+| `low_confidence` | 来源块置信度低于阈值（暂定 0.9，未标定） | needs_review | 复核该字段，不直接采用 |
+| `confidence_missing` | 响应未提供置信度 | needs_review | 显示“未提供”，不填默认高分 |
+| `field_conflict` | 同类型多个不同候选值 | needs_review | 并列来源，人工确认 |
+| `material_misclassified` | 材料值同时出现在零件号候选 | needs_review | 按区域与标签确认归属 |
+| `incomplete_expression` | 公差或分隔符后缺少数值 | needs_review | 对照原文，禁止补猜 |
+| `value_suspected` | 上偏差小于下偏差；名称含工程符号 | needs_review | 标记疑点，不判定设计错误 |
+| `evidence_missing` | 有值但无法绑定 OCR 块 | needs_review | 保持待复核，不呈现为确定结论 |
+
+- 严重度取值：`failed`（处理失败）、`needs_review`（需人工复核）、`info`（一般提示）。
+- 只有已实现规则参与判定；“无 issues” 只表示这些规则未发现问题，不代表图纸满足全部标准或设计正确。
+- 普通不带局部公差、也未声明一般公差的尺寸不得批量报错；当前不发此类提示。
+
+## 完整度
+
+`已识别的适用必要字段数 ÷ 适用必要字段总数`，必要字段为图号、名称、材料。
+`completeness.denominator` 固定为 3 时必须同时展示分母，不设最低分或强制上限。
+OCR 置信度是服务分数，不是系统准确率，不能与完整度混用。
+
+## 支持边界（当前未实现）
+
+1. 跨块公差配对与上下偏差分处两块：保留候选，暂不自动关联。
+2. 形位公差、基准符号、尺寸线几何关系、孔轴属性推断：只保留可读原文，不做完整性承诺。
+3. 独立裸数字（无尺寸标签、无 ±/×/° 上下文）：不提取，避免把图号、比例、日期当尺寸。
+4. 区域划分（标题栏、技术要求区）：T06 依赖 A 的 T05 标准块，当前字段扫描只看块内与邻近块。
+5. 技术要求句子级拆解、自然语言辅助：未实现，`remarks` 仍为原文条目。
+6. 多候选排序与自动择一：不实现；多候选一律并列待复核。
+
+## 与 A/C 的交接
+
+- 给 A：本文件的字段与条目结构、`parse_document` / `validate_result` 签名、规则 ID 与严重度、
+  `block-序号` 暂时充当块 ID 的事实。T04 会签时冻结 `schema_version`；A 补真实块 ID 后 B 同步升级版本。
+- 给 C：字段与条目都带 `source_block_ids`，可与 `blocks` 数组下标对齐；分块关联需显示“待复核”；
+  不要在前端重新推断公差或计算准确率，完整度直接用 `completeness`。
+- 给评测：条目 `raw_text` 是标注与比对基准，`value`/`tolerance`/`thread` 是规范化比较字段。

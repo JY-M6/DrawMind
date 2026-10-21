@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from pathlib import Path
 from typing import Any, Iterable
 
+from services.engineering import geometry_raw_texts, parse_engineering_items
+from services.textnorm import normalize_line as _normalize_line
+from services.textnorm import normalize_text as normalize_engineering_text
+from services.validator import RULE_VERSION, compute_completeness, validate_result
+
+SCHEMA_VERSION = "2026.10-b0.1"
 
 PART_LABEL_RE = re.compile(
     r"(?:零件号|零件编号|图号|图纸编号|件号|产品编号|"
@@ -28,7 +33,9 @@ MATERIAL_DICT_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:"
     r"Q235[A-Z]?|Q345[A-Z]?|Q195[A-Z]?|"
     r"45(?:#|钢)|40Cr|42CrMo|20CrMnTi|38CrMoAl|"
-    r"304L?|316L?|6061|7075|AL6061|"
+    # 不锈钢牌号必须带 SUS 前缀或中文说明，避免把裸数字 304 当成材料。
+    r"SUS\s?\d{3}[A-Z]?|304不锈钢|316不锈钢|"
+    r"6061|7075|AL6061|"
     r"HT200|HT250|ZG230-450|"
     r"不锈钢|碳钢|合金钢|铝合金|黄铜|青铜|铸铁|尼龙|橡胶"
     r")(?![A-Za-z0-9])",
@@ -52,6 +59,13 @@ DIMENSION_TOKEN_RE = re.compile(
 REMARK_LABEL_RE = re.compile(
     r"(?:备注|技术要求|技术条件|说明|NOTE|REMARKS?|"
     r"TECHNICAL\s+REQUIREMENTS?)\s*[:：]?\s*(.*)",
+    re.IGNORECASE,
+)
+
+
+# 标题兜底时必须排除的工程标记行，避免把 Ra3.2、R5、M8、C1 当作图纸名称。
+TITLE_BLOCKED_SYMBOL_RE = re.compile(
+    r"(?:Ø|±|°|(?<![A-Za-z])R[azA-Z]?\s*\d|(?<![A-Za-z])[MC]\s*\d)",
     re.IGNORECASE,
 )
 
@@ -84,40 +98,40 @@ def _get_value(block: Any, key: str, default: Any = "") -> Any:
     return getattr(block, key, default)
 
 
-def _normalize_line(line: str) -> str:
-    line = unicodedata.normalize("NFKC", str(line or ""))
-    line = (
-        line.replace("Φ", "Ø")
-        .replace("φ", "Ø")
-        .replace("∅", "Ø")
-        .replace("ø", "Ø")
-    )
-    # 只在数字之间把 x/X/* 归一化为乘号，避免破坏零件号中的 X。
-    line = re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", "×", line)
-    line = re.sub(r"[ \t]+", " ", line)
-    return line.strip()
-
-
-def normalize_engineering_text(text: str) -> str:
-    return "\n".join(_normalize_line(line) for line in str(text or "").splitlines())
-
-
-def blocks_to_lines(blocks: Iterable[Any], y_tolerance: float = 14.0) -> list[str]:
-    """按 OCR 坐标重组阅读顺序，减少整图 OCR 返回顺序不稳定的影响。"""
+def iter_text_blocks(blocks: Iterable[Any]) -> list[dict[str, Any]]:
+    """归一化 OCR 块并补稳定块ID；块ID优先取云响应自带值。"""
 
     normalized: list[dict[str, Any]] = []
-    for block in blocks:
+    for index, block in enumerate(blocks):
         text = _normalize_line(str(_get_value(block, "text", "")))
         if not text:
             continue
+        raw_id = _get_value(block, "block_id", None) or _get_value(block, "id", None)
+        confidence = _get_value(block, "confidence", None)
         normalized.append(
             {
                 "text": text,
                 "left": float(_get_value(block, "left", 0) or 0),
                 "top": float(_get_value(block, "top", 0) or 0),
+                "width": float(_get_value(block, "width", 0) or 0),
+                "height": float(_get_value(block, "height", 0) or 0),
+                "block_id": str(raw_id) if raw_id else f"block-{index}",
+                "confidence": None if confidence is None else float(confidence),
             }
         )
+    return normalized
 
+
+def blocks_to_lines_with_sources(
+    blocks: Iterable[Any], y_tolerance: float = 14.0
+) -> list[dict[str, Any]]:
+    """按 OCR 坐标重组阅读顺序，并保留每行对应的块ID与最低置信度。
+
+    这是给展示与旧键使用的“行视图”，横向多列会被拼成一行；
+    字段与工程条目必须使用 iter_text_blocks 的块级视图，避免标题栏串列。
+    """
+
+    normalized = iter_text_blocks(blocks)
     if not normalized:
         return []
 
@@ -138,11 +152,31 @@ def blocks_to_lines(blocks: Iterable[Any], y_tolerance: float = 14.0) -> list[st
             tops = [item["top"] for item in best_group["blocks"]]
             best_group["top"] = sum(tops) / len(tops)
 
-    lines: list[str] = []
+    lines: list[dict[str, Any]] = []
     for group in sorted(groups, key=lambda item: item["top"]):
         ordered = sorted(group["blocks"], key=lambda item: item["left"])
-        lines.append(" ".join(item["text"] for item in ordered).strip())
+        confidences = [
+            item["confidence"] for item in ordered if item["confidence"] is not None
+        ]
+        lines.append(
+            {
+                "text": " ".join(item["text"] for item in ordered).strip(),
+                "block_ids": [item["block_id"] for item in ordered],
+                # 方案 6-1：多块合并时取最小值并说明口径。
+                "confidence": min(confidences) if confidences else None,
+            }
+        )
     return lines
+
+
+def blocks_to_lines(blocks: Iterable[Any], y_tolerance: float = 14.0) -> list[str]:
+    """按 OCR 坐标重组阅读顺序，减少整图 OCR 返回顺序不稳定的影响。"""
+
+    return [
+        line["text"]
+        for line in blocks_to_lines_with_sources(blocks, y_tolerance)
+        if line["text"]
+    ]
 
 
 def _split_values(value: str) -> list[str]:
@@ -194,6 +228,9 @@ def _extract_title(lines: list[str], filename: str) -> str:
             continue
         if PART_GENERIC_RE.search(line) or DIMENSION_TOKEN_RE.search(line):
             continue
+        # Ra3.2、Rz6.3、C1 等工程标记不能被当作图纸名称。
+        if TITLE_BLOCKED_SYMBOL_RE.search(line):
+            continue
         if MATERIAL_DICT_RE.search(line):
             continue
         return line
@@ -207,18 +244,30 @@ def _extract_part_numbers(lines: list[str]) -> list[str]:
             found.append(match.group(1))
 
     for line in lines:
+        # 材料标签行不参与零件号候选，避免 SUS304 同时成为材料和零件号。
+        if MATERIAL_LABEL_RE.search(line):
+            continue
         for match in PART_GENERIC_RE.finditer(line):
             token = match.group(1)
             upper = token.upper()
             if upper.startswith(("GB", "ISO", "DIN", "ASTM", "EN", "JIS")):
                 continue
-            if MATERIAL_DICT_RE.fullmatch(token):
+            if _is_material_like(token):
                 continue
             if DIMENSION_TOKEN_RE.fullmatch(token):
                 continue
             found.append(token)
 
     return _unique(found)
+
+
+def _is_material_like(token: str) -> bool:
+    """判断 token 是否更像材料牌号；材料不兼任零件号。"""
+
+    token = str(token or "").strip()
+    if not token:
+        return False
+    return bool(MATERIAL_DICT_RE.fullmatch(token))
 
 
 def _extract_dimensions(lines: list[str]) -> list[str]:
@@ -284,13 +333,301 @@ def _extract_labeled_value(lines: list[str], pattern: re.Pattern[str]) -> str:
     return ""
 
 
-def extract_structured(blocks: Iterable[Any], filename: str = "") -> dict[str, Any]:
+# 基础字段标签；图号与零件号分开保存，材料不兼任零件号。
+FIELD_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "drawing_number",
+        re.compile(
+            r"(?:图号|图纸编号|DWG\s*(?:NO|NUMBER)|DRAWING\s*(?:NO|NUMBER))"
+            r"\s*[:：]?\s*(?P<value>[A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "part_number",
+        re.compile(
+            r"(?:零件号|零件编号|件号|产品编号|PART\s*(?:NO|NUMBER))"
+            r"\s*[:：]?\s*(?P<value>[A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "title",
+        re.compile(
+            r"(?:图纸名称|图纸标题|图名|标题|名称|DRAWING\s+TITLE|TITLE)"
+            r"\s*[:：]?\s*(?P<value>[^\n]{1,60})",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "material",
+        re.compile(
+            r"(?:材料|材质|MATERIAL|MAT\.)\s*[:：]?\s*(?P<value>[^\n]{1,80})",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "scale",
+        re.compile(
+            r"(?:比例|SCALE)\s*[:：]?\s*(?P<value>\d+\s*[:：]\s*\d+)",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+# 用于截断“同一行含多个标签”的标题栏；只做值边界，不参与字段判定。
+NEXT_LABEL_RE = re.compile(
+    r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|图纸名称|图纸标题|图名|"
+    r"标题|名称|材料|材质|比例|数量|表面处理|技术要求|技术条件|备注|"
+    r"TITLE|MATERIAL|SCALE|PART\s*NO|DWG\s*NO|QTY|NOTE)",
+    re.IGNORECASE,
+)
+
+
+def _clean_field_value(line: str, match: re.Match[str]) -> str:
+    value_start = match.start("value")
+    next_label = NEXT_LABEL_RE.search(line, match.end())
+    end = next_label.start() if next_label and next_label.start() > value_start else len(line)
+    return line[value_start:end].strip(" \t:：,，;；")
+
+
+# 只有标签、没有值的块，用于和右侧或下方最近的值块关联。
+FIELD_LABEL_ONLY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "drawing_number",
+        re.compile(
+            r"(?:图号|图纸编号|DWG\s*(?:NO|NUMBER)|DRAWING\s*(?:NO|NUMBER))",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "part_number",
+        re.compile(r"(?:零件号|零件编号|件号|产品编号|PART\s*(?:NO|NUMBER))", re.IGNORECASE),
+    ),
+    (
+        "title",
+        re.compile(r"(?:图纸名称|图纸标题|图名|标题|名称|DRAWING\s+TITLE|TITLE)", re.IGNORECASE),
+    ),
+    ("material", re.compile(r"(?:材料|材质|MATERIAL|MAT\.)", re.IGNORECASE)),
+    ("scale", re.compile(r"(?:比例|SCALE)", re.IGNORECASE)),
+)
+
+ROW_TOLERANCE = 14.0
+NEXT_ROW_TOLERANCE = 44.0
+COLUMN_TOLERANCE = 60.0
+MAX_VALUE_LENGTH = 40
+
+
+def _is_label_block(text: str) -> bool:
+    stripped = text.strip(" \t:：")
+    return any(pattern.fullmatch(stripped) for _, pattern in FIELD_LABEL_ONLY_PATTERNS)
+
+
+def _contains_label(text: str) -> bool:
+    return any(pattern.search(text) for _, pattern in FIELD_LABEL_ONLY_PATTERNS)
+
+
+def _value_block_allowed(candidate: dict[str, Any], label: dict[str, Any]) -> bool:
+    text = str(candidate.get("text", "")).strip()
+    if not text or text == label.get("text"):
+        return False
+    if len(text) > MAX_VALUE_LENGTH:
+        return False
+    if _is_label_block(text) or _contains_label(text):
+        return False
+    return True
+
+
+def _find_right_value(
+    label: dict[str, Any], text_blocks: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """同一行右侧最近的值块；标题栏“标签|值”分列时使用。"""
+
+    best: dict[str, Any] | None = None
+    best_distance: float | None = None
+    for candidate in text_blocks:
+        if candidate is label:
+            continue
+        if abs(candidate["top"] - label["top"]) > ROW_TOLERANCE:
+            continue
+        if candidate["left"] <= label["left"]:
+            continue
+        if not _value_block_allowed(candidate, label):
+            continue
+        distance = candidate["left"] - label["left"]
+        if best_distance is None or distance < best_distance:
+            best = candidate
+            best_distance = distance
+    return best
+
+
+def _find_below_value(
+    label: dict[str, Any], text_blocks: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """下一行同列最近的值块；标签在上、值在下的版式使用。"""
+
+    best: dict[str, Any] | None = None
+    best_distance: float | None = None
+    for candidate in text_blocks:
+        if candidate is label:
+            continue
+        delta_top = candidate["top"] - label["top"]
+        if delta_top <= 0 or delta_top > NEXT_ROW_TOLERANCE:
+            continue
+        if abs(candidate["left"] - label["left"]) > COLUMN_TOLERANCE:
+            continue
+        if not _value_block_allowed(candidate, label):
+            continue
+        if best_distance is None or delta_top < best_distance:
+            best = candidate
+            best_distance = delta_top
+    return best
+
+
+def _merge_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同类型同值合并来源；不同值保留为多个候选，交给校核判冲突。"""
+
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    order: list[tuple[str, str]] = []
+    for item in fields:
+        key = (str(item["type"]), str(item["value"]).strip().casefold())
+        if key not in merged:
+            merged[key] = dict(item)
+            order.append(key)
+            continue
+        target = merged[key]
+        target["source_block_ids"] = _unique(
+            [*target["source_block_ids"], *item["source_block_ids"]], limit=50
+        )
+        confidences = [
+            value
+            for value in (target.get("ocr_confidence"), item.get("ocr_confidence"))
+            if value is not None
+        ]
+        target["ocr_confidence"] = min(confidences) if confidences else None
+        if target.get("value_origin") != item.get("value_origin"):
+            target["value_origin"] = "ocr"
+
+    result: list[dict[str, Any]] = []
+    for index, key in enumerate(order, start=1):
+        item = merged[key]
+        item["field_id"] = f"F{index:02d}"
+        result.append(item)
+    return result
+
+
+def _scan_fields(text_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """扫描基础字段并绑定来源块，供 C 做字段与原图联动。
+
+    优先在同一块内取标签值；分块时取同行右侧最近块，再退到下一行同列块。
+    分块关联一律标记 needs_review，避免把几何邻近当成确定归属。
+    """
+
+    fields: list[dict[str, Any]] = []
+    for block in text_blocks:
+        text = str(block.get("text", ""))
+        matched_field: tuple[str, str] | None = None
+        for field_type, pattern in FIELD_LABEL_PATTERNS:
+            match = pattern.search(text)
+            if not match:
+                continue
+            value = _clean_field_value(text, match)
+            if value:
+                matched_field = (field_type, value)
+                break
+
+        if matched_field:
+            field_type, value = matched_field
+            fields.append(
+                {
+                    "field_id": "",
+                    "type": field_type,
+                    "value": value,
+                    "raw_text": text,
+                    "source_block_ids": [block["block_id"]],
+                    "ocr_confidence": block.get("confidence"),
+                    "value_origin": "ocr",
+                    "review_status": "unreviewed",
+                }
+            )
+            continue
+
+        stripped = text.strip(" \t:：")
+        for field_type, pattern in FIELD_LABEL_ONLY_PATTERNS:
+            if not pattern.fullmatch(stripped):
+                continue
+            neighbor = _find_right_value(block, text_blocks) or _find_below_value(
+                block, text_blocks
+            )
+            if neighbor is None:
+                continue
+            confidences = [
+                value
+                for value in (block.get("confidence"), neighbor.get("confidence"))
+                if value is not None
+            ]
+            fields.append(
+                {
+                    "field_id": "",
+                    "type": field_type,
+                    "value": str(neighbor["text"]).strip(" \t:："),
+                    "raw_text": f"{text} {neighbor['text']}".strip(),
+                    "source_block_ids": [block["block_id"], neighbor["block_id"]],
+                    "ocr_confidence": min(confidences) if confidences else None,
+                    "value_origin": "ocr_adjacent_block",
+                    "review_status": "needs_review",
+                }
+            )
+            break
+
+    return _merge_fields(fields)
+
+
+def parse_document(
+    blocks: Iterable[Any],
+    filename: str = "",
+    image_meta: dict[str, Any] | None = None,
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """标准 OCR 块 → 字段、工程条目、校核项与来源。
+
+    契约见 docs/contracts/fields.md。旧键（title、part_numbers、dimensions 等）
+    保留，避免打断 A 的接口与 C 的页面消费。
+    """
+
     blocks = list(blocks)
-    raw_lines = blocks_to_lines(blocks)
-    lines = [line for line in raw_lines if line]
-    part_numbers = _extract_part_numbers(lines)
-    dimensions = _extract_dimensions(lines)
-    materials = _extract_materials(lines)
+    text_blocks = iter_text_blocks(blocks)
+    meta_lines = blocks_to_lines_with_sources(blocks)
+    lines = [item["text"] for item in meta_lines]
+
+    # 字段与条目使用块级视图：标题栏同一行常有多个独立列，
+    # 合并成一行会把相邻列的值串进字段，导致材料、零件号等误归属。
+    fields = _scan_fields(text_blocks)
+    engineering_items = parse_engineering_items(
+        [item["text"] for item in text_blocks],
+        [
+            {"block_ids": [item["block_id"]], "confidence": item.get("confidence")}
+            for item in text_blocks
+        ],
+    )
+    # 条目的几何表达是权威来源；只有完全没有条目时才退回旧正则以兼容历史样例。
+    dimensions = geometry_raw_texts(engineering_items)
+    if not engineering_items:
+        dimensions = _extract_dimensions(lines)
+
+    field_part_numbers = [
+        str(item["value"])
+        for item in fields
+        if item["type"] in ("drawing_number", "part_number")
+    ]
+    part_numbers = _unique([*field_part_numbers, *_extract_part_numbers(lines)])
+    # 材料优先取块级字段值，避免“材料 45钢 A A”这类同行串列污染。
+    materials = _unique(
+        str(item["value"]) for item in fields if item["type"] == "material"
+    )
+    if not materials:
+        materials = _extract_materials(lines)
+
     title = _extract_title(lines, filename)
     remarks = _extract_remarks(lines)
     quantity = _extract_labeled_value(lines, QUANTITY_LABEL_RE)
@@ -321,7 +658,9 @@ def extract_structured(blocks: Iterable[Any], filename: str = "") -> dict[str, A
         for block in blocks
         if _get_value(block, "confidence", None) is not None
     ]
-    return {
+    result: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "rule_version": RULE_VERSION,
         "file_name": filename,
         "title": title,
         "part_numbers": part_numbers,
@@ -336,10 +675,26 @@ def extract_structured(blocks: Iterable[Any], filename: str = "") -> dict[str, A
         "raw_text": "\n".join(lines),
         "lines": lines,
         "rows": rows,
+        "fields": fields,
+        "engineering_items": engineering_items,
+        "issues": [],
+        "completeness": {},
         "confidence": round(sum(confidences) / len(confidences), 4)
         if confidences
         else None,
     }
+    if image_meta:
+        result["image_meta"] = dict(image_meta)
+
+    result["issues"] = validate_result(result, config)
+    result["completeness"] = compute_completeness(result["fields"])
+    return result
+
+
+def extract_structured(blocks: Iterable[Any], filename: str = "") -> dict[str, Any]:
+    """兼容入口；新代码请使用 parse_document。"""
+
+    return parse_document(blocks, filename=filename)
 
 
 def build_blocks(lines: Iterable[str]) -> list[dict[str, Any]]:
