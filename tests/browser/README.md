@@ -27,6 +27,7 @@
 | `node tests/browser/quad.test.cjs` | 无（纯 Node） | `normalizeQuad` 回归：菱形、旋转矩形、顺/逆时针、打乱顺序、非法点 |
 | `node tests/browser/ui.cjs` | Playwright | 页面结构、8 项指标、字段/证据联动、坐标映射精度、四档宽度溢出 |
 | `node tests/browser/regressions.cjs` | Playwright | 评审提出的 3 个问题 + 旋转四点，共 4 个反向场景 |
+| `node tests/browser/contract.cjs` | Playwright | 契约消费：`fields[]` 驱动字段清单、`review_status` 标签、按 `source_block_ids` 精确高亮 |
 
 也可用 `npm run test:quad` / `test:ui` / `test:regressions`。
 

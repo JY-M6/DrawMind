@@ -1,0 +1,26 @@
+{
+  "http_status": 502,
+  "task": {
+    "task_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "failed",
+    "provider": "huaweicloud-ocr",
+    "mode": "live",
+    "schema_version": "1.0",
+    "rule_version": "rules-0.1.0",
+    "result_version": 1,
+    "attempt_id": "att-0001",
+    "error_code": "OCR_TIMEOUT",
+    "message": "OCR 服务超时，请稍后重试。",
+    "retryable": true,
+    "request_id": "req-deidentified-001"
+  },
+  "image": {
+    "url": null,
+    "image_width": 1700,
+    "image_height": 1200
+  },
+  "blocks": [],
+  "fields": [],
+  "issues": [],
+  "review_records": []
+}

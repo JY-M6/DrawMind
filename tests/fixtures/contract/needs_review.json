@@ -1,0 +1,186 @@
+{
+  "task": {
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "status": "completed",
+    "provider": "huaweicloud-ocr",
+    "mode": "live",
+    "schema_version": "1.0",
+    "rule_version": "rules-0.1.0",
+    "result_version": 3,
+    "attempt_id": "att-0001",
+    "file_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "image_width": 1700,
+    "image_height": 1200,
+    "elapsed_ms": 8420,
+    "created_at": "2026-10-21T09:00:00+08:00"
+  },
+  "image": {
+    "url": "/static/samples/mechanical_shaft.png",
+    "image_width": 1700,
+    "image_height": 1200
+  },
+  "regions": [
+    {
+      "region_id": "region_titleblock",
+      "name": "标题栏",
+      "bbox": [
+        980,
+        860,
+        1630,
+        1120
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "b001",
+      "text_raw": "零件号",
+      "text_normalized": "零件号",
+      "polygon": [
+        {
+          "x": 1000,
+          "y": 960
+        },
+        {
+          "x": 1060,
+          "y": 960
+        },
+        {
+          "x": 1060,
+          "y": 980
+        },
+        {
+          "x": 1000,
+          "y": 980
+        }
+      ],
+      "confidence": 0.98,
+      "region_id": "region_titleblock"
+    },
+    {
+      "block_id": "b002",
+      "text_raw": "JX-2024-001",
+      "text_normalized": "JX-2024-001",
+      "polygon": [
+        {
+          "x": 1300,
+          "y": 958
+        },
+        {
+          "x": 1440,
+          "y": 958
+        },
+        {
+          "x": 1440,
+          "y": 980
+        },
+        {
+          "x": 1300,
+          "y": 980
+        }
+      ],
+      "confidence": 0.95,
+      "region_id": "region_titleblock"
+    },
+    {
+      "block_id": "b003",
+      "text_raw": "4-Φ10",
+      "text_normalized": "4-Ø10",
+      "polygon": [
+        {
+          "x": 400,
+          "y": 898
+        },
+        {
+          "x": 490,
+          "y": 898
+        },
+        {
+          "x": 490,
+          "y": 926
+        },
+        {
+          "x": 400,
+          "y": 926
+        }
+      ],
+      "confidence": null,
+      "region_id": "region_view"
+    }
+  ],
+  "fields": [
+    {
+      "field_id": "F01",
+      "type": "part_no",
+      "type_label": "零件号",
+      "raw_text": "JX-2024-001",
+      "value": "JX-2024-001",
+      "unit": null,
+      "source_block_ids": [
+        "b001",
+        "b002"
+      ],
+      "ocr_confidence": 0.95,
+      "review_status": "confirmed",
+      "value_origin": "ocr",
+      "unit_source": "not_applicable",
+      "evidence_type": "ocr_block"
+    },
+    {
+      "field_id": "F02",
+      "type": "diameter",
+      "type_label": "孔径",
+      "raw_text": "4-Φ10",
+      "value": 10.0,
+      "quantity": 4,
+      "unit": null,
+      "source_block_ids": [
+        "b003"
+      ],
+      "ocr_confidence": null,
+      "review_status": "needs_review",
+      "value_origin": "ocr",
+      "unit_source": "unknown",
+      "evidence_type": "ocr_block"
+    }
+  ],
+  "issues": [
+    {
+      "issue_id": "ISS-01",
+      "rule_id": "R-CONF-MISSING",
+      "severity": "needs_review",
+      "field_id": "F02",
+      "source_block_ids": [
+        "b003"
+      ],
+      "message": "云响应未提供该文字块置信度，显示「未提供」。",
+      "suggested_action": "人工对照原图确认"
+    },
+    {
+      "issue_id": "ISS-02",
+      "rule_id": "R-EVIDENCE-MISSING",
+      "severity": "needs_review",
+      "field_id": null,
+      "source_block_ids": [],
+      "message": "字段无法绑定合法文字块。",
+      "suggested_action": "人工指定区域后重新解析"
+    }
+  ],
+  "review_records": [],
+  "completeness": {
+    "required_types": [
+      "part_no",
+      "diameter"
+    ],
+    "applicable": [
+      "part_no",
+      "diameter"
+    ],
+    "recognized": [
+      "part_no"
+    ],
+    "denominator": 2,
+    "numerator": 1,
+    "ratio": 0.5
+  }
+}
