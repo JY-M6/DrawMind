@@ -1,0 +1,8 @@
+{
+  "http_status": 409,
+  "error_code": "VERSION_CONFLICT",
+  "message": "结果已被其他会话修订，请重新加载后再提交。",
+  "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "attempted_result_version": 3,
+  "current_result_version": 4
+}
