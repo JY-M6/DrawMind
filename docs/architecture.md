@@ -21,16 +21,22 @@ SDK接入代码存在，真实调用尚未验证。识别接口同步执行，�
 | --- | --- | --- |
 | app.py config.py | 上传、模式、保存和导出路由 | A |
 | services/ocr_provider.py | Demo和SDK、响应解析 | A |
-| services/extractor.py | 坐标重排、基础规则 | B |
+| services/extractor.py | 坐标重排、字段扫描与解析编排（parse_document） | B |
+| services/engineering.py | 工程条目解析：数量、公差、螺纹、粗糙度、倒角 | B |
+| services/validator.py | 信息完整性与来源可靠性校核（validate_result） | B |
+| services/textnorm.py | 可还原的符号归一 | B |
 | services/excel_exporter.py | 三表Excel | A，B定义内容C核对 |
 | templates static | 页面、交互、展示分数 | C |
 | tests 基线核验.py | 离线基线与问题复现 | 各模块主责共同维护 |
 
 ## 当前数据与缺口
 
-OCRBlock只有text、left、top、width、height和可空confidence；四点坐标被压成轴对齐框，原响应、原图尺寸与稳定块ID未完整保留。结果集合无字段来源或结构化公差关系。
+OCRBlock只有text、left、top、width、height和可空confidence；四点坐标被压成轴对齐框，原响应、原图尺寸与稳定块ID未完整保留。
 
-图号和零件号当前混合；SUS304可误判零件号；数量、非对称公差、螺纹精度和Ra存在丢失或误分类。页面评分含默认置信度和强制上下限，进度是定时动画。详见[基线记录](A接管记录.md)。
+B的T03已补块级字段来源、工程条目结构和9条校核规则：数量、非对称公差、螺纹精度、粗糙度、
+倒角与配合代号可拆解，材料不再兼任零件号，见[字段契约](contracts/fields.md)。
+仍未完成：区域划分、跨块公差配对、真实块ID、真实样本标注与阈值标定，因此不能据此宣称识别准确率。
+页面评分含默认置信度和强制上下限、进度为定时动画的问题仍待C处理。详见[基线记录](A接管记录.md)。
 
 ## 目标变化
 
