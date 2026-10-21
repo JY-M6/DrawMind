@@ -1,13 +1,42 @@
 import base64
 import io
+import json
+from types import SimpleNamespace
 
+import pytest
+from PIL import Image
+
+import app as app_module
 from app import app
 
 
-SAMPLE_PNG = base64.b64decode(
+BROKEN_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
     "/x8AAusB9Y9Z17sAAAAASUVORK5CYII="
 )
+图片缓冲 = io.BytesIO()
+Image.new("RGB", (8, 8), "white").save(图片缓冲, format="PNG")
+SAMPLE_PNG = 图片缓冲.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def isolate_app(tmp_path, monkeypatch):
+    # 隔离存储和凭证，并禁止测试意外访问真实云服务。
+    for key, value in {
+        "UPLOAD_FOLDER": tmp_path / "uploads",
+        "OUTPUT_FOLDER": tmp_path / "outputs",
+        "HUAWEI_MODE": "demo",
+        "HUAWEI_AK": "",
+        "HUAWEI_SK": "",
+        "HUAWEI_PROJECT_ID": "",
+        "MAX_CONTENT_LENGTH": 12 * 1024 * 1024,
+    }.items():
+        monkeypatch.setitem(app.config, key, value)
+
+    def 禁止外网(*args, **kwargs):
+        raise AssertionError("自动化测试禁止外部网络调用。")
+
+    monkeypatch.setattr("requests.sessions.Session.request", 禁止外网)
 
 DEMO_TEXT = """\
 零件号：TEST-2024-001
@@ -68,3 +97,99 @@ def test_recognize_and_export(tmp_path):
     export_response = client.get(f"/api/export/{payload['job_id']}")
     assert export_response.status_code == 200
     assert export_response.data[:2] == b"PK"
+
+
+@pytest.mark.parametrize("content", [b"not an image", b"", BROKEN_PNG, SAMPLE_PNG[:40]])
+def test_invalid_image_rejected_before_provider(content, monkeypatch):
+    def 不应构建客户端(config):
+        pytest.fail("无效图片不应进入 OCR 客户端。")
+
+    monkeypatch.setattr(app_module, "build_ocr_provider", 不应构建客户端)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(content), "fake.png")}
+    )
+    assert response.status_code == 400
+    assert not list(app.config["UPLOAD_FOLDER"].glob("*"))
+    assert not list(app.config["OUTPUT_FOLDER"].glob("*"))
+
+
+def test_image_extension_must_match_content():
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "fake.jpg")}
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("extension, image_format", [
+    ("png", "PNG"), ("jpg", "JPEG"), ("jpeg", "JPEG"), ("bmp", "BMP"),
+    ("tif", "TIFF"), ("tiff", "TIFF"), ("webp", "WEBP"),
+])
+def test_supported_images_still_recognized(extension, image_format):
+    content = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(content, format=image_format)
+    content.seek(0)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (content, "sample." + extension)}
+    )
+    assert response.status_code == 200
+    assert response.get_json()["provider"] == "demo"
+
+
+def test_excessive_image_pixels_rejected(monkeypatch):
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 40)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "large.png")}
+    )
+    assert response.status_code == 400
+
+
+def test_large_request_rejected(monkeypatch):
+    monkeypatch.setitem(app.config, "MAX_CONTENT_LENGTH", 64)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+    assert response.status_code == 413
+
+
+@pytest.mark.parametrize("stage", ["初始化", "OCR", "结构化解析"])
+def test_failed_task_saved_without_sensitive_exception(stage, monkeypatch, caplog):
+    secret = "测试凭证不得进入日志或响应"
+
+    def 失败(*args, **kwargs):
+        raise RuntimeError(secret)
+
+    provider = SimpleNamespace(name="huaweicloud-ocr", recognize=lambda **kwargs: [])
+    monkeypatch.setitem(app.config, "HUAWEI_MODE", "sdk")
+    if stage == "初始化":
+        monkeypatch.setattr(app_module, "build_ocr_provider", 失败)
+    else:
+        monkeypatch.setattr(app_module, "build_ocr_provider", lambda config: provider)
+        if stage == "OCR":
+            provider.recognize = 失败
+        else:
+            monkeypatch.setattr(app_module, "extract_structured", 失败)
+    client = app.test_client()
+    response = client.post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+    assert response.status_code == 502
+    payload = response.get_json()
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "RECOGNITION_FAILED"
+    assert "result" not in payload
+    stored = (app.config["OUTPUT_FOLDER"] / (payload["job_id"] + ".json")).read_text(encoding="utf-8")
+    assert json.loads(stored)["stage"] == stage
+    assert secret not in response.get_data(as_text=True) + stored + caplog.text
+    export = client.get("/api/export/" + payload["job_id"])
+    assert export.status_code == 409
+    assert not list(app.config["OUTPUT_FOLDER"].glob("*.xlsx"))
+
+
+def test_missing_cloud_config_does_not_fall_back_to_demo(monkeypatch):
+    monkeypatch.setitem(app.config, "HUAWEI_MODE", "sdk")
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+    assert response.status_code == 502
+    assert response.get_json()["status"] == "failed"
+    assert "result" not in response.get_json()

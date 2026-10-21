@@ -47,14 +47,19 @@ with tempfile.TemporaryDirectory(prefix='drawmind-baseline-') as 临时目录:
         assert 工作簿['结构化结果']['B2'].value == 结果['result']['title']
         记录['检查'].append('实际Excel下载可打开，三类工作表存在，标题与当前结果一致')
         伪图片 = requests.post(地址+'/api/recognize', files={'file':('fake.png',b'not an image','image/png')},timeout=10)
-        记录['检查'].append(f'非图片内容伪装为png仍返回{伪图片.status_code}，上传只校验后缀')
+        assert 伪图片.status_code == 400
+        记录['检查'].append('非图片内容伪装为png返回400，在调用OCR前被拒绝')
         app.config.update(HUAWEI_MODE='sdk', HUAWEI_AK='', HUAWEI_SK='', HUAWEI_PROJECT_ID='')
         失败 = requests.post(地址+'/api/recognize',files={'file':('test.png',图片,'image/png')},timeout=10)
         assert 失败.status_code == 502
-        assert '缺少华为云配置' in 失败.json()['error']
+        assert 失败.json()['error_code'] == 'RECOGNITION_FAILED'
+        assert 失败.json()['status'] == 'failed'
         assert 'result' not in 失败.json()
-        assert not (app.config['OUTPUT_FOLDER']/(失败.json()['job_id']+'.json')).exists()
-        记录['检查'].append('SDK缺少配置返回502，未回退Demo；失败任务未持久化')
+        失败记录 = app.config['OUTPUT_FOLDER']/(失败.json()['job_id']+'.json')
+        assert json.loads(失败记录.read_text(encoding='utf-8'))['stage'] == '初始化'
+        失败导出 = requests.get(地址+'/api/export/'+失败.json()['job_id'],timeout=10)
+        assert 失败导出.status_code == 409
+        记录['检查'].append('SDK缺少配置返回502且不回退Demo；失败记录已保存，禁止导出Excel')
     finally:
         服务.shutdown()
         服务.server_close()
