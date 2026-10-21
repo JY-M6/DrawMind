@@ -9,10 +9,13 @@
     jobId: "",
     payload: null,
     sampleId: "",
+    evidence: { viewer: null, items: [], sourceKind: "unknown", sourceLabel: "" },
   };
 
   let processToken = 0;
   let toastTimer = null;
+  let requestSeq = 0;            // 每次提交递增，用于丢弃过期回写
+  let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
 
   const form = document.getElementById("recognize-form");
   const fileInput = document.getElementById("file-input");
@@ -27,10 +30,10 @@
   const buttonSpinner = submitButton.querySelector(".button-spinner");
   const formMessage = document.getElementById("form-message");
   const clearButton = document.getElementById("clear-button");
-  const loadDemoButton = document.getElementById("load-demo-button");
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
+  const processNote = document.getElementById("process-note");
   const processItems = Array.from(document.querySelectorAll(".process-item"));
   const emptyState = document.getElementById("empty-state");
   const resultContent = document.getElementById("result-content");
@@ -38,18 +41,38 @@
   const resultFileName = document.getElementById("result-file-name");
   const resultTitle = document.getElementById("result-title");
   const qualityScore = document.getElementById("quality-score");
-  const scoreRing = document.getElementById("score-ring");
+  const qualityBar = document.getElementById("quality-bar");
+  const metricProvider = document.getElementById("metric-provider");
+  const metricMode = document.getElementById("metric-mode");
   const metricBlocks = document.getElementById("metric-blocks");
   const metricConfidence = document.getElementById("metric-confidence");
   const metricFields = document.getElementById("metric-fields");
-  const fieldCards = document.getElementById("field-cards");
+  const metricImage = document.getElementById("metric-image");
+  const metricEvidence = document.getElementById("metric-evidence");
+  const fieldList = document.getElementById("field-list");
+  const fieldCount = document.getElementById("field-count");
+  const evidenceCount = document.getElementById("evidence-count");
+  const resultStatus = document.getElementById("result-status");
   const resultTableBody = document.getElementById("result-table-body");
-  const blockList = document.getElementById("block-list");
+  const evidenceViewport = document.getElementById("evidence-viewport");
+  const evidenceStage = document.getElementById("evidence-stage");
+  const evidenceImage = document.getElementById("evidence-image");
+  const evidenceSvg = document.getElementById("evidence-svg");
+  const evidenceTip = document.getElementById("evidence-tip");
+  const evidenceList = document.getElementById("evidence-list");
+  const evidenceInspector = document.getElementById("evidence-inspector");
+  const evidenceSource = document.getElementById("evidence-source");
+  const evidenceNote = document.getElementById("evidence-note");
+  const evidenceZoom = document.getElementById("evidence-zoom");
+  const evidenceStatus = document.getElementById("evidence-status");
   const rawText = document.getElementById("raw-text");
   const jsonText = document.getElementById("json-text");
   const copyButton = document.getElementById("copy-button");
   const exportButton = document.getElementById("export-button");
   const toast = document.getElementById("toast");
+
+  const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
+  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注（非 OCR）", none: "不可用", loading: "准备中" };
 
   const CARD_META = {
     "标题": ["题", "#246bfd", "#edf3ff"],
@@ -114,6 +137,7 @@
     fileSize.textContent = humanSize(file.size);
     previewWrap.classList.remove("hidden");
     resetPreviewUrl();
+    // 尺寸不再缓存在全局：每次识别都用本次请求的快照重新量取，避免切图后沿用上一张的尺寸。
     state.previewUrl = URL.createObjectURL(file);
     preview.src = state.previewUrl;
     setMessage("");
@@ -137,37 +161,32 @@
     }
   }
 
+  // 同步接口只有「已提交 / 已返回」两个可观测事实，除本地校验外不推进阶段。
   function startProcessAnimation() {
     processToken += 1;
-    const token = processToken;
     processStrip.classList.remove("hidden");
-    processItems.forEach((item) => item.className = "process-item");
+    processItems.forEach((item) => { item.className = "process-item"; });
+    processStrip.querySelector('[data-process="upload"]').classList.add("done");
+    ["ocr", "parse", "done"].forEach((stage) => {
+      processStrip.querySelector(`[data-process="${stage}"]`).classList.add("waiting");
+    });
+    if (processNote) {
+      processNote.textContent =
+        "已提交到服务端，等待同步识别返回；本指示只表示请求进行中，不表示云端已完成的内部阶段。";
+    }
     progressItems.forEach((item) => item.classList.remove("active"));
     progressItems[0].classList.add("active");
-
-    const stages = [
-      ["upload", "ocr", 180],
-      ["ocr", "parse", 480],
-      ["parse", "done", 820],
-    ];
-    stages.forEach(([doneStage, runningStage, delay]) => {
-      window.setTimeout(() => {
-        if (token !== processToken) return;
-        document.querySelector(`[data-process="${doneStage}"]`).classList.add("done");
-        document.querySelector(`[data-process="${runningStage}"]`).classList.add("running");
-        if (runningStage === "ocr") progressItems[1].classList.add("active");
-        if (runningStage === "parse") progressItems[2].classList.add("active");
-      }, delay);
-    });
+    progressItems[1].classList.add("active");
   }
 
   function completeProcessAnimation() {
     processToken += 1;
     processItems.forEach((item) => {
-      item.classList.remove("running");
+      item.classList.remove("running", "waiting");
       item.classList.add("done");
     });
     progressItems.forEach((item) => item.classList.add("active"));
+    if (processNote) processNote.textContent = "服务端已返回结果。";
   }
 
   function setLoading(loading) {
@@ -184,42 +203,75 @@
     return ["标题", "零件号", "尺寸", "材料", "备注/技术要求"].includes(field);
   }
 
-  function resultScore(result) {
-    const mainKeys = ["title", "part_numbers", "dimensions", "materials", "remarks"];
-    const hits = mainKeys.filter((key) => !emptyValue(result[key])).length;
-    const confidence = Number.isFinite(result.confidence) ? result.confidence : 0.8;
-    return Math.max(35, Math.min(99, Math.round((hits / mainKeys.length) * 72 + confidence * 28)));
+  // 完整度＝已识别的必要字段数 ÷ 适用必要字段总数；不掺置信度、不设下限。
+  const REQUIRED_FIELDS = ["title", "part_numbers", "dimensions", "materials", "remarks"];
+
+  function completenessOf(result) {
+    const total = REQUIRED_FIELDS.length;
+    const recognized = REQUIRED_FIELDS.filter((key) => !emptyValue(result[key])).length;
+    return { recognized, total, ratio: total ? recognized / total : null };
   }
 
-  function renderFieldCards(rows) {
-    fieldCards.replaceChildren();
+  // 真实识别与演示样例以服务端 provider 为准。
+  function describeProvider(provider) {
+    const name = String(provider || "").trim();
+    if (!name || name === "demo") {
+      return {
+        demo: true,
+        label: "演示样例（预置文本）",
+        detail: "本次结果来自内置演示文本，不是真实识别结果，不能作为识别效果或准确率证据。",
+      };
+    }
+    return {
+      demo: false,
+      label: "真实识别",
+      detail: `服务端返回 provider=${name}；请同时核对调用时间与输入摘要。`,
+    };
+  }
+
+  function renderResultMode(payload, snapshot) {
+    const banner = document.getElementById("result-mode-banner");
+    if (!banner) return;
+    const info = describeProvider(payload.provider);
+    const sample = samples.find((item) => item.id === (snapshot ? snapshot.sampleId : ""));
+    banner.dataset.mode = info.demo ? "demo" : "live";
+    document.getElementById("result-mode-text").textContent = info.label;
+    document.getElementById("result-mode-detail").textContent =
+      (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail;
+  }
+
+  // 字段清单：点一行即回看该字段在原图中的证据。
+  // 当前按原文匹配，待 B 交付 source_block_ids 后改为按来源 ID 精确关联。
+  function renderFieldList(rows) {
+    fieldList.replaceChildren();
+    if (fieldCount) fieldCount.textContent = String(rows.length);
     rows.forEach((row) => {
       const meta = CARD_META[row.field] || ["数", "#246bfd", "#edf3ff"];
-      const card = document.createElement("article");
-      card.className = `field-card${emptyValue(row.value) ? " empty" : ""}`;
-      card.style.setProperty("--card-color", meta[1]);
-      card.style.setProperty("--card-tint", meta[2]);
+      const empty = emptyValue(row.value);
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "field-row" + (empty ? " is-empty" : "");
 
-      const head = document.createElement("div");
-      head.className = "field-card-head";
-      const icon = document.createElement("span");
-      icon.className = "field-card-icon";
-      icon.textContent = meta[0];
-      const status = document.createElement("span");
-      status.textContent = emptyValue(row.value) ? "未命中" : "已识别";
-      head.append(icon, status);
+      const dot = document.createElement("span");
+      dot.className = "field-row-dot";
+      dot.style.setProperty("--dot", meta[1]);
 
-      const value = document.createElement("strong");
-      value.textContent = emptyValue(row.value) ? "未识别" : row.value;
-      card.append(head, value);
+      const name = document.createElement("span");
+      name.className = "field-row-name";
+      name.textContent = row.field;
 
-      if (!emptyValue(row.value)) {
-        const badge = document.createElement("span");
-        badge.className = "field-card-badge";
-        badge.textContent = isMainField(row.field) ? "核心字段" : "扩展字段";
-        card.appendChild(badge);
+      const value = document.createElement("span");
+      value.className = "field-row-value";
+      value.textContent = empty ? "未识别" : row.value;
+      if (!empty) value.title = row.value;
+
+      item.append(dot, name, value);
+      if (empty) {
+        item.disabled = true;
+      } else {
+        item.addEventListener("click", () => linkFieldEvidence(row.value));
       }
-      fieldCards.appendChild(card);
+      fieldList.appendChild(item);
     });
   }
 
@@ -237,61 +289,216 @@
       status.textContent = emptyValue(row.value) ? "待补充" : "已提取";
       if (emptyValue(row.value)) status.style.color = "#9aa8b7";
       tr.append(field, value, status);
+      if (!emptyValue(row.value)) {
+        tr.classList.add("is-clickable");
+        tr.addEventListener("click", () => linkFieldEvidence(row.value));
+      }
       resultTableBody.appendChild(tr);
     });
   }
 
-  function renderBlocks(blocks) {
-    blockList.replaceChildren();
-    if (!blocks.length) {
-      const empty = document.createElement("p");
-      empty.textContent = "没有返回 OCR 文本块。";
-      blockList.appendChild(empty);
-      return;
+  /* ------------------------------------------------------------ 原图证据 */
+
+  // 字段值到证据块的临时关联：只做原文包含匹配，不推断归属。
+  // 待 B 交付 source_block_ids 后改为按来源 ID 精确关联。
+  function normalizeForMatch(text) {
+    return String(text || "")
+      .normalize("NFKC")
+      .replace(/[\u03a6\u03c6\u2205\u00f8]/g, "\u00d8")
+      .replace(/(\d)\s*[xX*]\s*(?=\d)/g, "$1\u00d7")
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  }
+
+  function matchEvidence(value) {
+    const needle = normalizeForMatch(value);
+    if (needle.length < 2) return [];
+    const hits = [];
+    state.evidence.items.forEach((item, index) => {
+      const hay = normalizeForMatch(item.text);
+      if (hay.length >= 2 && (hay.includes(needle) || needle.includes(hay))) hits.push(index);
+    });
+    return hits;
+  }
+
+  function setEvidenceSource(kind, label) {
+    state.evidence.sourceKind = kind;
+    state.evidence.sourceLabel = label;
+    evidenceSource.textContent = label;
+    evidenceSource.setAttribute("data-kind", kind);
+    if (metricEvidence) metricEvidence.textContent = SOURCE_TEXT[kind] || "未知";
+  }
+
+  function setEvidenceNote(text) {
+    evidenceNote.textContent = text || "";
+    evidenceNote.hidden = !text;
+  }
+
+  function toEvidenceItem(block) {
+    return {
+      text: block.text || "",
+      polygon: block.polygon,
+      left: block.left,
+      top: block.top,
+      width: block.width,
+      height: block.height,
+      confidence: block.confidence,
+    };
+  }
+
+  function toEvidenceItems(blocks, scaleX, scaleY) {
+    if (Math.abs(scaleX - 1) < 1e-6 && Math.abs(scaleY - 1) < 1e-6) {
+      return blocks.map(toEvidenceItem);
     }
-    blocks.forEach((block, index) => {
-      const item = document.createElement("article");
-      item.className = "block-item";
-
-      const number = document.createElement("span");
-      number.className = "block-index";
-      number.textContent = String(index + 1).padStart(2, "0");
-
-      const text = document.createElement("span");
-      text.className = "block-text";
-      text.title = block.text || "";
-      text.textContent = block.text || "";
-
-      const meta = document.createElement("span");
-      meta.className = "block-meta";
-      const confidence = Number.isFinite(block.confidence) ? `${Math.round(block.confidence * 100)}%` : "--";
-      meta.textContent = `${Math.round(block.left || 0)},${Math.round(block.top || 0)} · ${confidence}`;
-
-      item.append(number, text, meta);
-      blockList.appendChild(item);
+    // 标注声明的尺寸与原图像素不一致时按比例换算，避免证据框错位。
+    return blocks.map((block) => {
+      const item = toEvidenceItem(block);
+      if (item.polygon && item.polygon.length) {
+        item.polygon = item.polygon.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }));
+      }
+      if (item.left) {
+        item.left *= scaleX; item.top *= scaleY;
+        item.width *= scaleX; item.height *= scaleY;
+      }
+      return item;
     });
   }
 
-  function renderResult(payload) {
+  function renderEvidenceList() {
+    const items = state.evidence.items;
+    evidenceList.replaceChildren();
+    if (evidenceCount) evidenceCount.textContent = String(items.length);
+    if (!items.length) {
+      const empty = document.createElement("li");
+      empty.className = "evidence-empty";
+      empty.textContent = "本图没有可用的证据块。";
+      evidenceList.appendChild(empty);
+      return;
+    }
+    items.forEach((item, index) => {
+      const li = document.createElement("li");
+      li.className = "evidence-item";
+      li.tabIndex = 0;
+      li.dataset.index = String(index);
+
+      const no = document.createElement("span");
+      no.className = "evidence-no";
+      no.textContent = String(index + 1).padStart(2, "0");
+
+      const text = document.createElement("span");
+      text.className = "evidence-text";
+      text.textContent = item.text;
+      text.title = item.text;
+
+      const conf = document.createElement("span");
+      conf.className = "evidence-conf";
+      conf.textContent = window.DrawMindEvidence.formatConfidence(item.confidence);
+      if (conf.textContent === "未提供") conf.classList.add("is-missing");
+
+      li.append(no, text, conf);
+      li.addEventListener("click", () => selectEvidence(index));
+      li.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectEvidence(index);
+        }
+      });
+      evidenceList.appendChild(li);
+    });
+  }
+
+  function renderInspector(index) {
+    const item = state.evidence.items[index];
+    evidenceInspector.replaceChildren();
+    if (!item) {
+      const hint = document.createElement("p");
+      hint.className = "evidence-inspector-empty";
+      hint.textContent = "未选中文字块。点击右侧方框或下方列表可查看原文、坐标与置信度。";
+      evidenceInspector.appendChild(hint);
+      return;
+    }
+    const quad = window.DrawMindEvidence.toQuad(item);
+    const xs = quad.map((point) => point.x);
+    const ys = quad.map((point) => point.y);
+    const rows = [
+      ["原文", item.text],
+      ["置信度", window.DrawMindEvidence.formatConfidence(item.confidence)],
+      ["原图像素", "x " + Math.round(Math.min(...xs)) + "–" + Math.round(Math.max(...xs)) +
+                   "　y " + Math.round(Math.min(...ys)) + "–" + Math.round(Math.max(...ys))],
+      ["坐标来源", state.evidence.sourceLabel],
+    ];
+    const list = document.createElement("dl");
+    list.className = "evidence-facts";
+    rows.forEach(([name, value]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = name;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      list.append(dt, dd);
+    });
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ev-btn ev-btn--text";
+    button.textContent = "放大到此块";
+    button.addEventListener("click", () => state.evidence.viewer.zoomTo(index));
+    evidenceInspector.append(list, button);
+  }
+
+  function selectEvidence(index) {
+    state.evidence.viewer.select(index, index >= 0);
+    renderInspector(index);
+    Array.from(evidenceList.children).forEach((li) => {
+      li.classList.toggle("is-active", li.dataset.index === String(index));
+    });
+    if (index >= 0) {
+      const active = evidenceList.querySelector('[data-index="' + index + '"]');
+      if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function linkFieldEvidence(value) {
+    if (!state.evidence.viewer || !state.evidence.items.length) return;
+    const hits = matchEvidence(value);
+    state.evidence.viewer.setHighlights(hits, "hint");
+    if (!hits.length) {
+      setEvidenceNote("未在证据中找到与「" + value + "」相同的原文，需人工对照原图核对。");
+      return;
+    }
+    selectEvidence(hits[0]);
+    state.evidence.viewer.setHighlights(hits, "hint");
+    setEvidenceNote("按原文匹配到 " + hits.length +
+      " 处候选证据；这是临时关联，待 B 交付 source_block_ids 后改为按来源精确关联。");
+  }
+
+  function renderResult(payload, snapshot) {
     const result = payload.result || {};
     const rows = Array.isArray(result.rows) ? result.rows : [];
     const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
-    const score = resultScore(result);
-    const hitCount = rows.filter((row) => !emptyValue(row.value)).length;
+    const completeness = completenessOf(result);
+    const provider = String(payload.provider || "");
+    const demo = !provider || provider === "demo";
+    const mode = payload.mode || (demo ? "demo" : "live");
 
-    scoreRing.style.setProperty("--score-angle", `${score * 3.6}deg`);
-    qualityScore.textContent = `${score}%`;
+    renderResultMode(payload, snapshot);
+    const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
+    if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
+    qualityScore.textContent = percent === null ? "不适用" : percent + "%";
     resultFileName.textContent = result.file_name || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
+    metricProvider.textContent = provider || "未返回";
+    metricMode.textContent = MODE_TEXT[mode] || mode;
     metricBlocks.textContent = blocks.length;
     metricConfidence.textContent = Number.isFinite(result.confidence)
       ? `${(result.confidence * 100).toFixed(1)}%`
       : "未提供";
-    metricFields.textContent = hitCount;
+    metricFields.textContent = `${completeness.recognized}/${completeness.total}`;
+    if (resultStatus) {
+      resultStatus.textContent = "已返回结果 · 完整度 " + completeness.recognized + "/" + completeness.total;
+    }
 
-    renderFieldCards(rows);
+    renderFieldList(rows);
     renderTable(rows);
-    renderBlocks(blocks);
+    mountEvidence(payload, snapshot);
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
 
@@ -316,6 +523,178 @@
     setSampleActive("");
     setMessage("");
   }
+
+  /* 坐标来源分三级：真实 OCR / 示例自带标注 / 不可用。
+     演示提供方返回的是占位坐标，直接画框等于伪造证据，因此单独处理。 */
+  // 用一个独立的图片探针量取本次快照的真实像素尺寸。
+  // 解码失败返回 null，界面按「不可用」处理，绝不回退到上一张图的尺寸。
+  function measureImage(url) {
+    return new Promise((resolve) => {
+      const probe = new Image();
+      probe.onload = () => resolve({ width: probe.naturalWidth || 0, height: probe.naturalHeight || 0 });
+      probe.onerror = () => resolve(null);
+      probe.src = url;
+    });
+  }
+
+  // 证据图当前持有的 object URL；换图时回收上一份，避免泄漏。
+  function adoptEvidenceUrl(url) {
+    if (evidenceObjectUrl && evidenceObjectUrl !== url) URL.revokeObjectURL(evidenceObjectUrl);
+    evidenceObjectUrl = url;
+  }
+
+  function showEvidenceStatus(text) {
+    if (!evidenceStatus) return;
+    evidenceStatus.textContent = text;
+    evidenceStatus.hidden = false;
+  }
+
+  function hideEvidenceStatus() {
+    if (evidenceStatus) evidenceStatus.hidden = true;
+  }
+
+  /* 新结果发布时先整体清空上一轮证据：画布、框、列表、检查器、来源、像素指标。
+     否则在解码/标注等待期间会出现"新图配旧框、旧列表、旧来源"的中间态。 */
+  function beginEvidenceLoading() {
+    const viewer = state.evidence.viewer;
+    state.evidence.items = [];
+    if (viewer) {
+      viewer.setItems([]);
+      viewer.loadImage("", 0, 0);
+    }
+    evidenceList.replaceChildren();
+    const loading = document.createElement("li");
+    loading.className = "evidence-empty";
+    loading.textContent = "正在准备证据…";
+    evidenceList.appendChild(loading);
+    if (evidenceCount) evidenceCount.textContent = "—";
+    evidenceInspector.replaceChildren();
+    const hint = document.createElement("p");
+    hint.className = "evidence-inspector-empty";
+    hint.textContent = "正在准备证据…";
+    evidenceInspector.appendChild(hint);
+    setEvidenceSource("loading", "坐标来源：准备中");
+    if (metricEvidence) metricEvidence.textContent = "准备中";
+    if (metricImage) metricImage.textContent = "—";
+    setEvidenceNote("");
+    showEvidenceStatus("正在解码原图并准备证据…");
+  }
+
+  /* 图、框、列表、来源、指标在同一段同步代码里一次性发布，中间不插入 await。 */
+  function publishEvidence(snapshot, measured, items, kind, label, note) {
+    const viewer = state.evidence.viewer;
+    adoptEvidenceUrl(snapshot.objectUrl);
+    viewer.loadImage(snapshot.objectUrl, measured.width, measured.height);
+    state.evidence.items = items;
+    viewer.setItems(items);
+    if (metricImage) metricImage.textContent = measured.width + "×" + measured.height;
+    setEvidenceSource(kind, label);
+    setEvidenceNote(note);
+    renderEvidenceList();
+    renderInspector(-1);
+    selectEvidence(-1);
+    hideEvidenceStatus();
+  }
+
+  function evidenceDecodeFailed() {
+    const viewer = state.evidence.viewer;
+    state.evidence.items = [];
+    if (viewer) { viewer.setItems([]); viewer.loadImage("", 0, 0); }
+    evidenceList.replaceChildren();
+    const empty = document.createElement("li");
+    empty.className = "evidence-empty";
+    empty.textContent = "原图无法解码，未生成证据。";
+    evidenceList.appendChild(empty);
+    if (evidenceCount) evidenceCount.textContent = "0";
+    renderInspector(-1);
+    setEvidenceSource("none", "坐标来源：不可用");
+    if (metricEvidence) metricEvidence.textContent = "不可用";
+    if (metricImage) metricImage.textContent = "解码失败";
+    setEvidenceNote("原图未能解码（文件损坏或格式不支持），本面板不绘制证据框，避免把框画到错误的位置。");
+    showEvidenceStatus("原图解码失败");
+  }
+
+  async function mountEvidence(payload, snapshot) {
+    const viewer = state.evidence.viewer;
+    if (!viewer || !snapshot) return;
+
+    beginEvidenceLoading();
+
+    const measured = await measureImage(snapshot.objectUrl);
+    // 期间已有更新的请求：丢弃本次回写并回收快照 URL，不触碰当前画面。
+    if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
+    if (!measured || !measured.width || !measured.height) {
+      evidenceDecodeFailed();
+      return;
+    }
+
+    const provider = String(payload.provider || "");
+    const isDemo = !provider || provider === "demo";
+    const sample = samples.find((item) => item.id === snapshot.sampleId);
+
+    if (!isDemo) {
+      const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+      publishEvidence(snapshot, measured, blocks.map(toEvidenceItem),
+                      "ocr", "坐标来源：OCR 输出（provider=" + provider + "）", "");
+      return;
+    }
+
+    if (sample) {
+      try {
+        const response = await fetch(sample.url.replace(/\.png$/i, ".boxes.json"), { cache: "no-store" });
+        if (!response.ok) throw new Error("annotation-missing");
+        const doc = await response.json();
+        if (snapshot.id !== requestSeq) return;
+        const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
+        const scaleX = doc.image_width ? measured.width / doc.image_width : 1;
+        const scaleY = doc.image_height ? measured.height / doc.image_height : 1;
+        publishEvidence(snapshot, measured, toEvidenceItems(blocks, scaleX, scaleY),
+                        "annotation", "坐标来源：示例图纸自带标注（非 OCR 输出）",
+                        "演示提供方的坐标是占位值、与本图文字不对应，本面板改用示例图纸自带标注，仅用于演示与联调；接入真实 OCR 后自动切换为 OCR 坐标。");
+        return;
+      } catch (error) {
+        if (snapshot.id !== requestSeq) return;
+      }
+    }
+
+    // 有图但没有可用坐标：仍然发布图片，只是不画框并写明原因。
+    publishEvidence(snapshot, measured, [], "none", "坐标来源：不可用",
+                    "当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。");
+  }
+
+
+  state.evidence.viewer = new window.DrawMindEvidence.Viewer({
+    viewport: evidenceViewport,
+    stage: evidenceStage,
+    image: evidenceImage,
+    svg: evidenceSvg,
+    tip: evidenceTip,
+    onSelect: (index) => {
+      renderInspector(index);
+      Array.from(evidenceList.children).forEach((li) => {
+        li.classList.toggle("is-active", li.dataset.index === String(index));
+      });
+    },
+    onViewChange: (view) => {
+      const ratio = Math.round((view.ratio || 1) * 100);
+      evidenceZoom.textContent = "缩放 " + ratio + "%　原图 " + view.imageWidth + "×" + view.imageHeight;
+    },
+  });
+
+  Array.from(document.querySelectorAll("[data-ev]")).forEach((button) => {
+    button.addEventListener("click", () => {
+      const viewer = state.evidence.viewer;
+      const action = button.dataset.ev;
+      if (action === "in") viewer.zoomBy(1.25);
+      else if (action === "out") viewer.zoomBy(1 / 1.25);
+      else if (action === "fit") viewer.fit();
+      else if (action === "one") viewer.setZoomRatio(1 / (viewer.getView().fit || 1));
+    });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") selectEvidence(-1);
+  });
 
   fileInput.addEventListener("change", (event) => {
     showFile(event.target.files && event.target.files[0]);
@@ -344,10 +723,6 @@
     button.addEventListener("click", () => loadSample(button.dataset.sampleId));
   });
 
-  if (loadDemoButton) {
-    loadDemoButton.addEventListener("click", () => loadSample(samples[0] && samples[0].id));
-  }
-
   if (clearButton) {
     clearButton.addEventListener("click", clearSelection);
   }
@@ -360,9 +735,19 @@
       return;
     }
 
+    // 提交瞬间固定本次请求的图片与示例标识：
+    // 等待期间用户换图，也只能影响到下一次请求，不会把本次文字块画到新图上。
+    const snapshot = {
+      id: ++requestSeq,
+      objectUrl: URL.createObjectURL(state.file),
+      sampleId: state.sampleId,
+      fileName: state.file.name,
+      demoText: demoText ? demoText.value : "",
+    };
+
     const formData = new FormData();
     formData.append("file", state.file);
-    if (demoText) formData.append("demo_text", demoText.value);
+    if (snapshot.demoText) formData.append("demo_text", snapshot.demoText);
 
     setLoading(true);
     setMessage("");
@@ -371,17 +756,20 @@
       const response = await fetch("/api/recognize", { method: "POST", body: formData });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "识别失败，请检查服务配置。");
+      if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
       completeProcessAnimation();
-      renderResult(payload);
+      renderResult(payload, snapshot);
       setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
       showToast("识别完成");
     } catch (error) {
+      URL.revokeObjectURL(snapshot.objectUrl);
+      if (snapshot.id !== requestSeq) return;
       processToken += 1;
       processStrip.classList.add("hidden");
       setMessage(error.message || "请求失败，请稍后重试。");
       showToast("识别失败，请查看错误提示");
     } finally {
-      setLoading(false);
+      if (snapshot.id === requestSeq) setLoading(false);
     }
   });
 

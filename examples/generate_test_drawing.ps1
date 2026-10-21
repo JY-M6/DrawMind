@@ -1,6 +1,10 @@
 param(
-    [string]$OutputPath = (Join-Path $PSScriptRoot "mechanical_test_drawing.png")
+    [string]$OutputPath = (Join-Path $PSScriptRoot "mechanical_test_drawing.png"),
+    [string]$BoxesPath = (Join-Path $PSScriptRoot "mechanical_test_drawing.boxes.json")
 )
+
+# 本脚本既绘制合成图纸，也顺带量出每个字符串的实测包围框。
+# 量框与画图走同一段代码，避免示例坐标与图片内容不一致（C 的原图证据交互需要这份坐标）。
 
 Add-Type -AssemblyName System.Drawing
 
@@ -28,10 +32,30 @@ function New-TextFont([single]$size, [System.Drawing.FontStyle]$style = [System.
     return [System.Drawing.Font]::new("Microsoft YaHei", $size, $style, [System.Drawing.GraphicsUnit]::Pixel)
 }
 
+$script:boxList = [System.Collections.Generic.List[object]]::new()
+$typographic = [System.Drawing.StringFormat]::GenericTypographic
+
 function Draw-Text([string]$text, [single]$x, [single]$y, [single]$size, [System.Drawing.FontStyle]$style = [System.Drawing.FontStyle]::Regular, [System.Drawing.Color]$color = $black) {
     $font = New-TextFont $size $style
     $brush = [System.Drawing.SolidBrush]::new($color)
     $graphics.DrawString($text, $font, $brush, $x, $y)
+    # 用排版紧包围盒量取，再留 2px 余量，形式与 OCR 返回的文字框一致。
+    $measured = $graphics.MeasureString($text, $font, [System.Drawing.PointF]::new(0, 0), $typographic)
+    $pad = 2.0
+    $x0 = [math]::Round($x + $measured.X - $pad, 1)
+    $y0 = [math]::Round($y + $measured.Y - $pad, 1)
+    $x1 = [math]::Round($x + $measured.Width + $pad, 1)
+    $y1 = [math]::Round($y + $measured.Height + $pad, 1)
+    $script:boxList.Add([pscustomobject]@{
+        text    = $text
+        polygon = @(
+            [pscustomobject]@{ x = $x0; y = $y0 },
+            [pscustomobject]@{ x = $x1; y = $y0 },
+            [pscustomobject]@{ x = $x1; y = $y1 },
+            [pscustomobject]@{ x = $x0; y = $y1 }
+        )
+        left = $x0; top = $y0; width = [math]::Round($x1 - $x0, 1); height = [math]::Round($y1 - $y0, 1)
+    })
     $brush.Dispose()
     $font.Dispose()
 }
@@ -147,5 +171,18 @@ Draw-Text "ICT TEAM" 1540 1028 18 ([System.Drawing.FontStyle]::Regular) $black
 $graphics.Dispose()
 $bitmap.Save($OutputPath, [System.Drawing.Imaging.ImageFormat]::Png)
 $bitmap.Dispose()
+
+$payload = [pscustomobject]@{
+    schema       = "drawmind.demo-annotation/1"
+    note         = "合成示例图纸的文字标注坐标，由 examples/generate_test_drawing.ps1 与图片同时生成；仅用于演示与联调，不是 OCR 输出"
+    source_image = [System.IO.Path]::GetFileName($OutputPath)
+    image_width  = $width
+    image_height = $height
+    confidence   = $null
+    blocks       = $script:boxList
+}
+$json = $payload | ConvertTo-Json -Depth 8
+[System.IO.File]::WriteAllText($BoxesPath, $json, [System.Text.UTF8Encoding]::new($false))
 Write-Output $OutputPath
+Write-Output $BoxesPath
 

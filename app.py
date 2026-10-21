@@ -52,6 +52,7 @@ def _load_job(job_id: str) -> dict | None:
 
 
 def _demo_samples() -> list[dict[str, str]]:
+    # 只放本期范围内的二维机械零件图；电路图等已在校核口径中声明不在本期范围。
     return [
         {
             "id": "mechanical_shaft",
@@ -60,14 +61,6 @@ def _demo_samples() -> list[dict[str, str]]:
             "url": "/static/samples/mechanical_shaft.png",
             "filename": "mechanical_shaft.png",
             "text": "零件号：JX-2024-001\n图纸名称：传动轴组件\n材料：45钢\n尺寸：Ø32×120，M8×1.25，R5，120±0.05 mm\n数量：2\n表面处理：发黑\n技术要求\n1. 未注圆角R2。\n2. 未注公差按GB/T 1804-m执行。\n3. 安装前去除毛刺。\n备注：装配时注意方向标记。\nDWG-2024-001-A",
-        },
-        {
-            "id": "electrical_control",
-            "name": "电机启停控制回路",
-            "kind": "电路图",
-            "url": "/static/samples/electrical_control.png",
-            "filename": "electrical_control.png",
-            "text": "设备编号：EL-2024-018\n图纸名称：电机启停控制回路\n额定电压：AC220V\n导线规格：BV2.5 mm²\n功能：正反转控制\n技术要求\n1. 导线颜色和线径按电气规范执行。\n2. 接线端子编号必须清晰、牢固。\n3. 通电前检查绝缘和接地电阻。\n备注：必须可靠接地。\nDWG-EL-018-A",
         },
     ]
 

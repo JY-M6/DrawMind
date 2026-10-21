@@ -1,0 +1,13 @@
+{
+  "name": "drawmind-browser-tests",
+  "private": true,
+  "description": "DrawMind 浏览器验收与证据链路回归（仅开发用，不在 CI 执行）",
+  "scripts": {
+    "test:quad": "node tests/browser/quad.test.cjs",
+    "test:ui": "node tests/browser/ui.cjs",
+    "test:regressions": "node tests/browser/regressions.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

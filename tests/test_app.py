@@ -22,7 +22,17 @@ def test_index_renders():
     client = app.test_client()
     response = client.get("/")
     assert response.status_code == 200
-    assert "工程图纸智能提取" in response.get_data(as_text=True)
+    html = response.get_data(as_text=True)
+    assert "机械图纸智能理解与校核" in html
+    # 支持边界必须写出来，且不得出现未经实测的耗时指标
+    assert "不在本期范围" in html
+    assert "15 秒" not in html
+    # 示例图纸只保留本期范围内的机械零件图
+    assert "mechanical_shaft" in html
+    assert "electrical_control" not in html
+    # 原图证据视图必须挂载，否则页面无法定位证据
+    assert "evidence-viewport" in html
+    assert "js/evidence.js" in html
 
 
 def test_health():

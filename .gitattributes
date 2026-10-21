@@ -7,3 +7,5 @@
 *.html text eol=lf
 *.ps1 text eol=crlf
 *.png binary
+*.cjs text eol=lf
+*.json text eol=lf
