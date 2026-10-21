@@ -546,7 +546,7 @@ tbody tr:hover td { background: #fbfdff; }
 .field-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
 .field-row {
   display: grid;
-  grid-template-columns: 8px 88px minmax(0, 1fr);
+  grid-template-columns: 8px 84px minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
   width: 100%;
@@ -592,3 +592,20 @@ tbody tr:hover td { background: #fbfdff; }
    必须显式声明，否则遮罩隐藏后仍会拦截画布点击。 */
 .ev-status[hidden] { display: none; }
 .evidence-source[data-kind="loading"] { border-color: var(--line-strong); color: var(--muted); background: #f4f7fa; }
+
+/* 字段复核状态：与契约 fields[].review_status 一一对应 */
+.field-row-status {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--muted);
+  background: #f2f6fa;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.field-row-status[data-status="confirmed"] { color: #1c7a52; background: #e9f8f1; border-color: #cbe9d9; }
+.field-row-status[data-status="needs_review"] { color: #8a6216; background: #fdf6e7; border-color: #f0dcb4; }
+.field-row-status[data-status="not_applicable"] { color: var(--muted); background: #f4f7fa; }
+.field-row.is-empty .field-row-status { opacity: 0.75; }

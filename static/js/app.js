@@ -9,7 +9,8 @@
     jobId: "",
     payload: null,
     sampleId: "",
-    evidence: { viewer: null, items: [], sourceKind: "unknown", sourceLabel: "" },
+    document: null,
+    evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
 
   let processToken = 0;
@@ -229,10 +230,14 @@
     };
   }
 
+  function providerOf(payload) {
+    return String(payload.provider || (payload.task && payload.task.provider) || "");
+  }
+
   function renderResultMode(payload, snapshot) {
     const banner = document.getElementById("result-mode-banner");
     if (!banner) return;
-    const info = describeProvider(payload.provider);
+    const info = describeProvider(providerOf(payload));
     const sample = samples.find((item) => item.id === (snapshot ? snapshot.sampleId : ""));
     banner.dataset.mode = info.demo ? "demo" : "live";
     document.getElementById("result-mode-text").textContent = info.label;
@@ -242,12 +247,14 @@
 
   // 字段清单：点一行即回看该字段在原图中的证据。
   // 当前按原文匹配，待 B 交付 source_block_ids 后改为按来源 ID 精确关联。
-  function renderFieldList(rows) {
+  const REVIEW_TEXT = { unreviewed: "未复核", needs_review: "待复核", confirmed: "已确认", not_applicable: "不适用" };
+
+  function renderFieldList(fields) {
     fieldList.replaceChildren();
-    if (fieldCount) fieldCount.textContent = String(rows.length);
-    rows.forEach((row) => {
-      const meta = CARD_META[row.field] || ["数", "#246bfd", "#edf3ff"];
-      const empty = emptyValue(row.value);
+    if (fieldCount) fieldCount.textContent = String(fields.length);
+    fields.forEach((field) => {
+      const meta = CARD_META[field.type_label] || CARD_META[field.type] || ["数", "#246bfd", "#edf3ff"];
+      const empty = emptyValue(field.value);
       const item = document.createElement("button");
       item.type = "button";
       item.className = "field-row" + (empty ? " is-empty" : "");
@@ -258,41 +265,42 @@
 
       const name = document.createElement("span");
       name.className = "field-row-name";
-      name.textContent = row.field;
+      name.textContent = field.type_label || field.type || field.field_id;
 
       const value = document.createElement("span");
       value.className = "field-row-value";
-      value.textContent = empty ? "未识别" : row.value;
-      if (!empty) value.title = row.value;
+      value.textContent = empty ? "未识别" : String(field.value);
+      if (!empty) value.title = field.raw_text || String(field.value);
 
-      item.append(dot, name, value);
-      if (empty) {
-        item.disabled = true;
-      } else {
-        item.addEventListener("click", () => linkFieldEvidence(row.value));
-      }
+      const status = document.createElement("span");
+      status.className = "field-row-status";
+      status.dataset.status = field.review_status || "unreviewed";
+      status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+      status.title = (field.source_block_ids || []).length
+        ? "来源块：" + field.source_block_ids.join("、")
+        : "没有 source_block_ids";
+
+      item.append(dot, name, value, status);
+      item.addEventListener("click", () => linkFieldEvidence(field));
       fieldList.appendChild(item);
     });
   }
 
-  function renderTable(rows) {
+  function renderTable(fields) {
     resultTableBody.replaceChildren();
-    rows.forEach((row) => {
+    fields.forEach((field) => {
       const tr = document.createElement("tr");
-      const field = document.createElement("td");
+      const name = document.createElement("td");
       const value = document.createElement("td");
       const status = document.createElement("td");
-      field.textContent = row.field;
+      name.textContent = field.type_label || field.type || field.field_id;
       value.className = "value-cell";
-      value.textContent = row.value || "未识别";
+      value.textContent = emptyValue(field.value) ? "未识别" : String(field.value);
       status.className = "status-cell";
-      status.textContent = emptyValue(row.value) ? "待补充" : "已提取";
-      if (emptyValue(row.value)) status.style.color = "#9aa8b7";
-      tr.append(field, value, status);
-      if (!emptyValue(row.value)) {
-        tr.classList.add("is-clickable");
-        tr.addEventListener("click", () => linkFieldEvidence(row.value));
-      }
+      status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+      tr.append(name, value, status);
+      tr.classList.add("is-clickable");
+      tr.addEventListener("click", () => linkFieldEvidence(field));
       resultTableBody.appendChild(tr);
     });
   }
@@ -336,7 +344,8 @@
 
   function toEvidenceItem(block) {
     return {
-      text: block.text || "",
+      block_id: block.block_id || "",
+      text: block.text || block.text_raw || "",
       polygon: block.polygon,
       left: block.left,
       top: block.top,
@@ -456,49 +465,169 @@
     }
   }
 
-  function linkFieldEvidence(value) {
-    if (!state.evidence.viewer || !state.evidence.items.length) return;
+  function linkFieldEvidence(field) {
+    const viewer = state.evidence.viewer;
+    if (!viewer || !field || !state.evidence.items.length) return;
+    const ids = Array.isArray(field.source_block_ids) ? field.source_block_ids.filter(Boolean) : [];
+
+    if (ids.length) {
+      const indexes = ids
+        .map((id) => state.evidence.indexById[id])
+        .filter((index) => typeof index === "number");
+      if (!indexes.length) {
+        setEvidenceNote("字段声明的来源 ID 在当前证据中不存在：" + ids.join("、") +
+                        "；不按原文猜测，请人工核对。");
+        return;
+      }
+      selectEvidence(indexes[0]);
+      viewer.setHighlights(indexes, "hint");
+      setEvidenceNote("按 source_block_ids 精确关联到 " + indexes.length +
+                      " 个文字块（" + ids.join("、") + "）。");
+      return;
+    }
+
+    // 旧接口没有来源 ID：降级为原文匹配，并明确标注为临时关联
+    const value = field.raw_text || field.value || "";
     const hits = matchEvidence(value);
-    state.evidence.viewer.setHighlights(hits, "hint");
     if (!hits.length) {
-      setEvidenceNote("未在证据中找到与「" + value + "」相同的原文，需人工对照原图核对。");
+      setEvidenceNote("该字段没有 source_block_ids，且未在证据中找到与「" + value +
+                      "」相同的原文，需人工核对。");
       return;
     }
     selectEvidence(hits[0]);
-    state.evidence.viewer.setHighlights(hits, "hint");
-    setEvidenceNote("按原文匹配到 " + hits.length +
-      " 处候选证据；这是临时关联，待 B 交付 source_block_ids 后改为按来源精确关联。");
+    viewer.setHighlights(hits, "hint");
+    setEvidenceNote("该字段尚无 source_block_ids，按原文匹配到 " + hits.length +
+                    " 处候选（临时关联，不作精确来源）。");
+  }
+
+  function rectPolygon(block) {
+    const left = Number(block.left) || 0;
+    const top = Number(block.top) || 0;
+    const width = Number(block.width) || 0;
+    const height = Number(block.height) || 0;
+    if (!width || !height) return [];
+    return [{ x: left, y: top }, { x: left + width, y: top },
+            { x: left + width, y: top + height }, { x: left, y: top + height }];
+  }
+
+  // 页面只消费契约结构 task/blocks/fields/issues。
+  // 旧接口（result.rows、无 block_id、无来源）在这里适配，避免两套渲染路径。
+  function adaptDocument(payload) {
+    const result = payload.result || {};
+    const provider = providerOf(payload);
+    const demo = !provider || provider === "demo";
+    const isContract = Array.isArray(payload.fields);
+
+    const blocks = (Array.isArray(payload.blocks) ? payload.blocks : []).map((block, index) => ({
+      block_id: block.block_id || ("b" + String(index + 1).padStart(3, "0")),
+      text_raw: block.text_raw || block.text || "",
+      text_normalized: block.text_normalized || block.text_raw || block.text || "",
+      polygon: block.polygon || rectPolygon(block),
+      left: block.left, top: block.top, width: block.width, height: block.height,
+      confidence: block.confidence === undefined ? null : block.confidence,
+      region_id: block.region_id,
+    }));
+
+    let fields;
+    if (isContract) {
+      fields = payload.fields.map((field, index) => ({
+        field_id: field.field_id || ("F" + String(index + 1).padStart(2, "0")),
+        type: field.type || "unknown",
+        type_label: field.type_label || field.type || "字段",
+        raw_text: field.raw_text || "",
+        value: field.value === undefined ? null : field.value,
+        unit: field.unit === undefined ? null : field.unit,
+        source_block_ids: Array.isArray(field.source_block_ids) ? field.source_block_ids.slice() : [],
+        ocr_confidence: field.ocr_confidence === undefined ? null : field.ocr_confidence,
+        review_status: field.review_status || "unreviewed",
+        value_origin: field.value_origin || "ocr",
+        unit_source: field.unit_source || "unknown",
+        evidence_type: field.evidence_type || "ocr_block",
+      }));
+    } else {
+      const rows = Array.isArray(result.rows) ? result.rows : [];
+      fields = rows.map((row, index) => ({
+        field_id: "F" + String(index + 1).padStart(2, "0"),
+        type: row.field,
+        type_label: row.field,
+        raw_text: row.value || "",
+        value: emptyValue(row.value) ? null : row.value,
+        unit: null,
+        source_block_ids: [],
+        ocr_confidence: null,
+        review_status: emptyValue(row.value) ? "needs_review" : "unreviewed",
+        value_origin: "ocr",
+        unit_source: "unknown",
+        evidence_type: "unresolved",
+      }));
+    }
+
+    return {
+      isContract,
+      task: payload.task || {
+        task_id: payload.job_id || "",
+        provider,
+        mode: payload.mode || (demo ? "demo" : "live"),
+        schema_version: "legacy",
+        rule_version: "legacy",
+        result_version: 1,
+      },
+      blocks,
+      fields,
+      issues: Array.isArray(payload.issues) ? payload.issues : [],
+      completeness: payload.completeness || null,
+      result,
+    };
+  }
+
+  function completenessOfDocument(doc) {
+    if (doc.completeness && typeof doc.completeness.denominator === "number") {
+      const total = doc.completeness.denominator;
+      const recognized = typeof doc.completeness.numerator === "number"
+        ? doc.completeness.numerator
+        : doc.fields.filter((field) => !emptyValue(field.value)).length;
+      return { recognized, total, ratio: total ? recognized / total : null };
+    }
+    const total = doc.fields.length;
+    const recognized = doc.fields.filter((field) => !emptyValue(field.value)).length;
+    return { recognized, total, ratio: total ? recognized / total : null };
   }
 
   function renderResult(payload, snapshot) {
     const result = payload.result || {};
-    const rows = Array.isArray(result.rows) ? result.rows : [];
-    const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
-    const completeness = completenessOf(result);
-    const provider = String(payload.provider || "");
+    const doc = adaptDocument(payload);
+    state.document = doc;
+    const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
+    const provider = String(doc.task.provider || "");
     const demo = !provider || provider === "demo";
-    const mode = payload.mode || (demo ? "demo" : "live");
+    const mode = doc.task.mode || (demo ? "demo" : "live");
+    const confidences = doc.blocks
+      .map((block) => block.confidence)
+      .filter((value) => typeof value === "number");
+    const averageConfidence = confidences.length
+      ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length
+      : null;
 
     renderResultMode(payload, snapshot);
     const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
     if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
     qualityScore.textContent = percent === null ? "不适用" : percent + "%";
-    resultFileName.textContent = result.file_name || "工程图纸";
+    resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
     metricProvider.textContent = provider || "未返回";
     metricMode.textContent = MODE_TEXT[mode] || mode;
-    metricBlocks.textContent = blocks.length;
-    metricConfidence.textContent = Number.isFinite(result.confidence)
-      ? `${(result.confidence * 100).toFixed(1)}%`
-      : "未提供";
+    metricBlocks.textContent = doc.blocks.length;
+    metricConfidence.textContent = averageConfidence === null
+      ? "未提供"
+      : `${(averageConfidence * 100).toFixed(1)}%`;
     metricFields.textContent = `${completeness.recognized}/${completeness.total}`;
     if (resultStatus) {
       resultStatus.textContent = "已返回结果 · 完整度 " + completeness.recognized + "/" + completeness.total;
     }
 
-    renderFieldList(rows);
-    renderTable(rows);
-    mountEvidence(payload, snapshot);
+    renderFieldList(doc.fields);
+    renderTable(doc.fields);
+    mountEvidence(payload, snapshot, doc);
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
 
@@ -586,6 +715,10 @@
     adoptEvidenceUrl(snapshot.objectUrl);
     viewer.loadImage(snapshot.objectUrl, measured.width, measured.height);
     state.evidence.items = items;
+    state.evidence.indexById = {};
+    items.forEach(function (item, index) {
+      if (item.block_id) state.evidence.indexById[item.block_id] = index;
+    });
     viewer.setItems(items);
     if (metricImage) metricImage.textContent = measured.width + "×" + measured.height;
     setEvidenceSource(kind, label);
@@ -614,7 +747,7 @@
     showEvidenceStatus("原图解码失败");
   }
 
-  async function mountEvidence(payload, snapshot) {
+  async function mountEvidence(payload, snapshot, doc) {
     const viewer = state.evidence.viewer;
     if (!viewer || !snapshot) return;
 
@@ -628,12 +761,12 @@
       return;
     }
 
-    const provider = String(payload.provider || "");
+    const provider = providerOf(payload);
     const isDemo = !provider || provider === "demo";
     const sample = samples.find((item) => item.id === snapshot.sampleId);
 
     if (!isDemo) {
-      const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+      const blocks = doc && Array.isArray(doc.blocks) ? doc.blocks : [];
       publishEvidence(snapshot, measured, blocks.map(toEvidenceItem),
                       "ocr", "坐标来源：OCR 输出（provider=" + provider + "）", "");
       return;
