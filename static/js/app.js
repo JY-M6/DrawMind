@@ -516,7 +516,11 @@
     const result = payload.result || {};
     const provider = providerOf(payload);
     const demo = !provider || provider === "demo";
-    const isContract = Array.isArray(payload.fields);
+    // 兼容两种契约形态：顶层 fields（契约样例）与 result.fields（当前 /api/recognize 实际返回）。
+    const contractDoc = Array.isArray(payload.fields)
+      ? payload
+      : (Array.isArray(result.fields) ? result : null);
+    const isContract = !!contractDoc;
 
     const blocks = (Array.isArray(payload.blocks) ? payload.blocks : []).map((block, index) => ({
       block_id: block.block_id || ("b" + String(index + 1).padStart(3, "0")),
@@ -530,7 +534,7 @@
 
     let fields;
     if (isContract) {
-      fields = payload.fields.map((field, index) => ({
+      fields = contractDoc.fields.map((field, index) => ({
         field_id: field.field_id || ("F" + String(index + 1).padStart(2, "0")),
         type: field.type || "unknown",
         type_label: field.type_label || field.type || "字段",
@@ -565,17 +569,19 @@
     return {
       isContract,
       task: payload.task || {
-        task_id: payload.job_id || "",
+        task_id: payload.job_id || result.job_id || "",
         provider,
         mode: payload.mode || (demo ? "demo" : "live"),
-        schema_version: "legacy",
-        rule_version: "legacy",
-        result_version: 1,
+        schema_version: result.schema_version || "legacy",
+        rule_version: result.rule_version || "legacy",
+        result_version: result.result_version || 1,
       },
       blocks,
       fields,
-      issues: Array.isArray(payload.issues) ? payload.issues : [],
-      completeness: payload.completeness || null,
+      issues: Array.isArray(payload.issues)
+        ? payload.issues
+        : (Array.isArray(result.issues) ? result.issues : []),
+      completeness: payload.completeness || result.completeness || null,
       result,
     };
   }

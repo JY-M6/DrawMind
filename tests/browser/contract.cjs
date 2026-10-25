@@ -101,6 +101,43 @@ async function submitWith(page, payload) {
   check("confidence 为 null 的文字块显示「未提供」",
     review.missing >= 1 && review.evidenceText.indexOf("未提供") >= 0, review.missing + " 项");
 
+  // ---------- 真实接口形态：fields/issues 在 result 内 ----------
+  const adoc = fixture("normal.json");
+  const nested = {
+    job_id: adoc.task.task_id,
+    provider: adoc.task.provider,
+    result: {
+      schema_version: adoc.task.schema_version,
+      rule_version: adoc.task.rule_version,
+      file_name: "mechanical_shaft.png",
+      title: "传动轴组件",
+      rows: [],
+      fields: adoc.fields,
+      issues: adoc.issues,
+      completeness: adoc.completeness,
+      raw_text: "（桩数据）",
+    },
+    blocks: adoc.blocks,
+  };
+  await submitWith(page, nested);
+  const nestedState = await page.evaluate(() => ({
+    fields: document.querySelectorAll("#field-list .field-row").length,
+    statuses: Array.from(document.querySelectorAll(".field-row-status")).map((n) => n.textContent),
+  }));
+  check("兼容 result.fields 形态：字段仍取自 fields[]", nestedState.fields === 2, nestedState.fields);
+  check("result.fields 形态下 review_status 正常",
+    nestedState.statuses.join("/") === "已确认/未复核", nestedState.statuses.join("/"));
+
+  await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll("#field-list .field-row"));
+    rows.find((r) => r.textContent.indexOf("零件号") >= 0).click();
+  });
+  await page.waitForTimeout(300);
+  const nestedHints = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".ev-box--hint.is-on")).map((n) => n.dataset.index));
+  check("result.fields 形态下多来源精确高亮 2 块",
+    nestedHints.length === 2 && nestedHints.join(",") === "0,1", JSON.stringify(nestedHints));
+
   check("无 JS 运行时错误", errors.length === 0, errors.join(" | ").slice(0, 180));
   await browser.close();
   const failed = results.filter((r) => !r.ok);
