@@ -469,8 +469,11 @@
     const viewer = state.evidence.viewer;
     if (!viewer || !field || !state.evidence.items.length) return;
     const ids = Array.isArray(field.source_block_ids) ? field.source_block_ids.filter(Boolean) : [];
+    // 只有真实 OCR 坐标才与 source_block_ids 同源；
+    // 示例标注（annotation）是另一套块，不能按 ID 硬查。
+    const idsUsable = ids.length > 0 && state.evidence.sourceKind === "ocr";
 
-    if (ids.length) {
+    if (idsUsable) {
       const indexes = ids
         .map((id) => state.evidence.indexById[id])
         .filter((index) => typeof index === "number");
@@ -496,8 +499,10 @@
     }
     selectEvidence(hits[0]);
     viewer.setHighlights(hits, "hint");
-    setEvidenceNote("该字段尚无 source_block_ids，按原文匹配到 " + hits.length +
-                    " 处候选（临时关联，不作精确来源）。");
+    const reason = ids.length
+      ? "当前为示例标注坐标，与 OCR 块不同源，故按原文匹配"
+      : "该字段尚无 source_block_ids，按原文匹配";
+    setEvidenceNote(reason + "到 " + hits.length + " 处候选（临时关联，不作精确来源）。");
   }
 
   function rectPolygon(block) {
@@ -516,7 +521,11 @@
     const result = payload.result || {};
     const provider = providerOf(payload);
     const demo = !provider || provider === "demo";
-    const isContract = Array.isArray(payload.fields);
+    // 兼容两种契约形态：顶层 fields（契约样例）与 result.fields（当前 /api/recognize 实际返回）。
+    const contractDoc = Array.isArray(payload.fields)
+      ? payload
+      : (Array.isArray(result.fields) ? result : null);
+    const isContract = !!contractDoc;
 
     const blocks = (Array.isArray(payload.blocks) ? payload.blocks : []).map((block, index) => ({
       block_id: block.block_id || ("b" + String(index + 1).padStart(3, "0")),
@@ -530,14 +539,19 @@
 
     let fields;
     if (isContract) {
-      fields = payload.fields.map((field, index) => ({
+      fields = contractDoc.fields.map((field, index) => ({
         field_id: field.field_id || ("F" + String(index + 1).padStart(2, "0")),
         type: field.type || "unknown",
         type_label: field.type_label || field.type || "字段",
         raw_text: field.raw_text || "",
         value: field.value === undefined ? null : field.value,
         unit: field.unit === undefined ? null : field.unit,
-        source_block_ids: Array.isArray(field.source_block_ids) ? field.source_block_ids.slice() : [],
+        source_block_ids: (Array.isArray(field.source_block_ids) ? field.source_block_ids : []).map(function (id) {
+          // 兼容两种块 ID 命名：block-0（B 当前）与 b001（PR #6 之后）。
+          const legacy = /^block-(\d+)$/.exec(String(id || ""));
+          const index = legacy ? Number(legacy[1]) : -1;
+          return index >= 0 && blocks[index] ? blocks[index].block_id : id;
+        }),
         ocr_confidence: field.ocr_confidence === undefined ? null : field.ocr_confidence,
         review_status: field.review_status || "unreviewed",
         value_origin: field.value_origin || "ocr",
@@ -565,17 +579,19 @@
     return {
       isContract,
       task: payload.task || {
-        task_id: payload.job_id || "",
+        task_id: payload.job_id || result.job_id || "",
         provider,
         mode: payload.mode || (demo ? "demo" : "live"),
-        schema_version: "legacy",
-        rule_version: "legacy",
-        result_version: 1,
+        schema_version: result.schema_version || "legacy",
+        rule_version: result.rule_version || "legacy",
+        result_version: result.result_version || 1,
       },
       blocks,
       fields,
-      issues: Array.isArray(payload.issues) ? payload.issues : [],
-      completeness: payload.completeness || null,
+      issues: Array.isArray(payload.issues)
+        ? payload.issues
+        : (Array.isArray(result.issues) ? result.issues : []),
+      completeness: payload.completeness || result.completeness || null,
       result,
     };
   }

@@ -52,13 +52,16 @@ async function recognize(page) {
   await page.goto(BASE);
 
   const shell = await page.evaluate(() => ({
-    icons: document.querySelectorAll(".panel-icon svg").length,
-    uploadCols: getComputedStyle(document.querySelector(".upload-grid")).gridTemplateColumns.split(" ").length,
+    appbar: !!document.querySelector(".appbar"),
+    cols: getComputedStyle(document.querySelector(".layout")).gridTemplateColumns.split(" ").length,
+    panes: document.querySelectorAll(".layout > .pane").length,
+    statusbar: !!document.querySelector(".statusbar .metric-strip"),
     metrics: document.querySelectorAll(".metric-strip .metric").length,
     docHead: !!document.querySelector(".doc-head"),
   }));
-  check("面板头带图标", shell.icons === 2, shell.icons);
-  check("上传区宽屏下分两栏", shell.uploadCols === 2, shell.uploadCols + " 列");
+  check("顶部应用栏存在", shell.appbar);
+  check("宽屏为三栏工作区（任务 / 图纸 / 检查器）", shell.cols === 3 && shell.panes === 3, shell.cols + " 列");
+  check("底部状态栏承载指标", shell.statusbar);
   check("结果区有文档头与 8 项指标", shell.docHead && shell.metrics === 8, shell.metrics);
 
   await recognize(page);
@@ -75,6 +78,7 @@ async function recognize(page) {
       fieldCount: g("field-count"),
       evItems: document.querySelectorAll("#evidence-list .evidence-item").length,
       evCount: g("evidence-count"),
+      h2Font: fs(".pane-head h2"), docTitleFont: fs(".doc-title strong"),
       tdFont: fs(".table-wrap td"), valueFont: fs(".field-row-value"), metricFont: fs(".metric dd"),
       sourceKind: document.getElementById("evidence-source").dataset.kind,
       status: g("result-status"),
@@ -83,11 +87,17 @@ async function recognize(page) {
   check("指标条回填真实数据", st.provider === "demo" && st.mode.indexOf("演示") >= 0 &&
     Number(st.blocks) > 0 && st.image === "1700×1200" && st.evidence.indexOf("示例标注") >= 0,
     [st.provider, st.mode, st.blocks, st.image, st.evidence].join(" | "));
-  check("完整度用进度条呈现", st.bar === "100%" && st.completeness === "100%", st.bar);
-  check("字段清单与计数一致", st.fieldRows === Number(st.fieldCount) && st.fieldRows >= 5, st.fieldRows);
+  // 完整度取决于实际解析结果（B 的解析器上线后不再固定 5/5），这里校验进度条与数值一致
+  check("完整度用进度条呈现且与数值一致",
+    /^\d+%$/.test(st.completeness) && st.bar === st.completeness, st.bar + " / " + st.completeness);
+  check("字段清单与计数一致", st.fieldRows === Number(st.fieldCount) && st.fieldRows > 0, st.fieldRows);
   check("证据块与计数一致", st.evItems === 31 && st.evCount === "31", st.evItems + "/" + st.evCount);
-  check("字号层级已拉开", parseFloat(st.tdFont) >= 13 && parseFloat(st.valueFont) >= 13 &&
-    parseFloat(st.metricFont) >= 14, st.tdFont + " / " + st.valueFont + " / " + st.metricFont);
+  // 新版式按工业软件密度设计（正文 12px），这里校验层级关系而非绝对字号
+  const size = (v) => parseFloat(v);
+  check("字号层级：文档标题 > 字段值 > 正文 > 状态栏指标",
+    size(st.docTitleFont) > size(st.valueFont) && size(st.valueFont) > size(st.tdFont) &&
+    size(st.tdFont) > size(st.metricFont) && size(st.h2Font) > size(st.tdFont),
+    [st.docTitleFont, st.valueFont, st.tdFont, st.metricFont].join(" / "));
   check("结果头状态位已回填", st.status.indexOf("完整度") >= 0, st.status);
   check("演示路径来源标注为示例自带标注", st.sourceKind === "annotation", st.sourceKind);
 
