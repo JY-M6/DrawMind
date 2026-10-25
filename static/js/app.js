@@ -469,8 +469,11 @@
     const viewer = state.evidence.viewer;
     if (!viewer || !field || !state.evidence.items.length) return;
     const ids = Array.isArray(field.source_block_ids) ? field.source_block_ids.filter(Boolean) : [];
+    // 只有真实 OCR 坐标才与 source_block_ids 同源；
+    // 示例标注（annotation）是另一套块，不能按 ID 硬查。
+    const idsUsable = ids.length > 0 && state.evidence.sourceKind === "ocr";
 
-    if (ids.length) {
+    if (idsUsable) {
       const indexes = ids
         .map((id) => state.evidence.indexById[id])
         .filter((index) => typeof index === "number");
@@ -496,8 +499,10 @@
     }
     selectEvidence(hits[0]);
     viewer.setHighlights(hits, "hint");
-    setEvidenceNote("该字段尚无 source_block_ids，按原文匹配到 " + hits.length +
-                    " 处候选（临时关联，不作精确来源）。");
+    const reason = ids.length
+      ? "当前为示例标注坐标，与 OCR 块不同源，故按原文匹配"
+      : "该字段尚无 source_block_ids，按原文匹配";
+    setEvidenceNote(reason + "到 " + hits.length + " 处候选（临时关联，不作精确来源）。");
   }
 
   function rectPolygon(block) {
@@ -541,7 +546,12 @@
         raw_text: field.raw_text || "",
         value: field.value === undefined ? null : field.value,
         unit: field.unit === undefined ? null : field.unit,
-        source_block_ids: Array.isArray(field.source_block_ids) ? field.source_block_ids.slice() : [],
+        source_block_ids: (Array.isArray(field.source_block_ids) ? field.source_block_ids : []).map(function (id) {
+          // 兼容两种块 ID 命名：block-0（B 当前）与 b001（PR #6 之后）。
+          const legacy = /^block-(\d+)$/.exec(String(id || ""));
+          const index = legacy ? Number(legacy[1]) : -1;
+          return index >= 0 && blocks[index] ? blocks[index].block_id : id;
+        }),
         ocr_confidence: field.ocr_confidence === undefined ? null : field.ocr_confidence,
         review_status: field.review_status || "unreviewed",
         value_origin: field.value_origin || "ocr",

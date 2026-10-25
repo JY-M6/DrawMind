@@ -87,8 +87,10 @@ async function recognize(page) {
   check("指标条回填真实数据", st.provider === "demo" && st.mode.indexOf("演示") >= 0 &&
     Number(st.blocks) > 0 && st.image === "1700×1200" && st.evidence.indexOf("示例标注") >= 0,
     [st.provider, st.mode, st.blocks, st.image, st.evidence].join(" | "));
-  check("完整度用进度条呈现", st.bar === "100%" && st.completeness === "100%", st.bar);
-  check("字段清单与计数一致", st.fieldRows === Number(st.fieldCount) && st.fieldRows >= 5, st.fieldRows);
+  // 完整度取决于实际解析结果（B 的解析器上线后不再固定 5/5），这里校验进度条与数值一致
+  check("完整度用进度条呈现且与数值一致",
+    /^\d+%$/.test(st.completeness) && st.bar === st.completeness, st.bar + " / " + st.completeness);
+  check("字段清单与计数一致", st.fieldRows === Number(st.fieldCount) && st.fieldRows > 0, st.fieldRows);
   check("证据块与计数一致", st.evItems === 31 && st.evCount === "31", st.evItems + "/" + st.evCount);
   // 新版式按工业软件密度设计（正文 12px），这里校验层级关系而非绝对字号
   const size = (v) => parseFloat(v);

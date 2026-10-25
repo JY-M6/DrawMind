@@ -1,0 +1,34 @@
+"""工程文本归一化。
+
+只做“可还原”的符号统一：保留原文，不删除信息。归一化结果用于规则匹配，
+原文另行保存在各字段与条目的 raw_text 中，评测时以规范化值比较。
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+# 直径符号的常见 OCR 变体，统一归一到 Ø。
+DIAMETER_SYMBOLS = ("Φ", "φ", "∅", "ø", "Ø", "%%c", "%%C")
+
+# 全角减号、短横等归一为半角减号，便于公差拆分。
+_DASH_VARIANTS = ("－", "–", "—", "−")
+
+
+def normalize_line(line: str) -> str:
+    """归一单行文本：全半角、直径符号、数字间乘号、空白。"""
+
+    line = unicodedata.normalize("NFKC", str(line or ""))
+    for symbol in DIAMETER_SYMBOLS:
+        line = line.replace(symbol, "Ø")
+    for dash in _DASH_VARIANTS:
+        line = line.replace(dash, "-")
+    # 只在数字之间把 x/X/* 归一化为乘号，避免破坏图号、材料号中的字母。
+    line = re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", "×", line)
+    line = re.sub(r"[ \t]+", " ", line)
+    return line.strip()
+
+
+def normalize_text(text: str) -> str:
+    return "\n".join(normalize_line(line) for line in str(text or "").splitlines())
