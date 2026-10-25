@@ -23,7 +23,7 @@
     <div id="workspace" class="appbar-path">工程图纸 / 识别与复核</div>
     <div class="appbar-right">
       <span class="mode-chip" data-demo="{{ 'true' if ocr_mode in ['demo', 'mock', 'offline'] else 'false' }}">
-        <i class="dot" aria-hidden="true"></i>{{ '配置：demo（内置示例）' if ocr_mode in ['demo', 'mock', 'offline'] else '配置：' + ocr_mode }}
+        <i class="dot" aria-hidden="true"></i>{{ '演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else '在线识别' }}
       </span>
     </div>
   </header>
@@ -74,8 +74,8 @@
           </div>
         </section>
 
-        <details class="block demo-details">
-          <summary>演示文本 / 规则测试数据<small>{{ '当前为演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else 'SDK 模式忽略此内容' }}</small></summary>
+        <details class="block demo-details" hidden>
+          <summary>样例文本（演示用）</summary>
           <textarea id="demo-text" rows="8" spellcheck="false">{{ demo_text }}</textarea>
         </details>
 
@@ -90,11 +90,6 @@
           </div>
         </details>
 
-        {% if ocr_mode in ['demo', 'mock', 'offline'] %}
-        <p class="pane-footnote">演示模式：结果来自页面内置示例文本，未调用云服务，不能作为识别效果证据。</p>
-        {% else %}
-        <p class="pane-footnote">AK/SK 由服务端签名调用，密钥不进入前端。</p>
-        {% endif %}
       </div>
 
       <div class="pane-foot">
@@ -145,13 +140,12 @@
               <strong id="result-file-name">-</strong>
               <span id="result-title">-</span>
             </div>
-            <span class="doc-hint">证据坐标以原图像素为准</span>
-          </div>
+                      </div>
 
           <section class="evidence" aria-labelledby="evidence-title">
             <div class="evidence-head">
               <h3 id="evidence-title">原图证据</h3>
-              <span id="evidence-source" class="source-chip" data-kind="unknown">坐标来源未知</span>
+              <span id="evidence-source" class="source-chip" data-kind="unknown">原图坐标</span>
               <span class="evidence-tip-text">滚轮缩放 · 拖拽平移 · Esc 取消选中</span>
             </div>
             <p id="evidence-note" class="evidence-note" hidden></p>
@@ -216,7 +210,7 @@
         <ol id="evidence-list" class="evidence-list"></ol>
       </section>
 
-      <p class="pane-footnote result-metric-note">完整度只表示必要字段是否被识别，<b>不等于准确率</b>；平均置信度来自 OCR 服务，也不是准确率，缺失时保持「未提供」。</p>
+      <p class="pane-footnote result-metric-note">完整度与置信度均<b>不等于准确率</b>。</p>
     </aside>
   </div>
 

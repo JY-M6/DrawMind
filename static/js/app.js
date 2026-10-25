@@ -73,7 +73,16 @@
   const toast = document.getElementById("toast");
 
   const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
-  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注（非 OCR）", none: "不可用", loading: "准备中" };
+  const PROVIDER_TEXT = { demo: "内置样例", "huaweicloud-ocr": "华为云 OCR" };
+  // 字段类型的中文名兜底：避免在页面上直接显示英文枚举
+  const FIELD_LABELS = {
+    drawing_number: "图号", part_number: "零件号", title: "名称", material: "材料", scale: "比例",
+    linear_dimension: "线性尺寸", diameter: "直径", radius: "半径", angle: "角度",
+    thread: "螺纹", roughness: "表面粗糙度", tolerance: "公差", fit_code: "配合代号",
+    chamfer: "倒角", technical_requirement: "技术要求",
+  };
+  const labelOf = (field) => field.type_label || FIELD_LABELS[field.type] || field.type;
+  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注", none: "不可用", loading: "准备中" };
 
   const CARD_META = {
     "标题": ["题", "#246bfd", "#edf3ff"],
@@ -156,7 +165,7 @@
       if (demoText) demoText.value = sample.text || demoText.value;
       showFile(file, sample.id);
       setMessage(`已加载：${sample.name}`, false);
-      showToast("示例图纸已加载，可以直接开始识别");
+      showToast("示例已加载");
     } catch (error) {
       setMessage(error.message || "示例加载失败。");
     }
@@ -172,8 +181,7 @@
       processStrip.querySelector(`[data-process="${stage}"]`).classList.add("waiting");
     });
     if (processNote) {
-      processNote.textContent =
-        "已提交到服务端，等待同步识别返回；本指示只表示请求进行中，不表示云端已完成的内部阶段。";
+      processNote.textContent = "正在识别，请稍候…";
     }
     progressItems.forEach((item) => item.classList.remove("active"));
     progressItems[0].classList.add("active");
@@ -187,7 +195,7 @@
       item.classList.add("done");
     });
     progressItems.forEach((item) => item.classList.add("active"));
-    if (processNote) processNote.textContent = "服务端已返回结果。";
+    if (processNote) processNote.textContent = "识别完成。";
   }
 
   function setLoading(loading) {
@@ -220,13 +228,13 @@
       return {
         demo: true,
         label: "演示样例（预置文本）",
-        detail: "本次结果来自内置演示文本，不是真实识别结果，不能作为识别效果或准确率证据。",
+        detail: "使用内置样例文本。",
       };
     }
     return {
       demo: false,
       label: "真实识别",
-      detail: `服务端返回 provider=${name}；请同时核对调用时间与输入摘要。`,
+      detail: "结果来自华为云 OCR。",
     };
   }
 
@@ -265,7 +273,7 @@
 
       const name = document.createElement("span");
       name.className = "field-row-name";
-      name.textContent = field.type_label || field.type || field.field_id;
+      name.textContent = labelOf(field) || field.field_id;
 
       const value = document.createElement("span");
       value.className = "field-row-value";
@@ -276,9 +284,7 @@
       status.className = "field-row-status";
       status.dataset.status = field.review_status || "unreviewed";
       status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
-      status.title = (field.source_block_ids || []).length
-        ? "来源块：" + field.source_block_ids.join("、")
-        : "没有 source_block_ids";
+      status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
 
       item.append(dot, name, value, status);
       item.addEventListener("click", () => linkFieldEvidence(field));
@@ -293,7 +299,7 @@
       const name = document.createElement("td");
       const value = document.createElement("td");
       const status = document.createElement("td");
-      name.textContent = field.type_label || field.type || field.field_id;
+      name.textContent = labelOf(field) || field.field_id;
       value.className = "value-cell";
       value.textContent = emptyValue(field.value) ? "未识别" : String(field.value);
       status.className = "status-cell";
@@ -422,7 +428,7 @@
     if (!item) {
       const hint = document.createElement("p");
       hint.className = "evidence-inspector-empty";
-      hint.textContent = "未选中文字块。点击右侧方框或下方列表可查看原文、坐标与置信度。";
+      hint.textContent = "未选中文字块。点击画布上的方框或下方列表可查看原文与坐标。";
       evidenceInspector.appendChild(hint);
       return;
     }
@@ -434,7 +440,7 @@
       ["置信度", window.DrawMindEvidence.formatConfidence(item.confidence)],
       ["原图像素", "x " + Math.round(Math.min(...xs)) + "–" + Math.round(Math.max(...xs)) +
                    "　y " + Math.round(Math.min(...ys)) + "–" + Math.round(Math.max(...ys))],
-      ["坐标来源", state.evidence.sourceLabel],
+      ["原图坐标", state.evidence.sourceLabel],
     ];
     const list = document.createElement("dl");
     list.className = "evidence-facts";
@@ -478,14 +484,12 @@
         .map((id) => state.evidence.indexById[id])
         .filter((index) => typeof index === "number");
       if (!indexes.length) {
-        setEvidenceNote("字段声明的来源 ID 在当前证据中不存在：" + ids.join("、") +
-                        "；不按原文猜测，请人工核对。");
+        setEvidenceNote("该字段暂未关联到原文位置，请人工核对。");
         return;
       }
       selectEvidence(indexes[0]);
       viewer.setHighlights(indexes, "hint");
-      setEvidenceNote("按 source_block_ids 精确关联到 " + indexes.length +
-                      " 个文字块（" + ids.join("、") + "）。");
+      setEvidenceNote("已定位到 " + indexes.length + " 处原文。");
       return;
     }
 
@@ -493,16 +497,12 @@
     const value = field.raw_text || field.value || "";
     const hits = matchEvidence(value);
     if (!hits.length) {
-      setEvidenceNote("该字段没有 source_block_ids，且未在证据中找到与「" + value +
-                      "」相同的原文，需人工核对。");
+      setEvidenceNote("未找到与该字段对应的原文，请人工核对。");
       return;
     }
     selectEvidence(hits[0]);
     viewer.setHighlights(hits, "hint");
-    const reason = ids.length
-      ? "当前为示例标注坐标，与 OCR 块不同源，故按原文匹配"
-      : "该字段尚无 source_block_ids，按原文匹配";
-    setEvidenceNote(reason + "到 " + hits.length + " 处候选（临时关联，不作精确来源）。");
+    setEvidenceNote("已按原文匹配到 " + hits.length + " 处候选位置。");
   }
 
   function rectPolygon(block) {
@@ -542,7 +542,7 @@
       fields = contractDoc.fields.map((field, index) => ({
         field_id: field.field_id || ("F" + String(index + 1).padStart(2, "0")),
         type: field.type || "unknown",
-        type_label: field.type_label || field.type || "字段",
+        type_label: field.type_label || "",   // 空则由 labelOf 映射成中文，避免显示英文枚举
         raw_text: field.raw_text || "",
         value: field.value === undefined ? null : field.value,
         unit: field.unit === undefined ? null : field.unit,
@@ -630,7 +630,7 @@
     qualityScore.textContent = percent === null ? "不适用" : percent + "%";
     resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
-    metricProvider.textContent = provider || "未返回";
+    metricProvider.textContent = PROVIDER_TEXT[provider] || provider || "未返回";
     metricMode.textContent = MODE_TEXT[mode] || mode;
     metricBlocks.textContent = doc.blocks.length;
     metricConfidence.textContent = averageConfidence === null
@@ -718,11 +718,11 @@
     hint.className = "evidence-inspector-empty";
     hint.textContent = "正在准备证据…";
     evidenceInspector.appendChild(hint);
-    setEvidenceSource("loading", "坐标来源：准备中");
+    setEvidenceSource("loading", "原图坐标 · 准备中");
     if (metricEvidence) metricEvidence.textContent = "准备中";
     if (metricImage) metricImage.textContent = "—";
     setEvidenceNote("");
-    showEvidenceStatus("正在解码原图并准备证据…");
+    showEvidenceStatus("正在加载原图…");
   }
 
   /* 图、框、列表、来源、指标在同一段同步代码里一次性发布，中间不插入 await。 */
@@ -756,11 +756,11 @@
     evidenceList.appendChild(empty);
     if (evidenceCount) evidenceCount.textContent = "0";
     renderInspector(-1);
-    setEvidenceSource("none", "坐标来源：不可用");
+    setEvidenceSource("none", "原图坐标 · 不可用");
     if (metricEvidence) metricEvidence.textContent = "不可用";
     if (metricImage) metricImage.textContent = "解码失败";
-    setEvidenceNote("原图未能解码（文件损坏或格式不支持），本面板不绘制证据框，避免把框画到错误的位置。");
-    showEvidenceStatus("原图解码失败");
+    setEvidenceNote("原图无法解码，请更换图片。");
+    showEvidenceStatus("原图加载失败");
   }
 
   async function mountEvidence(payload, snapshot, doc) {
@@ -784,7 +784,7 @@
     if (!isDemo) {
       const blocks = doc && Array.isArray(doc.blocks) ? doc.blocks : [];
       publishEvidence(snapshot, measured, blocks.map(toEvidenceItem),
-                      "ocr", "坐标来源：OCR 输出（provider=" + provider + "）", "");
+                      "ocr", "原图坐标 · OCR", "");
       return;
     }
 
@@ -798,8 +798,7 @@
         const scaleX = doc.image_width ? measured.width / doc.image_width : 1;
         const scaleY = doc.image_height ? measured.height / doc.image_height : 1;
         publishEvidence(snapshot, measured, toEvidenceItems(blocks, scaleX, scaleY),
-                        "annotation", "坐标来源：示例图纸自带标注（非 OCR 输出）",
-                        "演示提供方的坐标是占位值、与本图文字不对应，本面板改用示例图纸自带标注，仅用于演示与联调；接入真实 OCR 后自动切换为 OCR 坐标。");
+                        "annotation", "原图坐标 · 示例标注", "");
         return;
       } catch (error) {
         if (snapshot.id !== requestSeq) return;
@@ -807,8 +806,8 @@
     }
 
     // 有图但没有可用坐标：仍然发布图片，只是不画框并写明原因。
-    publishEvidence(snapshot, measured, [], "none", "坐标来源：不可用",
-                    "当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。");
+    publishEvidence(snapshot, measured, [], "none", "原图坐标 · 不可用",
+                    "暂未取得文字位置信息。");
   }
 
 
@@ -879,7 +878,7 @@
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!state.file) {
-      setMessage("请先上传图片，或点击上方示例图纸。");
+      setMessage("请先选择一张图纸。");
       showToast("还没有选择图纸");
       return;
     }

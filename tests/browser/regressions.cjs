@@ -223,7 +223,7 @@ async function submitAndWait(page) {
     }));
     check("R3b 解码失败显示「解码失败」", out.metric === "解码失败", out.metric);
     check("R3b 来源标记为不可用且不画框",
-      out.kind === "none" && out.boxes === 0 && out.note.indexOf("未能解码") >= 0,
+      out.kind === "none" && out.boxes === 0 && out.note.indexOf("无法解码") >= 0,
       out.kind + " | " + out.boxes + " | " + out.note.slice(0, 30));
     check("R3b 无 JS 运行时错误", errors.length === 0, errors.join(" | ").slice(0, 120));
     await page.close();
@@ -337,8 +337,8 @@ async function submitAndWait(page) {
     check("R6 仍显示原图并给出真实像素",
       out.imgWidth === 1700 && out.metricImage === "1700×1200",
       out.imgWidth + " | " + out.metricImage);
-    check("R6 说明未返回对应坐标并真正退出加载态",
-      out.note.indexOf("没有返回与本图对应的坐标") >= 0 &&
+    check("R6 说明未取得坐标并真正退出加载态",
+      out.note.indexOf("暂未取得文字位置信息") >= 0 &&
       out.statusHidden === true && out.statusDisplay === "none",
       "hidden=" + out.statusHidden + " display=" + out.statusDisplay);
     // 本用例故意让标注请求 404，这类资源加载错误属预期，只排查真正的脚本异常

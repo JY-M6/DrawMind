@@ -77,7 +77,7 @@ async function submitWith(page, payload) {
     note: document.getElementById("evidence-note").textContent,
   }));
   check("单来源字段精确高亮 1 个块（b003 → index 2）", one.hints.length === 1 && one.hints[0] === "2", JSON.stringify(one.hints));
-  check("提示写明是 source_block_ids 精确关联", one.note.indexOf("精确关联") >= 0, one.note.slice(0, 40));
+  check("提示给出定位结果（不暴露内部字段名）", one.note.indexOf("已定位到") >= 0, one.note.slice(0, 40));
 
   // F01：source_block_ids = ["b001","b002"]
   await page.evaluate(() => {
