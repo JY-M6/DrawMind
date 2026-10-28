@@ -15,7 +15,8 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 ```
 
 - `blocks`：标准 OCR 块，至少包含 `text`、`left`、`top`；建议带 `width`、`height`、`confidence`、`block_id`。
-  缺少 `block_id` 时按数组下标生成 `block-序号`，与响应中 `blocks` 顺序一致，A 在 T05 补真实块 ID 后替换。
+  缺少 `block_id` 时按 `b{序号:03d}` 生成（`b001` 起），与前端 `adaptDocument` 的兜底规则和 T04 样例一致；
+  A 在 T05 产出真实 `block_id` 后自动优先使用，B 不再生成临时 ID。
 - `image_meta`：原图元数据（宽高、变换参数等），原样写入结果，B 不解释。
 - B 不处理 HTTP、文件保存、密钥、任务状态；A 负责调用与持久化。
 - 旧键全部保留（`title`、`part_numbers`、`dimensions`、`materials`、`remarks`、`rows` 等），现有页面与 Excel 不需要同步改动即可运行。
@@ -47,18 +48,21 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 {
   "field_id": "F03",
   "type": "material",
+  "type_label": "材料",
   "value": "45钢",
   "raw_text": "材料 45钢",
-  "source_block_ids": ["block-23", "block-24"],
+  "source_block_ids": ["b023", "b024"],
   "ocr_confidence": 0.98,
   "value_origin": "ocr_adjacent_block",
   "review_status": "needs_review"
 }
 ```
 
+- `type_label` 是中文展示名（图号、零件号、名称、材料、比例），页面直接消费，不在前端二次映射。
 - `value_origin`：`ocr`（同块命中）、`ocr_adjacent_block`（标签与值分块，同行右侧或下一行同列）、
   `ocr_adjacent_line`（预留，当前实现不再使用）。
 - 分块关联一律 `needs_review`：几何邻近不等于确定归属，必须由人工或后续区域分析确认。
+- 无法绑定来源时 `source_block_ids` 为空数组，`review_status` 必须为 `needs_review`，禁止伪造 ID。
 - 同类型同值多次出现时合并来源块，取最低置信度；同类型不同值保留为多个候选，由校核报冲突，禁止静默选取。
 
 ## 工程条目
@@ -79,7 +83,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
   "incomplete_tail": false,
   "thread": null,
   "fit_code": null,
-  "source_block_ids": ["block-6"],
+  "source_block_ids": ["b006"],
   "ocr_confidence": 0.97,
   "value_origin": "ocr",
   "review_status": "unreviewed"
@@ -151,7 +155,7 @@ OCR 置信度是服务分数，不是系统准确率，不能与完整度混用�
 ## 与 A/C 的交接
 
 - 给 A：本文件的字段与条目结构、`parse_document` / `validate_result` 签名、规则 ID 与严重度、
-  `block-序号` 暂时充当块 ID 的事实。T04 会签时冻结 `schema_version`；A 补真实块 ID 后 B 同步升级版本。
-- 给 C：字段与条目都带 `source_block_ids`，可与 `blocks` 数组下标对齐；分块关联需显示“待复核”；
-  不要在前端重新推断公差或计算准确率，完整度直接用 `completeness`。
+  `b{序号:03d}` 暂时充当块 ID 的事实（T05 产出真实 `block_id` 后自动切换）。T04 会签时冻结 `schema_version`。
+- 给 C：字段与条目都带 `source_block_ids` 且与 `blocks[].block_id` 同规则（`b001` 起），可直接建索引；
+  分块关联需显示“待复核”；不要在前端重新推断公差或计算准确率，完整度直接用 `completeness`。
 - 给评测：条目 `raw_text` 是标注与比对基准，`value`/`tolerance`/`thread` 是规范化比较字段。

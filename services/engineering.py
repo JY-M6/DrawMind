@@ -213,7 +213,10 @@ def _build_item(
         "source_block_ids": list(line_meta.get("block_ids", [])),
         "ocr_confidence": line_meta.get("confidence"),
         "value_origin": "ocr",
-        "review_status": "unreviewed",
+        # 契约：无法绑定来源的条目必须待复核。
+        "review_status": "unreviewed"
+        if line_meta.get("block_ids")
+        else "needs_review",
     }
 
     if item_type == "thread":

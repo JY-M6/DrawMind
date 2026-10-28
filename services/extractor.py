@@ -98,8 +98,22 @@ def _get_value(block: Any, key: str, default: Any = "") -> Any:
     return getattr(block, key, default)
 
 
+# 字段类型的中文展示名；页面直接消费 type_label，避免显示英文枚举。
+FIELD_TYPE_LABELS = {
+    "drawing_number": "图号",
+    "part_number": "零件号",
+    "title": "名称",
+    "material": "材料",
+    "scale": "比例",
+}
+
+
 def iter_text_blocks(blocks: Iterable[Any]) -> list[dict[str, Any]]:
-    """归一化 OCR 块并补稳定块ID；块ID优先取云响应自带值。"""
+    """归一化 OCR 块并补稳定块ID。
+
+    块ID优先取云响应自带的 block_id；缺失时按 b{序号:03d} 生成，
+    与前端 adaptDocument 的兜底规则和 T04 样例（b001）保持一致。
+    """
 
     normalized: list[dict[str, Any]] = []
     for index, block in enumerate(blocks):
@@ -115,7 +129,7 @@ def iter_text_blocks(blocks: Iterable[Any]) -> list[dict[str, Any]]:
                 "top": float(_get_value(block, "top", 0) or 0),
                 "width": float(_get_value(block, "width", 0) or 0),
                 "height": float(_get_value(block, "height", 0) or 0),
-                "block_id": str(raw_id) if raw_id else f"block-{index}",
+                "block_id": str(raw_id) if raw_id else f"b{index + 1:03d}",
                 "confidence": None if confidence is None else float(confidence),
             }
         )
@@ -538,16 +552,19 @@ def _scan_fields(text_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
         if matched_field:
             field_type, value = matched_field
+            source_ids = [block["block_id"]]
             fields.append(
                 {
                     "field_id": "",
                     "type": field_type,
+                    "type_label": FIELD_TYPE_LABELS.get(field_type, field_type),
                     "value": value,
                     "raw_text": text,
-                    "source_block_ids": [block["block_id"]],
+                    "source_block_ids": source_ids,
+                    # 契约：无法绑定来源时必须待复核，不呈现为确定结论。
                     "ocr_confidence": block.get("confidence"),
                     "value_origin": "ocr",
-                    "review_status": "unreviewed",
+                    "review_status": "unreviewed" if source_ids else "needs_review",
                 }
             )
             continue
@@ -566,15 +583,18 @@ def _scan_fields(text_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 for value in (block.get("confidence"), neighbor.get("confidence"))
                 if value is not None
             ]
+            source_ids = [block["block_id"], neighbor["block_id"]]
             fields.append(
                 {
                     "field_id": "",
                     "type": field_type,
+                    "type_label": FIELD_TYPE_LABELS.get(field_type, field_type),
                     "value": str(neighbor["text"]).strip(" \t:："),
                     "raw_text": f"{text} {neighbor['text']}".strip(),
-                    "source_block_ids": [block["block_id"], neighbor["block_id"]],
+                    "source_block_ids": source_ids,
                     "ocr_confidence": min(confidences) if confidences else None,
                     "value_origin": "ocr_adjacent_block",
+                    # 分块关联只是几何邻近证据，必须人工确认。
                     "review_status": "needs_review",
                 }
             )
