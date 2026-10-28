@@ -138,6 +138,51 @@ async function submitWith(page, payload) {
   check("result.fields 形态下多来源精确高亮 2 块",
     nestedHints.length === 2 && nestedHints.join(",") === "0,1", JSON.stringify(nestedHints));
 
+  // ---------- 真实 block_id 与兜底 block-N 重名：不得被索引覆盖 ----------
+  const collision = {
+    job_id: "collision",
+    provider: "huaweicloud-ocr",
+    blocks: [
+      { block_id: "other", text: "第一块", left: 10, top: 10, width: 60, height: 20, confidence: 0.9 },
+      { block_id: "block-0", text: "第二块", left: 10, top: 50, width: 60, height: 20, confidence: 0.9 },
+    ],
+    result: {
+      schema_version: "2026.10-b0.1",
+      rule_version: "2026.10-b0.1",
+      fields: [{
+        field_id: "F01", type: "material", type_label: "材料", value: "45钢",
+        raw_text: "材料：45钢", source_block_ids: ["block-0"],
+        ocr_confidence: 0.9, review_status: "unreviewed",
+      }],
+      engineering_items: [],
+      issues: [],
+      completeness: { numerator: 1, denominator: 3 },
+    },
+  };
+  await submitWith(page, collision);
+  await page.evaluate(() => document.querySelector("#field-list .field-row").click());
+  await page.waitForTimeout(300);
+  const collisionHits = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".ev-box--hint.is-on")).map((n) => n.dataset.index));
+  check("重名 block_id 不被 block-N 索引覆盖", collisionHits.join(",") === "1", JSON.stringify(collisionHits));
+
+  // ---------- 真实后端响应：不拦截接口，直接走 Demo 上传 ----------
+  // 审查意见要求补实际后端生成响应的消费回归，避免只验证手写契约桩。
+  await page.click("#clear-button").catch(() => {});
+  await page.unroute("**/api/recognize").catch(() => {});
+  await page.setInputFiles("#file-input", path.resolve(__dirname, "../../examples/mechanical_test_drawing.png"));
+  // Demo 文本框在新版式里默认折叠，直接使用服务端注入的演示文本。
+  await page.click("#submit-button");
+  await page.waitForSelector("#result-content:not(.hidden)", { timeout: 20000 });
+  await page.waitForTimeout(1200);
+  const realNames = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#field-list .field-row"))
+      .map((row) => row.querySelector(".field-row-name").textContent));
+  const realText = realNames.join("/");
+  check("真实响应：工程条目进入字段清单", /直径/.test(realText) && /螺纹/.test(realText), realText);
+  check("真实响应：保留备注/技术要求", /备注/.test(realText), realText);
+  check("真实响应：补充数量与表面处理", /数量/.test(realText) && /表面处理/.test(realText), realText);
+
   check("无 JS 运行时错误", errors.length === 0, errors.join(" | ").slice(0, 180));
   await browser.close();
   const failed = results.filter((r) => !r.ok);

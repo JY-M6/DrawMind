@@ -77,7 +77,7 @@
   // 字段类型的中文名兜底：避免在页面上直接显示英文枚举
   const FIELD_LABELS = {
     drawing_number: "图号", part_number: "零件号", title: "名称", material: "材料", scale: "比例",
-    linear_dimension: "线性尺寸", diameter: "直径", radius: "半径", angle: "角度",
+    linear_dimension: "线性尺寸", linear: "线性尺寸", diameter: "直径", radius: "半径", angle: "角度",
     thread: "螺纹", roughness: "表面粗糙度", tolerance: "公差", fit_code: "配合代号",
     chamfer: "倒角", technical_requirement: "技术要求",
   };
@@ -537,6 +537,18 @@
       region_id: block.region_id,
     }));
 
+    // 只有找不到同名真实 block_id 时，才把 block-N 当数组索引兜底；
+    // 否则会把恰好叫 block-0 的真实 ID 换成别的块，导致证据错指。
+    const knownBlockIds = new Set(blocks.map((block) => block.block_id));
+    const toBlockId = (id) => {
+      const raw = String(id || "");
+      if (!raw) return raw;
+      if (knownBlockIds.has(raw)) return raw;
+      const legacy = /^block-(\d+)$/.exec(raw);
+      const legacyIndex = legacy ? Number(legacy[1]) : -1;
+      return legacyIndex >= 0 && blocks[legacyIndex] ? blocks[legacyIndex].block_id : raw;
+    };
+
     let fields;
     if (isContract) {
       fields = contractDoc.fields.map((field, index) => ({
@@ -546,18 +558,65 @@
         raw_text: field.raw_text || "",
         value: field.value === undefined ? null : field.value,
         unit: field.unit === undefined ? null : field.unit,
-        source_block_ids: (Array.isArray(field.source_block_ids) ? field.source_block_ids : []).map(function (id) {
-          // 兼容两种块 ID 命名：block-0（B 当前）与 b001（PR #6 之后）。
-          const legacy = /^block-(\d+)$/.exec(String(id || ""));
-          const index = legacy ? Number(legacy[1]) : -1;
-          return index >= 0 && blocks[index] ? blocks[index].block_id : id;
-        }),
+        source_block_ids: (Array.isArray(field.source_block_ids) ? field.source_block_ids : []).map(toBlockId),
         ocr_confidence: field.ocr_confidence === undefined ? null : field.ocr_confidence,
         review_status: field.review_status || "unreviewed",
         value_origin: field.value_origin || "ocr",
         unit_source: field.unit_source || "unknown",
         evidence_type: field.evidence_type || "ocr_block",
       }));
+
+      // 工程条目：fields 只含标题栏基础字段，尺寸/公差/螺纹等在这里，
+      // 前端必须一起消费，否则启用 fields 后旧 rows 的工程信息会丢失。
+      const engineeringItems = Array.isArray(contractDoc.engineering_items)
+        ? contractDoc.engineering_items
+        : [];
+      engineeringItems.forEach((item, index) => {
+        fields.push({
+          field_id: item.item_id || ("E" + String(index + 1).padStart(2, "0")),
+          type: item.type || "unknown",
+          type_label: item.type_label || "",
+          raw_text: item.raw_text || "",
+          value: emptyValue(item.raw_text)
+            ? (item.value === null ? null : item.value)
+            : item.raw_text,
+          unit: item.unit === undefined ? null : item.unit,
+          source_block_ids: (Array.isArray(item.source_block_ids) ? item.source_block_ids : []).map(toBlockId),
+          ocr_confidence: item.ocr_confidence === undefined ? null : item.ocr_confidence,
+          review_status: item.review_status || "unreviewed",
+          value_origin: item.value_origin || "ocr",
+          unit_source: "unknown",
+          evidence_type: "ocr_block",
+        });
+      });
+
+      // 旧键里的备注、数量、表面处理不在 B 的 fields 内，作为补充字段保留，
+      // 避免切换契约后结构化表少项。
+      [
+        ["remarks", "备注/技术要求", result.remarks],
+        ["quantity", "数量", result.quantity],
+        ["surface_treatment", "表面处理", result.surface_treatment],
+      ].forEach(([key, label, raw]) => {
+        const text = Array.isArray(raw)
+          ? raw.filter((value) => !emptyValue(value)).join("；")
+          : raw;
+        if (emptyValue(text)) return;
+        if (fields.some((field) => field.type === key)) return;
+        fields.push({
+          field_id: "L" + key,
+          type: key,
+          type_label: label,
+          raw_text: String(text),
+          value: String(text),
+          unit: null,
+          source_block_ids: [],
+          ocr_confidence: null,
+          review_status: "unreviewed",
+          value_origin: "ocr",
+          unit_source: "unknown",
+          evidence_type: "unresolved",
+        });
+      });
     } else {
       const rows = Array.isArray(result.rows) ? result.rows : [];
       fields = rows.map((row, index) => ({
