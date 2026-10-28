@@ -211,6 +211,9 @@ def test_image_metadata_and_raw_response_are_associated(monkeypatch):
     payload = response.get_json()
     assert payload["task"]["image_width"] == payload["task"]["image_height"] == 8
     assert payload["task"]["task_id"] == payload["job_id"]
+    # task 一旦存在，前端就不再回填默认值，provider/mode 必须一起下发。
+    assert payload["task"]["provider"] == "huaweicloud-ocr"
+    assert payload["task"]["mode"] == "live"
     assert "raw_response" not in payload
     raw_file = app.config["OUTPUT_FOLDER"] / (payload["job_id"] + ".ocr.json")
     assert json.loads(raw_file.read_text(encoding="utf-8")) == raw
@@ -218,3 +221,26 @@ def test_image_metadata_and_raw_response_are_associated(monkeypatch):
     assert len(payload["blocks"][0]["polygon"]) == 4
     ids = {block["block_id"] for block in payload["blocks"]}
     assert all(set(field["source_block_ids"]) <= ids for field in payload["result"]["fields"])
+
+
+def test_out_of_bounds_rect_is_cleared_but_valid_rect_kept(monkeypatch):
+    from services.ocr_provider import OCRBlock
+
+    provider = SimpleNamespace(
+        name="huaweicloud-ocr",
+        recognize=lambda **kwargs: [
+            OCRBlock(text="越界", left=1, top=1, width=100, height=100, block_id="b001"),
+            OCRBlock(text="合法", left=1, top=1, width=2, height=2, block_id="b002"),
+        ],
+    )
+    monkeypatch.setattr(app_module, "build_ocr_provider", lambda config: provider)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+
+    assert response.status_code == 200
+    blocks = {block["block_id"]: block for block in response.get_json()["blocks"]}
+    assert blocks["b001"]["left"] == blocks["b001"]["width"] == 0
+    assert blocks["b001"]["polygon"] is None
+    # 合法矩形输入仍需保留，不能因为校验把有效坐标一起清掉。
+    assert blocks["b002"]["left"] == 1 and blocks["b002"]["width"] == 2

@@ -282,6 +282,24 @@ def _location_box(location: Any) -> tuple[float, float, float, float]:
     return 0.0, 0.0, 0.0, 0.0
 
 
+def _is_quad_location(location: Any) -> bool:
+    """区分四点输入与矩形输入。
+
+    `[x1, y1, x2, y2]` 是合法的矩形写法，不是四点；只有点列表/点字典才按四点校验。
+    四点输入一旦被判非法，矩形也必须清零，否则前端会用矩形补框，把无效四点显示成有效证据。
+    """
+
+    if not isinstance(location, (list, tuple)) or len(location) < 4:
+        return False
+    if all(isinstance(item, (int, float)) for item in location[:4]):
+        return False
+    return any(
+        isinstance(item, dict)
+        or (isinstance(item, (list, tuple)) and len(item) >= 2)
+        for item in location[:4]
+    )
+
+
 def _location_polygon(location: Any) -> list[dict[str, float]] | None:
     """保留真实四点；缺失或退化坐标不伪造为有效证据。"""
     if not isinstance(location, (list, tuple)) or len(location) != 4:
@@ -314,11 +332,17 @@ def _parse_ocr_payload(payload: Any) -> list[OCRBlock]:
         if not text:
             continue
 
-        left, top, width, height = _location_box(item.get("location"))
-        polygon = _location_polygon(item.get("location"))
-        if polygon:
-            xs, ys = [p["x"] for p in polygon], [p["y"] for p in polygon]
-            left, top, width, height = min(xs), min(ys), max(xs)-min(xs), max(ys)-min(ys)
+        location = item.get("location")
+        polygon = _location_polygon(location)
+        if _is_quad_location(location) and polygon is None:
+            # 四点输入但被判非法（重复/共线/非有限）：矩形一并清零，
+            # 禁止前端回退成有效证据。
+            left = top = width = height = 0.0
+        else:
+            left, top, width, height = _location_box(location)
+            if polygon:
+                xs, ys = [p["x"] for p in polygon], [p["y"] for p in polygon]
+                left, top, width, height = min(xs), min(ys), max(xs)-min(xs), max(ys)-min(ys)
         blocks.append(
             OCRBlock(
                 text=text,
