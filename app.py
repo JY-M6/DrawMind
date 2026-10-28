@@ -108,6 +108,7 @@ def recognize():
                 image.verify()
             file.stream.seek(0)
             with Image.open(file.stream, formats=[image_format]) as image:
+                image_width, image_height = image.size
                 image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
         return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
@@ -130,6 +131,20 @@ def recognize():
             filename=file.filename,
             demo_text=request.form.get("demo_text", ""),
         )
+        for block in blocks:
+            if block.polygon and any(
+                not (0 <= point["x"] <= image_width and 0 <= point["y"] <= image_height)
+                for point in block.polygon
+            ):
+                # 越界坐标不截断成假证据，原始内容仍保留在服务端响应记录。
+                block.polygon = None
+                block.left = block.top = block.width = block.height = 0.0
+        raw_response = getattr(provider, "raw_response", None)
+        if raw_response is not None:
+            # 云识别正文仅在服务端关联留存，不向页面返回原始云响应。
+            (_output_folder() / f"{job_id}.ocr.json").write_text(
+                json.dumps(raw_response, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
         stage = "结构化解析"
         result = extract_structured(blocks, filename=file.filename)
         result.update(
@@ -159,6 +174,12 @@ def recognize():
 
     payload = {
         "job_id": job_id,
+        "task": {
+            "task_id": job_id,
+            "image_width": image_width,
+            "image_height": image_height,
+            "coordinate_space": "original_pixels",
+        },
         "provider": provider.name,
         "result": result,
         "blocks": [block.to_dict() for block in blocks],

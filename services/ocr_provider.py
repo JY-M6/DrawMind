@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping
 
@@ -29,6 +30,9 @@ class OCRBlock:
     width: float = 0.0
     height: float = 0.0
     confidence: float | None = None
+    block_id: str = ""
+    text_raw: str = ""
+    polygon: list[dict[str, float]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -69,6 +73,8 @@ class DemoOCRProvider(OCRProvider):
                     width=float(max(80, len(line) * 14)),
                     height=20.0,
                     confidence=1.0,
+                    block_id=f"b{index + 1:03d}",
+                    text_raw=line,
                 )
             )
         return blocks
@@ -163,6 +169,7 @@ class HuaweiOCRProvider(OCRProvider):
             raise RuntimeError(f"华为云 OCR 调用失败：{exc}") from exc
 
         payload = _to_plain_value(response)
+        self.raw_response = payload
         blocks = _parse_ocr_payload(payload)
         if not blocks:
             raise RuntimeError(
@@ -227,7 +234,8 @@ def _find_words_results(value: Any) -> list[dict[str, Any]]:
 
 def _as_float(value: Any, default: float = 0.0) -> float:
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else default
     except (TypeError, ValueError):
         return default
 
@@ -240,7 +248,8 @@ def _as_confidence(value: Any) -> float | None:
             return None
         value = value[0]
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) and 0 <= number <= 1 else None
     except (TypeError, ValueError):
         return None
 
@@ -273,14 +282,43 @@ def _location_box(location: Any) -> tuple[float, float, float, float]:
     return 0.0, 0.0, 0.0, 0.0
 
 
+def _location_polygon(location: Any) -> list[dict[str, float]] | None:
+    """保留真实四点；缺失或退化坐标不伪造为有效证据。"""
+    if not isinstance(location, (list, tuple)) or len(location) != 4:
+        return None
+    try:
+        points = [(float(p["x"]), float(p["y"])) if isinstance(p, dict)
+                  else (float(p[0]), float(p[1])) for p in location]
+    except (TypeError, ValueError, KeyError, IndexError):
+        return None
+    if len(set(points)) != 4 or any(not math.isfinite(v) for p in points for v in p):
+        return None
+    cx = sum(p[0] for p in points) / 4
+    cy = sum(p[1] for p in points) / 4
+    points.sort(key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
+    crosses = []
+    for i in range(4):
+        a, b, c = points[i], points[(i + 1) % 4], points[(i + 2) % 4]
+        crosses.append((b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]))
+    if not all(v > 0 for v in crosses):
+        return None
+    start = min(range(4), key=lambda i: (points[i][1], points[i][0]))
+    points = points[start:] + points[:start]
+    return [{"x": x, "y": y} for x, y in points]
+
+
 def _parse_ocr_payload(payload: Any) -> list[OCRBlock]:
     blocks: list[OCRBlock] = []
-    for item in _find_words_results(payload):
+    for index, item in enumerate(_find_words_results(payload)):
         text = str(item.get("words") or item.get("text") or "").strip()
         if not text:
             continue
 
         left, top, width, height = _location_box(item.get("location"))
+        polygon = _location_polygon(item.get("location"))
+        if polygon:
+            xs, ys = [p["x"] for p in polygon], [p["y"] for p in polygon]
+            left, top, width, height = min(xs), min(ys), max(xs)-min(xs), max(ys)-min(ys)
         blocks.append(
             OCRBlock(
                 text=text,
@@ -289,6 +327,9 @@ def _parse_ocr_payload(payload: Any) -> list[OCRBlock]:
                 width=width,
                 height=height,
                 confidence=_as_confidence(item.get("confidence")),
+                block_id=f"b{index + 1:03d}",
+                text_raw=str(item.get("words") or item.get("text") or ""),
+                polygon=polygon,
             )
         )
     return blocks

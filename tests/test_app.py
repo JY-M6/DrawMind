@@ -193,3 +193,28 @@ def test_missing_cloud_config_does_not_fall_back_to_demo(monkeypatch):
     assert response.status_code == 502
     assert response.get_json()["status"] == "failed"
     assert "result" not in response.get_json()
+
+
+def test_image_metadata_and_raw_response_are_associated(monkeypatch):
+    from services.ocr_provider import _parse_ocr_payload
+
+    raw = {"result": {"words_block_list": [{"words": "材料：45钢", "location": [[1, 1], [6, 1], [6, 5], [1, 5]]}]}}
+    provider = SimpleNamespace(
+        name="huaweicloud-ocr", raw_response=raw,
+        recognize=lambda **kwargs: _parse_ocr_payload(raw),
+    )
+    monkeypatch.setattr(app_module, "build_ocr_provider", lambda config: provider)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["task"]["image_width"] == payload["task"]["image_height"] == 8
+    assert payload["task"]["task_id"] == payload["job_id"]
+    assert "raw_response" not in payload
+    raw_file = app.config["OUTPUT_FOLDER"] / (payload["job_id"] + ".ocr.json")
+    assert json.loads(raw_file.read_text(encoding="utf-8")) == raw
+    assert payload["blocks"][0]["block_id"] == "b001"
+    assert len(payload["blocks"][0]["polygon"]) == 4
+    ids = {block["block_id"] for block in payload["blocks"]}
+    assert all(set(field["source_block_ids"]) <= ids for field in payload["result"]["fields"])
