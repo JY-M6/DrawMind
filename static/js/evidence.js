@@ -68,9 +68,28 @@
     return ordered.slice(start).concat(ordered.slice(0, start));
   }
 
-  /* 兼容矩形与四点两种输入：{left,top,width,height} 或 {polygon:[...]} */
+  function polygonArea(quad) {
+    var area = 0;
+    for (var i = 0; i < quad.length; i++) {
+      var a = quad[i], b = quad[(i + 1) % quad.length];
+      area += a.x * b.y - b.x * a.y;
+    }
+    return Math.abs(area) / 2;
+  }
+
+  /* 兼容矩形与四点两种输入：{left,top,width,height} 或 {polygon:[...]}。
+     退化四点（重复点/共线/面积≈0）视为无效，不画框，避免伪造证据。 */
   function toQuad(item) {
-    if (item && item.polygon && item.polygon.length >= 3) return normalizeQuad(item.polygon);
+    if (item && item.polygon && item.polygon.length >= 3) {
+      var quad = normalizeQuad(item.polygon);
+      if (quad.length < 3) return [];
+      var distinct = {};
+      quad.forEach(function (pt) { distinct[pt.x + "," + pt.y] = 1; });
+      // 契约要求四点；缺角/重复点（剩 3 个不同点）视为无效，不画成三角形
+      var required = item.polygon.length >= 4 ? 4 : 3;
+      if (Object.keys(distinct).length < required || polygonArea(quad) <= 0.5) return [];
+      return quad;
+    }
     var l = Number(item && item.left) || 0;
     var t = Number(item && item.top) || 0;
     var w = Number(item && item.width) || 0;
