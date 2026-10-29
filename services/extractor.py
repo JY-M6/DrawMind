@@ -5,8 +5,10 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from services.engineering import geometry_raw_texts, parse_engineering_items
+from services.regions import detect_regions, region_of_blocks
 from services.textnorm import normalize_line as _normalize_line
 from services.textnorm import normalize_text as normalize_engineering_text
+from services.tolerance_pairs import pair_cross_block_tolerances
 from services.validator import RULE_VERSION, compute_completeness, validate_result
 
 SCHEMA_VERSION = "2026.10-b0.1"
@@ -530,7 +532,11 @@ def _merge_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def _scan_fields(text_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _scan_fields(
+    text_blocks: list[dict[str, Any]],
+    region_map: dict[str, str] | None = None,
+    title_region_ids: frozenset[str] | set[str] = frozenset(),
+) -> list[dict[str, Any]]:
     """扫描基础字段并绑定来源块，供 C 做字段与原图联动。
 
     优先在同一块内取标签值；分块时取同行右侧最近块，再退到下一行同列块。
@@ -584,6 +590,14 @@ def _scan_fields(text_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if value is not None
             ]
             source_ids = [block["block_id"], neighbor["block_id"]]
+            # 标题栏内同排唯一值属于结构化版式，可视为确定关联；
+            # 其他区域的分块关联只算几何邻近，必须人工确认。
+            in_title_block = bool(
+                region_map
+                and title_region_ids
+                and region_map.get(block["block_id"]) in title_region_ids
+                and region_map.get(neighbor["block_id"]) in title_region_ids
+            )
             fields.append(
                 {
                     "field_id": "",
@@ -594,8 +608,7 @@ def _scan_fields(text_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "source_block_ids": source_ids,
                     "ocr_confidence": min(confidences) if confidences else None,
                     "value_origin": "ocr_adjacent_block",
-                    # 分块关联只是几何邻近证据，必须人工确认。
-                    "review_status": "needs_review",
+                    "review_status": "unreviewed" if in_title_block else "needs_review",
                 }
             )
             break
@@ -617,12 +630,17 @@ def parse_document(
 
     blocks = list(blocks)
     text_blocks = iter_text_blocks(blocks)
+    regions = detect_regions(text_blocks, image_meta)
+    region_map = region_of_blocks(regions)
     meta_lines = blocks_to_lines_with_sources(blocks)
     lines = [item["text"] for item in meta_lines]
 
     # 字段与条目使用块级视图：标题栏同一行常有多个独立列，
     # 合并成一行会把相邻列的值串进字段，导致材料、零件号等误归属。
-    fields = _scan_fields(text_blocks)
+    title_region_ids = {
+        region["region_id"] for region in regions if region["type"] == "title_block"
+    }
+    fields = _scan_fields(text_blocks, region_map, title_region_ids)
     engineering_items = parse_engineering_items(
         [item["text"] for item in text_blocks],
         [
@@ -630,6 +648,25 @@ def parse_document(
             for item in text_blocks
         ],
     )
+
+    # 字段与条目记录来源区域，供区域级校核与评测分层。
+    for field in fields:
+        first_block = next(iter(field.get("source_block_ids", [])), "")
+        field["region_id"] = region_map.get(first_block)
+    for item in engineering_items:
+        first_block = next(iter(item.get("source_block_ids", [])), "")
+        item["region_id"] = region_map.get(first_block)
+
+    # 跨块公差：尺寸与偏差分处两块时保守配对，不唯一则不配。
+    tolerance_report = pair_cross_block_tolerances(
+        engineering_items, text_blocks, region_map
+    )
+    dangling = set(tolerance_report.get("dangling_item_ids", []))
+    if dangling:
+        engineering_items = [
+            item for item in engineering_items if item["item_id"] not in dangling
+        ]
+
     # 条目的几何表达是权威来源；只有完全没有条目时才退回旧正则以兼容历史样例。
     dimensions = geometry_raw_texts(engineering_items)
     if not engineering_items:
@@ -697,6 +734,8 @@ def parse_document(
         "rows": rows,
         "fields": fields,
         "engineering_items": engineering_items,
+        "regions": regions,
+        "tolerance_pairs": tolerance_report,
         "issues": [],
         "completeness": {},
         "confidence": round(sum(confidences) / len(confidences), 4)

@@ -255,6 +255,44 @@ def _check_title_suspected(
             )
 
 
+def _check_tolerance_pairs(
+    result: Mapping[str, Any], issues: list[dict[str, Any]]
+) -> None:
+    """跨块公差：不唯一或冲突时只提示，不自动补配。"""
+
+    report = result.get("tolerance_pairs") or {}
+    for entry in report.get("unpaired", []) or []:
+        issues.append(
+            _issue(
+                rule_id="tolerance_unpaired",
+                severity=SEVERITY_NEEDS_REVIEW,
+                message=(
+                    f"公差 {entry.get('text')} 没有唯一尺寸候选"
+                    f"（原因：{entry.get('reason')}）。"
+                ),
+                suggested_action="人工确认该公差属于哪个尺寸，禁止自动配对。",
+                source_block_ids=[
+                    block_id for block_id in [entry.get("block_id")] if block_id
+                ],
+            )
+        )
+    for entry in report.get("conflicts", []) or []:
+        issues.append(
+            _issue(
+                rule_id="tolerance_conflict",
+                severity=SEVERITY_NEEDS_REVIEW,
+                message=(
+                    f"尺寸 {entry.get('item_id')} 已有公差，块 {entry.get('text')} 未覆盖。"
+                ),
+                suggested_action="并列展示两个公差候选，由人工确认。",
+                item_id=entry.get("item_id"),
+                source_block_ids=[
+                    block_id for block_id in [entry.get("block_id")] if block_id
+                ],
+            )
+        )
+
+
 def compute_completeness(fields: list[dict[str, Any]]) -> dict[str, Any]:
     """字段完整度 = 已识别的适用必要字段数 ÷ 适用必要字段总数。"""
 
@@ -293,6 +331,7 @@ def validate_result(
     _check_material_misclassified(grouped, issues)
     _check_items(result, issues)
     _check_title_suspected(grouped, issues)
+    _check_tolerance_pairs(result, issues)
 
     for index, issue in enumerate(issues, start=1):
         issue["issue_id"] = f"I{index:02d}"

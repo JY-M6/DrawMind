@@ -43,9 +43,12 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |
 | `completeness` | `applicable_fields`、`recognized_fields`、`numerator`、`denominator`、`ratio` |
+| `regions` | 区域划分：`type`（title_block/technical_notes/drawing_area）、`bbox`、`block_ids`、`method` |
+| `tolerance_pairs` | 跨块公差记录：`pairs`、`unpaired`、`conflicts`、`dangling_item_ids` |
 
-`source_block_ids` 当前取响应 `blocks` 数组下标生成的 `block-序号`；A 在 T05 补真实块 ID 后由 B 升级版本。
-`severity` 取值为 `failed`、`needs_review`、`info`。低置信度阈值 0.9 尚未标定，报告时须注明。
+`source_block_ids` 优先取 `blocks[].block_id`，缺失时按 `b{序号:03d}` 兜底（A 的 T05 已产出真实块 ID）。
+`fields` 与 `engineering_items` 都带 `region_id`；跨块公差的条目会包含两个以上来源块。
+`severity` 取值为 `failed`、`needs_review`、`info`。低置信度阈值 0.9 与跨块公差距离阈值均未标定，报告时须注明。
 
 ## 状态码
 
