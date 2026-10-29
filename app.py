@@ -67,6 +67,25 @@ def _demo_samples() -> list[dict[str, str]]:
     ]
 
 
+def _coordinates_within_image(block, image_width: int, image_height: int) -> bool:
+    """坐标必须落在原图范围内；四点与矩形都要检查，越界不截断。
+
+    非法四点已在适配器内清零；这里再校验一次，覆盖矩形输入越界的情况，
+    避免前端用矩形补框，把无效坐标显示成有效证据。
+    """
+
+    if block.polygon:
+        points = [(point["x"], point["y"]) for point in block.polygon]
+    else:
+        if block.width <= 0 or block.height <= 0:
+            return False
+        points = [
+            (block.left, block.top),
+            (block.left + block.width, block.top + block.height),
+        ]
+    return all(0 <= x <= image_width and 0 <= y <= image_height for x, y in points)
+
+
 @app.get("/")
 def index():
     return render_template(
@@ -108,6 +127,7 @@ def recognize():
                 image.verify()
             file.stream.seek(0)
             with Image.open(file.stream, formats=[image_format]) as image:
+                image_width, image_height = image.size
                 image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
         return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
@@ -130,6 +150,20 @@ def recognize():
             filename=file.filename,
             demo_text=request.form.get("demo_text", ""),
         )
+        # Demo 的坐标是占位值，不对应上传图；前端演示使用示例标注坐标，
+        # 若按原图范围判越界会把所有占位块清零并打乱行序，因此只校验真实 OCR。
+        if provider.name != "demo":
+            for block in blocks:
+                if not _coordinates_within_image(block, image_width, image_height):
+                    # 越界或非法坐标不截断成假证据；原始响应仍按任务号留存。
+                    block.polygon = None
+                    block.left = block.top = block.width = block.height = 0.0
+        raw_response = getattr(provider, "raw_response", None)
+        if raw_response is not None:
+            # 云识别正文仅在服务端关联留存，不向页面返回原始云响应。
+            (_output_folder() / f"{job_id}.ocr.json").write_text(
+                json.dumps(raw_response, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
         stage = "结构化解析"
         result = extract_structured(blocks, filename=file.filename)
         result.update(
@@ -159,6 +193,15 @@ def recognize():
 
     payload = {
         "job_id": job_id,
+        "task": {
+            "task_id": job_id,
+            # provider/mode 必须随 task 下发：前端一旦看到 task 就不再回填默认值。
+            "provider": provider.name,
+            "mode": "demo" if provider.name == "demo" else "live",
+            "image_width": image_width,
+            "image_height": image_height,
+            "coordinate_space": "original_pixels",
+        },
         "provider": provider.name,
         "result": result,
         "blocks": [block.to_dict() for block in blocks],
