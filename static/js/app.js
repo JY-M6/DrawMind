@@ -351,6 +351,7 @@
   function toEvidenceItem(block) {
     return {
       block_id: block.block_id || "",
+      region_id: block.region_id || "",
       text: block.text || block.text_raw || "",
       polygon: block.polygon,
       left: block.left,
@@ -422,6 +423,15 @@
     });
   }
 
+  function regionName(id) {
+    if (!id) return "";
+    var regions = (state.document && state.document.regions) || [];
+    for (var i = 0; i < regions.length; i++) {
+      if (regions[i].region_id === id) return regions[i].name || regions[i].region_id;
+    }
+    return id;
+  }
+
   function renderInspector(index) {
     const item = state.evidence.items[index];
     evidenceInspector.replaceChildren();
@@ -438,6 +448,7 @@
     const rows = [
       ["原文", item.text],
       ["置信度", window.DrawMindEvidence.formatConfidence(item.confidence)],
+      ["区域", regionName(item.region_id) || "—"],
       ["原图像素", "x " + Math.round(Math.min(...xs)) + "–" + Math.round(Math.max(...xs)) +
                    "　y " + Math.round(Math.min(...ys)) + "–" + Math.round(Math.max(...ys))],
       ["原图坐标", state.evidence.sourceLabel],
@@ -647,6 +658,9 @@
       },
       blocks,
       fields,
+      regions: Array.isArray(payload.regions)
+        ? payload.regions
+        : (Array.isArray(result.regions) ? result.regions : []),
       issues: Array.isArray(payload.issues)
         ? payload.issues
         : (Array.isArray(result.issues) ? result.issues : []),

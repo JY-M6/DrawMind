@@ -90,6 +90,13 @@ async function submitWith(page, payload) {
   check("多来源字段精确高亮 2 个块（b001,b002 → index 0,1）",
     two.length === 2 && two.join(",") === "0,1", JSON.stringify(two));
 
+  // region_id：检查器显示所属区域
+  await page.click("#evidence-list .evidence-item:nth-child(1)");
+  await page.waitForTimeout(250);
+  const regionText = await page.evaluate(() => document.getElementById("evidence-inspector").textContent);
+  check("检查器显示文字块所属区域", regionText.indexOf("区域") >= 0 && regionText.indexOf("标题栏") >= 0,
+    regionText.slice(0, 60).replace(/\s+/g, " "));
+
   // ---------- 待复核样例 ----------
   await submitWith(page, fixture("needs_review.json"));
   const review = await page.evaluate(() => ({
