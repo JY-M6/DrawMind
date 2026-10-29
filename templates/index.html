@@ -201,6 +201,24 @@
         <div id="field-list" class="field-list"></div>
       </section>
 
+      <section class="inspector-block review-block" id="review-block" hidden>
+        <div class="inspector-head">
+          <h3>复核</h3>
+          <span class="review-state" id="review-state" data-status="unreviewed">未选择字段</span>
+        </div>
+        <div class="review-body">
+          <label class="review-label" for="review-value">字段值</label>
+          <input id="review-value" class="review-input" type="text" autocomplete="off">
+          <div class="review-actions">
+            <button id="review-confirm" class="btn" type="button">确认</button>
+            <button id="review-save" class="btn btn-primary" type="button">保存修订</button>
+            <button id="review-na" class="btn" type="button">不适用</button>
+            <button id="review-cancel" class="btn" type="button">取消</button>
+          </div>
+          <p id="review-message" class="review-message" role="status"></p>
+        </div>
+      </section>
+
       <section class="inspector-block inspector-block--grow">
         <div class="inspector-head">
           <h3>证据块</h3>

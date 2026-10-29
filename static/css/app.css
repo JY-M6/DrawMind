@@ -555,3 +555,25 @@ tbody tr.is-clickable { cursor: pointer; }
 /* 浏览器会给 <small> 默认缩小（12px -> 9.58px），这里统一显式尺寸，避免出现 8.75/9.58 这类碎字号 */
 .progress-item small { font-size: 11.5px; }
 .process-item small { font-size: 10.5px; }
+
+/* 人工复核：点字段后出现，支持确认 / 修订 / 不适用 */
+.review-block { flex: none; }
+.review-state { color: var(--ink-3); font-size: 10.5px; }
+.review-state[data-status="confirmed"] { color: var(--ok); }
+.review-state[data-status="needs_review"] { color: var(--warn); }
+.review-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; }
+.review-label { color: var(--ink-3); font-size: 11px; }
+.review-input {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 12.5px;
+}
+.review-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.review-message { min-height: 15px; margin: 2px 0 0; color: var(--ink-3); font-size: 11px; line-height: 1.5; }
+.review-message.is-error { color: var(--danger); }
+.review-message.is-ok { color: var(--ok); }

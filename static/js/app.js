@@ -10,6 +10,7 @@
     payload: null,
     sampleId: "",
     document: null,
+    review: { field: null },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
 
@@ -54,6 +55,14 @@
   const fieldCount = document.getElementById("field-count");
   const evidenceCount = document.getElementById("evidence-count");
   const resultStatus = document.getElementById("result-status");
+  const reviewBlock = document.getElementById("review-block");
+  const reviewState = document.getElementById("review-state");
+  const reviewValue = document.getElementById("review-value");
+  const reviewMessage = document.getElementById("review-message");
+  const reviewConfirm = document.getElementById("review-confirm");
+  const reviewSave = document.getElementById("review-save");
+  const reviewNa = document.getElementById("review-na");
+  const reviewCancel = document.getElementById("review-cancel");
   const resultTableBody = document.getElementById("result-table-body");
   const evidenceViewport = document.getElementById("evidence-viewport");
   const evidenceStage = document.getElementById("evidence-stage");
@@ -287,7 +296,10 @@
       status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
 
       item.append(dot, name, value, status);
-      item.addEventListener("click", () => linkFieldEvidence(field));
+      item.addEventListener("click", () => {
+        linkFieldEvidence(field);
+        openReview(field);
+      });
       fieldList.appendChild(item);
     });
   }
@@ -505,6 +517,77 @@
     setEvidenceNote("已按原文匹配到 " + hits.length + " 处候选位置。");
   }
 
+  /* ------------------------------------------------------------ 人工复核 */
+  function setReviewMessage(text, kind) {
+    if (!reviewMessage) return;
+    reviewMessage.textContent = text || "";
+    reviewMessage.className = "review-message" + (kind ? " is-" + kind : "");
+  }
+
+  function openReview(field) {
+    if (!reviewBlock || !field) return;
+    state.review.field = field;
+    reviewBlock.hidden = false;
+    reviewValue.value = emptyValue(field.value) ? "" : String(field.value);
+    reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+    reviewState.setAttribute("data-status", field.review_status || "unreviewed");
+    setReviewMessage("");
+  }
+
+  function closeReview() {
+    state.review.field = null;
+    if (reviewBlock) reviewBlock.hidden = true;
+    setReviewMessage("");
+  }
+
+  async function patchField(patch) {
+    const field = state.review.field;
+    if (!field) return;
+    const task = (state.document && state.document.task) || {};
+    const taskId = task.task_id || state.jobId || "";
+    if (!taskId) { setReviewMessage("缺少任务编号，无法保存。", "error"); return; }
+    const version = typeof task.result_version === "number" ? task.result_version : 1;
+    const body = Object.assign({ result_version: version, field_id: field.field_id, reason: "人工复核" }, patch);
+
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(function () { return {}; });
+      if (response.status === 409) {
+        setReviewMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
+                         "），请重新加载后再提交。", "error");
+        return;
+      }
+      if (response.status === 404) {
+        setReviewMessage("服务端尚未提供复核接口（T10），本次修改未保存。", "error");
+        return;
+      }
+      if (!response.ok) throw new Error(data.message || data.error || "保存失败");
+      Object.keys(patch).forEach(function (key) { field[key] = patch[key]; });
+      if (typeof data.result_version === "number" && state.document && state.document.task) {
+        state.document.task.result_version = data.result_version;
+      }
+      renderFieldList(state.document.fields);
+      renderTable(state.document.fields);
+      openReview(field);
+      setReviewMessage("已保存（result_version " + (data.result_version == null ? version : data.result_version) + "）。", "ok");
+    } catch (error) {
+      setReviewMessage(error.message || "保存失败，请稍后重试。", "error");
+    }
+  }
+
+  if (reviewConfirm) reviewConfirm.addEventListener("click", function () { patchField({ review_status: "confirmed" }); });
+  if (reviewSave) reviewSave.addEventListener("click", function () {
+    patchField({ value: reviewValue.value, value_origin: "manual", review_status: "confirmed" });
+  });
+  if (reviewNa) reviewNa.addEventListener("click", function () {
+    patchField({ review_status: "not_applicable", value_origin: "manual" });
+  });
+  if (reviewCancel) reviewCancel.addEventListener("click", closeReview);
+
   function rectPolygon(block) {
     const left = Number(block.left) || 0;
     const top = Number(block.top) || 0;
@@ -672,6 +755,7 @@
     const result = payload.result || {};
     const doc = adaptDocument(payload);
     state.document = doc;
+    closeReview();
     const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
     const provider = String(doc.task.provider || "");
     const demo = !provider || provider === "demo";
