@@ -1,5 +1,7 @@
 # 现有API与联调边界
 
+2026年10月28日T05后端增量见[T05记录](tasks/T05.md)：成功响应增加task.task_id及原图image_width/image_height、coordinate_space；blocks增加block_id/text_raw/polygon。task不是完整版本接口，原始OCR响应仅服务端关联保存。原有job_id/provider/result/blocks继续保留。
+
 本页描述当前实际路由（2026年10月17日更新）。方案中的异步任务、修订和查询接口尚未实现，不能按拟定接口直接联调。
 
 | 方法与路径 | 用途 | 当前响应 |
