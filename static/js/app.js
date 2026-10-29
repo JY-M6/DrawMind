@@ -11,6 +11,7 @@
     sampleId: "",
     document: null,
     review: { field: null },
+    region: { value: null },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
 
@@ -63,6 +64,11 @@
   const reviewSave = document.getElementById("review-save");
   const reviewNa = document.getElementById("review-na");
   const reviewCancel = document.getElementById("review-cancel");
+  const regionBar = document.getElementById("region-bar");
+  const regionInfo = document.getElementById("region-info");
+  const regionSubmit = document.getElementById("region-submit");
+  const regionClear = document.getElementById("region-clear");
+  const regionMessage = document.getElementById("region-message");
   const resultTableBody = document.getElementById("result-table-body");
   const evidenceViewport = document.getElementById("evidence-viewport");
   const evidenceStage = document.getElementById("evidence-stage");
@@ -588,6 +594,68 @@
   });
   if (reviewCancel) reviewCancel.addEventListener("click", closeReview);
 
+  /* -------------------------------------------------------- 手工框选区域 */
+  function setRegionMessage(text, kind) {
+    if (!regionMessage) return;
+    regionMessage.textContent = text || "";
+    regionMessage.className = "region-message" + (kind ? " is-" + kind : "");
+  }
+
+  function clearRegion() {
+    state.region.value = null;
+    if (state.evidence.viewer) state.evidence.viewer.clearRegion();
+    if (regionBar) regionBar.hidden = true;
+    setRegionMessage("");
+  }
+
+  async function submitRegion() {
+    const region = state.region.value;
+    if (!region) return;
+    const task = (state.document && state.document.task) || {};
+    const taskId = task.task_id || state.jobId || "";
+    if (!taskId) { setRegionMessage("缺少任务编号，无法提交。", "error"); return; }
+    const version = typeof task.result_version === "number" ? task.result_version : 1;
+    const body = {
+      result_version: version,
+      manual_region: {
+        polygon: region.polygon,
+        image_width: region.image_width,
+        image_height: region.image_height,
+        note: "原图像素坐标，左上为原点",
+      },
+      reason: "人工指定区域，待算法再解析",
+    };
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(function () { return {}; });
+      if (response.status === 409) {
+        setRegionMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
+                         "），请重新加载后再提交。", "error");
+        return;
+      }
+      if (response.status === 404) {
+        setRegionMessage("服务端尚未提供复核接口（T10），本次框选未提交。", "error");
+        return;
+      }
+      if (!response.ok) throw new Error(data.message || data.error || "提交失败");
+      setRegionMessage("已提交，等待算法在该区域重新解析。", "ok");
+    } catch (error) {
+      setRegionMessage(error.message || "提交失败，请稍后重试。", "error");
+    }
+  }
+
+  if (regionSubmit) regionSubmit.addEventListener("click", submitRegion);
+  if (regionClear) regionClear.addEventListener("click", function () {
+    if (state.evidence.viewer) state.evidence.viewer.setRegionMode(false);
+    const btn = document.querySelector('[data-ev="region"]');
+    if (btn) btn.setAttribute("aria-pressed", "false");
+    clearRegion();
+  });
+
   function rectPolygon(block) {
     const left = Number(block.left) || 0;
     const top = Number(block.top) || 0;
@@ -966,6 +1034,15 @@
         li.classList.toggle("is-active", li.dataset.index === String(index));
       });
     },
+    onRegion: (region) => {
+      state.region.value = region;
+      if (regionBar) {
+        regionBar.hidden = false;
+        regionInfo.textContent = "已框选 " + region.region.x0 + "," + region.region.y0 +
+          " → " + region.region.x1 + "," + region.region.y1 + "（原图像素）";
+        setRegionMessage("");
+      }
+    },
     onViewChange: (view) => {
       const ratio = Math.round((view.ratio || 1) * 100);
       evidenceZoom.textContent = "缩放 " + ratio + "%　原图 " + view.imageWidth + "×" + view.imageHeight;
@@ -980,6 +1057,12 @@
       else if (action === "out") viewer.zoomBy(1 / 1.25);
       else if (action === "fit") viewer.fit();
       else if (action === "one") viewer.setZoomRatio(1 / (viewer.getView().fit || 1));
+      else if (action === "region") {
+        const on = button.getAttribute("aria-pressed") !== "true";
+        button.setAttribute("aria-pressed", String(on));
+        viewer.setRegionMode(on);
+        if (!on) clearRegion();
+      }
     });
   });
 

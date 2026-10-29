@@ -1,0 +1,91 @@
+/* 手工框选区域验收：拖拽出原图像素范围 → 提交 PATCH → 409/取消。
+ * 运行：node tests/browser/manual_region.cjs
+ */
+const { chromium } = require('playwright');
+const results = [];
+function check(n, ok, extra) { results.push({ n, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + n + (extra !== undefined ? '  :: ' + extra : '')); }
+
+const PAYLOAD = {
+  job_id: 'r1', provider: 'huaweicloud-ocr',
+  task: { task_id: 'r1', provider: 'huaweicloud-ocr', mode: 'live',
+          image_width: 1700, image_height: 1200, result_version: 5 },
+  blocks: [{ block_id: 'b001', text_raw: '材料 45钢', polygon: [{x:1000,y:1028},{x:1080,y:1028},{x:1080,y:1050},{x:1000,y:1050}], confidence: 0.95 }],
+  result: { raw_text: '', rows: [], issues: [], fields: [] },
+};
+
+(async () => {
+  const b = await chromium.launch({ channel: 'msedge', headless: true });
+  const p = await b.newPage({ viewport: { width: 1500, height: 1000 } });
+  const errs = []; p.on('pageerror', e => errs.push(String(e)));
+  const captured = []; let conflict = false;
+
+  await p.goto('http://127.0.0.1:5000/');
+  await p.click('.sample-card');
+  await p.waitForSelector('#preview-wrap:not(.hidden)');
+  await p.waitForFunction(() => /mechanical_shaft/.test(document.getElementById('file-name').textContent));
+  await p.route('**/api/recognize', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOAD) }));
+  await p.route('**/api/tasks/*/fields', async (r) => {
+    captured.push(JSON.parse(r.request().postData() || '{}'));
+    if (conflict) return r.fulfill({ status: 409, contentType: 'application/json',
+      body: JSON.stringify({ error_code: 'VERSION_CONFLICT', current_result_version: 6 }) });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result_version: 6 }) });
+  });
+  await p.click('#submit-button');
+  await p.waitForSelector('#result-content:not(.hidden)', { timeout: 20000 });
+  await p.waitForTimeout(500);
+
+  // 开启框选并拖拽
+  await p.click('[data-ev="region"]');
+  const pressed = await p.evaluate(() => document.querySelector('[data-ev="region"]').getAttribute('aria-pressed'));
+  check('框选按钮进入按下态', pressed === 'true', pressed);
+
+  const vp = await p.locator('#evidence-viewport').boundingBox();
+  await p.mouse.move(vp.x + 120, vp.y + 100);
+  await p.mouse.down();
+  await p.mouse.move(vp.x + 340, vp.y + 240, { steps: 6 });
+  await p.mouse.up();
+  await p.waitForTimeout(300);
+
+  const box = await p.evaluate(() => ({
+    region: document.querySelectorAll('.ev-layer--region polygon').length,
+    barHidden: document.getElementById('region-bar').hidden,
+    info: document.getElementById('region-info').textContent,
+  }));
+  check('拖拽后画出区域框', box.region === 1, box.region);
+  check('区域条显示原图像素坐标', !box.barHidden && /已框选 \d+,\d+ → \d+,\d+/.test(box.info), box.info);
+
+  // 提交
+  await p.click('#region-submit');
+  await p.waitForTimeout(300);
+  const body = captured[0] || {};
+  const mr = body.manual_region || {};
+  check('提交载荷含 result_version 与四点', body.result_version === 5 && Array.isArray(mr.polygon) && mr.polygon.length === 4,
+    JSON.stringify(body).slice(0, 140));
+  check('提交载荷带原图宽高', mr.image_width === 1700 && mr.image_height === 1200, mr.image_width + 'x' + mr.image_height);
+  const okMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
+  check('提交成功提示', okMsg.indexOf('已提交') >= 0, okMsg);
+
+  // 冲突
+  conflict = true;
+  await p.click('#region-submit');
+  await p.waitForTimeout(300);
+  const conflictMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
+  check('409 提示已被其他会话修订', conflictMsg.indexOf('已被其他会话修订') >= 0, conflictMsg);
+
+  // 取消
+  await p.click('#region-clear');
+  await p.waitForTimeout(200);
+  const cleared = await p.evaluate(() => ({
+    barHidden: document.getElementById('region-bar').hidden,
+    region: document.querySelectorAll('.ev-layer--region polygon').length,
+    pressed: document.querySelector('[data-ev="region"]').getAttribute('aria-pressed'),
+  }));
+  check('取消后清空区域并退出框选', cleared.barHidden && cleared.region === 0 && cleared.pressed === 'false',
+    JSON.stringify(cleared));
+
+  check('无 JS 运行时错误', errs.length === 0, errs.join(' | ').slice(0, 120));
+  await b.close();
+  const bad = results.filter(r => !r.ok);
+  console.log('\n===== ' + (results.length - bad.length) + '/' + results.length + ' 通过 =====');
+  process.exit(bad.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

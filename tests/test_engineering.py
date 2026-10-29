@@ -1,5 +1,6 @@
 """B 侧工程解析与校核回归：覆盖 A 接管记录中的失败样例及新规则正反例。"""
 
+from services.engineering import parse_engineering_items
 from services.extractor import build_blocks, parse_document
 
 
@@ -135,10 +136,11 @@ def test_field_sources_are_bound_to_split_blocks():
     by_type = {field["type"]: field for field in result["fields"]}
 
     assert by_type["title"]["value"] == "传动轴组件"
-    assert by_type["title"]["source_block_ids"] == ["block-0", "block-1"]
+    assert by_type["title"]["source_block_ids"] == ["b001", "b002"]
+    assert by_type["title"]["type_label"] == "名称"
     # 只关联最近同排列，不把更右侧的其它列当作材料值。
     assert by_type["material"]["value"] == "45钢"
-    assert by_type["material"]["source_block_ids"] == ["block-2", "block-3"]
+    assert by_type["material"]["source_block_ids"] == ["b003", "b004"]
     assert by_type["material"]["value_origin"] == "ocr_adjacent_block"
     assert by_type["material"]["review_status"] == "needs_review"
 
@@ -189,3 +191,10 @@ def test_missing_confidence_never_defaults_to_high_score():
 
     assert result["fields"][0]["ocr_confidence"] is None
     assert _issues(result, "confidence_missing")
+
+
+def test_item_without_source_is_marked_needs_review():
+    items = parse_engineering_items(["尺寸：4-Φ10"], [{}])
+
+    assert items[0]["source_block_ids"] == []
+    assert items[0]["review_status"] == "needs_review"

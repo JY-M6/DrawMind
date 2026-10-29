@@ -163,7 +163,14 @@
                 <button class="ev-btn" type="button" data-ev="in" title="放大">＋</button>
                 <button class="ev-btn ev-btn--text" type="button" data-ev="fit">适宽</button>
                 <button class="ev-btn ev-btn--text" type="button" data-ev="one">1:1</button>
+                <button class="ev-btn ev-btn--text" type="button" data-ev="region" aria-pressed="false">框选区域</button>
                 <span id="evidence-zoom" class="evidence-zoom">--</span>
+              </div>
+              <div id="region-bar" class="region-bar" hidden>
+                <span id="region-info" class="region-info"></span>
+                <button id="region-submit" class="btn btn-primary" type="button">提交区域</button>
+                <button id="region-clear" class="btn" type="button">取消</button>
+                <span id="region-message" class="region-message"></span>
               </div>
             </div>
           </section>
