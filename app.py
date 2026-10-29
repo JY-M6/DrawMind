@@ -64,6 +64,22 @@ def _demo_samples() -> list[dict[str, str]]:
             "filename": "mechanical_shaft.png",
             "text": "零件号：JX-2024-001\n图纸名称：传动轴组件\n材料：45钢\n尺寸：Ø32×120，M8×1.25，R5，120±0.05 mm\n数量：2\n表面处理：发黑\n技术要求\n1. 未注圆角R2。\n2. 未注公差按GB/T 1804-m执行。\n3. 安装前去除毛刺。\n备注：装配时注意方向标记。\nDWG-2024-001-A",
         },
+        {
+            "id": "cover_plate",
+            "name": "端盖",
+            "kind": "机械图",
+            "url": "/static/samples/cover_plate.png",
+            "filename": "cover_plate.png",
+            "text": "零件号：FG-2024-018\n图纸名称：端盖\n材料：HT200\n尺寸：Ø500，Ø180，4-Ø20，R10，Ra3.2\n数量：1\n表面处理：发黑\n技术要求\n1. 未注圆角 R3。\n2. 未注公差按 GB/T 1804-m 执行。\n3. 去毛刺。\n备注：配合面不得有划伤。",
+        },
+        {
+            "id": "bracket",
+            "name": "安装支架",
+            "kind": "机械图",
+            "url": "/static/samples/bracket.png",
+            "filename": "bracket.png",
+            "text": "零件号：ZJ-2024-007\n图纸名称：安装支架\n材料：Q235\n尺寸：80×60，M8，C2，Ra3.2\n数量：2\n表面处理：镀锌\n技术要求\n1. 未注倒角 C1。\n2. 未注公差按 GB/T 1804-m 执行。\n3. 焊接后校平。\n备注：孔位对称。",
+        },
     ]
 
 
