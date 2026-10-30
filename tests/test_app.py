@@ -1,6 +1,8 @@
 import base64
 import io
 import json
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -244,3 +246,59 @@ def test_out_of_bounds_rect_is_cleared_but_valid_rect_kept(monkeypatch):
     assert blocks["b001"]["polygon"] is None
     # 合法矩形输入仍需保留，不能因为校验把有效坐标一起清掉。
     assert blocks["b002"]["left"] == 1 and blocks["b002"]["width"] == 2
+
+
+def assert_page_consumes(payload, mode, quads):
+    # Node只执行源码函数及DOM桩，不访问浏览器或云服务；缺少Node时明确失败。
+    completed = subprocess.run(
+        ["node", str(Path(__file__).parent / "browser" / "api-consumer.cjs")],
+        input=json.dumps({"payload": payload, "mode": mode, "quads": quads}),
+        text=True, encoding="utf-8", capture_output=True,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("provider_name,mode", [("demo", "demo"), ("huaweicloud-ocr", "live")])
+def test_provider_mode_reaches_page(monkeypatch, provider_name, mode):
+    from services.ocr_provider import _parse_ocr_payload
+
+    blocks = _parse_ocr_payload({"words_result": [{"words": "R5"}]})
+    provider = SimpleNamespace(name=provider_name, recognize=lambda **kwargs: blocks)
+    monkeypatch.setattr(app_module, "build_ocr_provider", lambda config: provider)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+    assert response.status_code == 200
+    assert_page_consumes(response.get_json(), mode, [0])
+
+
+@pytest.mark.parametrize("location,expected", [
+    ([[1, 1], [5, 5], [5, 5], [8, 2]], 0),
+    ([[1, 1], [2, 2], [3, 3], [4, 4]], 0),
+    ([[float("nan"), 1], [5, 1], [5, 5], [1, 5]], 0),
+    ([[1, 1], [9, 1], [9, 5], [1, 5]], 0),
+    ({"left": 1, "top": 1, "width": 8, "height": 4}, 0),
+    ({"left": -1, "top": 1, "width": 4, "height": 4}, 0),
+    ({"left": 1, "top": 1, "width": -4, "height": 4}, 0),
+    ({"left": float("nan"), "top": 1, "width": 4, "height": 4}, 0),
+    ([float("nan"), 1, 5, 5], 0),
+    ({"left": 1, "top": 1, "width": 4, "height": 4}, 4),
+    ([1, 1, 5, 5], 4),
+    ([[1, 1], [5, 1], [5, 5], [1, 5]], 4),
+])
+def test_coordinates_cannot_draw_invalid_fallback(monkeypatch, location, expected):
+    from services.ocr_provider import _parse_ocr_payload
+
+    blocks = _parse_ocr_payload({"words_result": [{"words": "R5", "location": location}]})
+    provider = SimpleNamespace(name="huaweicloud-ocr", recognize=lambda **kwargs: blocks)
+    monkeypatch.setattr(app_module, "build_ocr_provider", lambda config: provider)
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    if not expected:
+        block = payload["blocks"][0]
+        assert block["polygon"] is None
+        assert [block[key] for key in ("left", "top", "width", "height")] == [0, 0, 0, 0]
+    assert_page_consumes(payload, "live", [expected])
