@@ -125,6 +125,21 @@ def test_invalid_patch_has_no_new_version(change):
     assert load_snapshot(app.config["OUTPUT_FOLDER"], original["job_id"])["result_version"] == 1
 
 
+@pytest.mark.parametrize("status", [[], {}, None, 1])
+def test_non_string_review_status_returns_json_without_new_version(status):
+    original = create_task()
+    response = patch(original, review_status=status)
+    assert response.status_code == 400
+    assert response.is_json
+    assert response.get_json() == {
+        "error_code": "INVALID_STATUS",
+        "message": "review_status不在支持范围内。",
+        "error": "review_status不在支持范围内。",
+    }
+    assert load_snapshot(app.config["OUTPUT_FOLDER"], original["job_id"]) == original
+    assert load_snapshot(app.config["OUTPUT_FOLDER"], original["job_id"], 2) is None
+
+
 def test_unknown_field_empty_confirmation_and_missing_task():
     original = create_task("图纸名称：支架")
     assert patch(original).get_json()["error_code"] == "EMPTY_FIELD"

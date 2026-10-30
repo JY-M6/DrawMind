@@ -65,7 +65,8 @@ def validate_patch(body):
         return
     if not isinstance(body.get("field_id"), str) or not body["field_id"]:
         raise RevisionError("INVALID_FIELD", "请提供field_id。")
-    if body.get("review_status") not in {"confirmed", "needs_review", "unreviewed", "not_applicable"}:
+    status = body.get("review_status")
+    if not isinstance(status, str) or status not in {"confirmed", "needs_review", "unreviewed", "not_applicable"}:
         raise RevisionError("INVALID_STATUS", "review_status不在支持范围内。")
     if "value" in body and (not isinstance(body["value"], str) or not body["value"].strip() or len(body["value"]) > 4096):
         raise RevisionError("INVALID_VALUE", "人工值须为1至4096字的非空文本。")
