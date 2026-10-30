@@ -11,6 +11,7 @@
     sampleId: "",
     document: null,
     review: { field: null },
+    snapshot: null,
     region: { value: null },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
@@ -18,6 +19,9 @@
   let processToken = 0;
   let toastTimer = null;
   let requestSeq = 0;            // 每次提交递增，用于丢弃过期回写
+  let documentSeq = 0;           // 每次渲染新结果 +1，用于丢弃过期保存回写
+  let reviewRequestSeq = 0;      // 每次复核保存 +1，用于丢弃同任务并发旧响应
+  let regionRequestSeq = 0;      // 每次区域提交 +1
   let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
 
   const form = document.getElementById("recognize-form");
@@ -60,6 +64,7 @@
   const reviewState = document.getElementById("review-state");
   const reviewValue = document.getElementById("review-value");
   const reviewMessage = document.getElementById("review-message");
+  const reviewReload = document.getElementById("review-reload");
   const reviewConfirm = document.getElementById("review-confirm");
   const reviewSave = document.getElementById("review-save");
   const reviewNa = document.getElementById("review-na");
@@ -524,6 +529,79 @@
   }
 
   /* ------------------------------------------------------------ 人工复核 */
+  function refreshMetrics(doc) {
+    if (!doc) return;
+    const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(doc.result || {});
+    const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
+    if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
+    if (qualityScore) qualityScore.textContent = percent === null ? "不适用" : percent + "%";
+    if (metricFields) metricFields.textContent = completeness.recognized + "/" + completeness.total;
+    if (resultStatus) {
+      resultStatus.textContent = "已返回结果 · 完整度 " + completeness.recognized + "/" + completeness.total;
+    }
+  }
+
+  /* PATCH 返回完整快照：只覆盖字段/校核/完整度/版本，不重拉原图与证据块。 */
+  function applySnapshot(data) {
+    const doc = state.document;
+    if (!doc || !data) return;
+    const rawFields = (data.result && Array.isArray(data.result.fields))
+      ? data.result.fields
+      : (Array.isArray(data.fields) ? data.fields : null);
+    if (rawFields) {
+      const byId = {};
+      doc.fields.forEach(function (f) { byId[f.field_id] = f; });
+      rawFields.forEach(function (raw) {
+        const target = byId[raw.field_id];
+        if (!target) return;
+        target.value = raw.value === undefined ? null : raw.value;
+        target.raw_text = raw.raw_text === undefined ? target.raw_text : raw.raw_text;
+        target.review_status = raw.review_status || target.review_status;
+        target.value_origin = raw.value_origin || target.value_origin;
+        target.ocr_confidence = raw.ocr_confidence === undefined ? null : raw.ocr_confidence;
+        if (Array.isArray(raw.source_block_ids)) target.source_block_ids = raw.source_block_ids.slice();
+      });
+    }
+    const issues = (data.result && Array.isArray(data.result.issues))
+      ? data.result.issues
+      : (Array.isArray(data.issues) ? data.issues : null);
+    if (issues) doc.issues = issues;
+    const completeness = (data.result && data.result.completeness) || data.completeness;
+    if (completeness) doc.completeness = completeness;
+    const version = (data.task && typeof data.task.result_version === "number")
+      ? data.task.result_version
+      : (typeof data.result_version === "number" ? data.result_version : null);
+    if (version !== null) doc.task.result_version = version;
+    refreshMetrics(doc);
+  }
+
+  async function reloadTask() {
+    const doc = state.document;
+    if (!doc) return;
+    const taskId = (doc.task && doc.task.task_id) || state.jobId;
+    if (!taskId) return;
+    const docSeq = documentSeq;
+    const stale = function () { return state.document !== doc || documentSeq !== docSeq; };
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId));
+      const data = await response.json().catch(function () { return {}; });
+      if (stale()) return;
+      if (!response.ok) { setReviewMessage("重新加载失败。", "error"); return; }
+      applySnapshot(data);
+      renderFieldList(doc.fields);
+      renderTable(doc.fields);
+      const current = state.review.field
+        ? doc.fields.filter(function (f) { return f.field_id === state.review.field.field_id; })[0]
+        : null;
+      if (current) openReview(current);
+      if (reviewReload) reviewReload.hidden = true;
+      setReviewMessage("已加载最新版本 v" + (doc.task.result_version || "?"), "ok");
+    } catch (error) {
+      if (stale()) return;
+      setReviewMessage("重新加载失败，请稍后重试。", "error");
+    }
+  }
+
   function setReviewMessage(text, kind) {
     if (!reviewMessage) return;
     reviewMessage.textContent = text || "";
@@ -549,11 +627,20 @@
   async function patchField(patch) {
     const field = state.review.field;
     if (!field) return;
-    const task = (state.document && state.document.task) || {};
+    const doc = state.document;
+    const task = (doc && doc.task) || {};
     const taskId = task.task_id || state.jobId || "";
     if (!taskId) { setReviewMessage("缺少任务编号，无法保存。", "error"); return; }
+
+    const docSeq = documentSeq;
+    const reqSeq = ++reviewRequestSeq;
     const version = typeof task.result_version === "number" ? task.result_version : 1;
     const body = Object.assign({ result_version: version, field_id: field.field_id, reason: "人工复核" }, patch);
+    // 过期判定：任务已切换、文档已重渲染，或已有更新的保存请求
+    const stale = function () {
+      return state.document !== doc || documentSeq !== docSeq ||
+             reqSeq !== reviewRequestSeq || state.review.field !== field;
+    };
 
     try {
       const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
@@ -562,9 +649,11 @@
         body: JSON.stringify(body),
       });
       const data = await response.json().catch(function () { return {}; });
+      if (stale()) return;
       if (response.status === 409) {
         setReviewMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
                          "），请重新加载后再提交。", "error");
+        if (reviewReload) reviewReload.hidden = false;
         return;
       }
       if (response.status === 404) {
@@ -572,18 +661,18 @@
         return;
       }
       if (!response.ok) throw new Error(data.message || data.error || "保存失败");
-      Object.keys(patch).forEach(function (key) { field[key] = patch[key]; });
-      if (typeof data.result_version === "number" && state.document && state.document.task) {
-        state.document.task.result_version = data.result_version;
-      }
-      renderFieldList(state.document.fields);
-      renderTable(state.document.fields);
-      openReview(field);
-      setReviewMessage("已保存（result_version " + (data.result_version == null ? version : data.result_version) + "）。", "ok");
+      applySnapshot(data);
+      renderFieldList(doc.fields);
+      renderTable(doc.fields);
+      const updated = doc.fields.filter(function (f) { return f.field_id === field.field_id; })[0];
+      openReview(updated || field);
+      setReviewMessage("已保存（result_version " + (doc.task.result_version || version) + "）。", "ok");
     } catch (error) {
+      if (stale()) return;
       setReviewMessage(error.message || "保存失败，请稍后重试。", "error");
     }
   }
+
 
   if (reviewConfirm) reviewConfirm.addEventListener("click", function () { patchField({ review_status: "confirmed" }); });
   if (reviewSave) reviewSave.addEventListener("click", function () {
@@ -593,6 +682,7 @@
     patchField({ review_status: "not_applicable", value_origin: "manual" });
   });
   if (reviewCancel) reviewCancel.addEventListener("click", closeReview);
+  if (reviewReload) reviewReload.addEventListener("click", reloadTask);
 
   /* -------------------------------------------------------- 手工框选区域 */
   function setRegionMessage(text, kind) {
@@ -611,10 +701,16 @@
   async function submitRegion() {
     const region = state.region.value;
     if (!region) return;
-    const task = (state.document && state.document.task) || {};
+    const doc = state.document;
+    const task = (doc && doc.task) || {};
     const taskId = task.task_id || state.jobId || "";
     if (!taskId) { setRegionMessage("缺少任务编号，无法提交。", "error"); return; }
+    const docSeq = documentSeq;
+    const reqSeq = ++regionRequestSeq;
     const version = typeof task.result_version === "number" ? task.result_version : 1;
+    const stale = function () {
+      return state.document !== doc || documentSeq !== docSeq || reqSeq !== regionRequestSeq;
+    };
     const body = {
       result_version: version,
       manual_region: {
@@ -632,6 +728,7 @@
         body: JSON.stringify(body),
       });
       const data = await response.json().catch(function () { return {}; });
+      if (stale()) return;
       if (response.status === 409) {
         setRegionMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
                          "），请重新加载后再提交。", "error");
@@ -642,8 +739,12 @@
         return;
       }
       if (!response.ok) throw new Error(data.message || data.error || "提交失败");
-      setRegionMessage("已提交，等待算法在该区域重新解析。", "ok");
+      applySnapshot(data);
+      renderFieldList(doc.fields);
+      renderTable(doc.fields);
+      setRegionMessage("已提交（v" + (doc.task.result_version || version) + "），等待算法在该区域重新解析。", "ok");
     } catch (error) {
+      if (stale()) return;
       setRegionMessage(error.message || "提交失败，请稍后重试。", "error");
     }
   }
@@ -823,6 +924,8 @@
     const result = payload.result || {};
     const doc = adaptDocument(payload);
     state.document = doc;
+    state.snapshot = snapshot;
+    documentSeq += 1;
     closeReview();
     const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
     const provider = String(doc.task.provider || "");
@@ -1184,8 +1287,12 @@
   });
 
   exportButton.addEventListener("click", () => {
-    if (!state.jobId) return;
-    window.location.href = `/api/export/${encodeURIComponent(state.jobId)}`;
+    const doc = state.document;
+    const taskId = (doc && doc.task && doc.task.task_id) || state.jobId;
+    if (!taskId) return;
+    const version = doc && doc.task ? doc.task.result_version : null;
+    const query = typeof version === "number" ? "?result_version=" + encodeURIComponent(version) : "";
+    window.location.href = "/api/export/" + encodeURIComponent(taskId) + query;
   });
 })();
 

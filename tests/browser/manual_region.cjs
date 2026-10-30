@@ -10,7 +10,15 @@ const PAYLOAD = {
   task: { task_id: 'r1', provider: 'huaweicloud-ocr', mode: 'live',
           image_width: 1700, image_height: 1200, result_version: 5 },
   blocks: [{ block_id: 'b001', text_raw: '材料 45钢', polygon: [{x:1000,y:1028},{x:1080,y:1028},{x:1080,y:1050},{x:1000,y:1050}], confidence: 0.95 }],
-  result: { raw_text: '', rows: [], issues: [], fields: [] },
+  result: {
+    raw_text: '', rows: [], issues: [],
+    completeness: { numerator: 1, denominator: 1 },
+    fields: [
+      { field_id: 'F01', type: 'part_number', type_label: '零件号', raw_text: 'JX-2024-001',
+        value: 'JX-2024-001', unit: null, source_block_ids: ['b001'], ocr_confidence: 0.95,
+        review_status: 'unreviewed', value_origin: 'ocr' },
+    ],
+  },
 };
 
 (async () => {
@@ -27,8 +35,12 @@ const PAYLOAD = {
   await p.route('**/api/tasks/*/fields', async (r) => {
     captured.push(JSON.parse(r.request().postData() || '{}'));
     if (conflict) return r.fulfill({ status: 409, contentType: 'application/json',
-      body: JSON.stringify({ error_code: 'VERSION_CONFLICT', current_result_version: 6 }) });
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result_version: 6 }) });
+      body: JSON.stringify({ error_code: 'VERSION_CONFLICT', current_result_version: 7 }) });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      task: { task_id: 'r1', result_version: 6 }, result_version: 6,
+      fields: PAYLOAD.result.fields, issues: [], engineering_items: [],
+      completeness: { numerator: 1, denominator: 1 },
+    }) });
   });
   await p.click('#submit-button');
   await p.waitForSelector('#result-content:not(.hidden)', { timeout: 20000 });
@@ -63,13 +75,15 @@ const PAYLOAD = {
     JSON.stringify(body).slice(0, 140));
   check('提交载荷带原图宽高', mr.image_width === 1700 && mr.image_height === 1200, mr.image_width + 'x' + mr.image_height);
   const okMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
-  check('提交成功提示', okMsg.indexOf('已提交') >= 0, okMsg);
+  check('提交成功提示包含递增版本', okMsg.indexOf('已提交（v6）') >= 0, okMsg);
 
   // 冲突
   conflict = true;
   await p.click('#region-submit');
   await p.waitForTimeout(300);
   const conflictMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
+  check('区域保存后下一次提交使用新版本', captured[1] && captured[1].result_version === 6,
+    captured[1] && captured[1].result_version);
   check('409 提示已被其他会话修订', conflictMsg.indexOf('已被其他会话修订') >= 0, conflictMsg);
 
   // 取消
