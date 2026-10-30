@@ -608,10 +608,18 @@
     reviewMessage.className = "review-message" + (kind ? " is-" + kind : "");
   }
 
+  function missingTargetMessage(data, action) {
+    const code = data && data.error_code;
+    if (code === "FIELD_NOT_FOUND") return "该字段已不存在，请重新加载后再复核。";
+    if (code === "TASK_NOT_FOUND") return "该任务已不存在，请重新识别图纸。";
+    return action + "未保存，请确认服务状态后重试。";
+  }
+
   function openReview(field) {
     if (!reviewBlock || !field) return;
     state.review.field = field;
     reviewBlock.hidden = false;
+    if (reviewReload) reviewReload.hidden = true;
     reviewValue.value = emptyValue(field.value) ? "" : String(field.value);
     reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
     reviewState.setAttribute("data-status", field.review_status || "unreviewed");
@@ -657,7 +665,7 @@
         return;
       }
       if (response.status === 404) {
-        setReviewMessage("服务端尚未提供复核接口（T10），本次修改未保存。", "error");
+        setReviewMessage(missingTargetMessage(data, "复核"), "error");
         return;
       }
       if (!response.ok) throw new Error(data.message || data.error || "保存失败");
@@ -666,7 +674,7 @@
       renderTable(doc.fields);
       const updated = doc.fields.filter(function (f) { return f.field_id === field.field_id; })[0];
       openReview(updated || field);
-      setReviewMessage("已保存（result_version " + (doc.task.result_version || version) + "）。", "ok");
+      setReviewMessage("修订已保存（版本 " + (doc.task.result_version || version) + "）。", "ok");
     } catch (error) {
       if (stale()) return;
       setReviewMessage(error.message || "保存失败，请稍后重试。", "error");
@@ -735,14 +743,14 @@
         return;
       }
       if (response.status === 404) {
-        setRegionMessage("服务端尚未提供复核接口（T10），本次框选未提交。", "error");
+        setRegionMessage(missingTargetMessage(data, "框选"), "error");
         return;
       }
       if (!response.ok) throw new Error(data.message || data.error || "提交失败");
       applySnapshot(data);
       renderFieldList(doc.fields);
       renderTable(doc.fields);
-      setRegionMessage("已提交（v" + (doc.task.result_version || version) + "），等待算法在该区域重新解析。", "ok");
+      setRegionMessage("区域已保存（v" + (doc.task.result_version || version) + "），本次仅记录，尚未重新解析。", "ok");
     } catch (error) {
       if (stale()) return;
       setRegionMessage(error.message || "提交失败，请稍后重试。", "error");

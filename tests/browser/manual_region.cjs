@@ -25,7 +25,7 @@ const PAYLOAD = {
   const b = await chromium.launch({ channel: 'msedge', headless: true });
   const p = await b.newPage({ viewport: { width: 1500, height: 1000 } });
   const errs = []; p.on('pageerror', e => errs.push(String(e)));
-  const captured = []; let conflict = false;
+  const captured = []; let conflict = false; let notFoundCode = '';
 
   await p.goto('http://127.0.0.1:5000/');
   await p.click('.sample-card');
@@ -34,6 +34,12 @@ const PAYLOAD = {
   await p.route('**/api/recognize', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOAD) }));
   await p.route('**/api/tasks/*/fields', async (r) => {
     captured.push(JSON.parse(r.request().postData() || '{}'));
+    if (notFoundCode) {
+      const code = notFoundCode;
+      notFoundCode = '';
+      return r.fulfill({ status: 404, contentType: 'application/json',
+        body: JSON.stringify({ error_code: code, message: '目标不存在' }) });
+    }
     if (conflict) return r.fulfill({ status: 409, contentType: 'application/json',
       body: JSON.stringify({ error_code: 'VERSION_CONFLICT', current_result_version: 7 }) });
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
@@ -75,7 +81,7 @@ const PAYLOAD = {
     JSON.stringify(body).slice(0, 140));
   check('提交载荷带原图宽高', mr.image_width === 1700 && mr.image_height === 1200, mr.image_width + 'x' + mr.image_height);
   const okMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
-  check('提交成功提示包含递增版本', okMsg.indexOf('已提交（v6）') >= 0, okMsg);
+  check('提交成功提示包含递增版本且不夸大处理', okMsg.indexOf('区域已保存（v6）') >= 0 && okMsg.indexOf('尚未重新解析') >= 0, okMsg);
 
   // 冲突
   conflict = true;
@@ -85,6 +91,15 @@ const PAYLOAD = {
   check('区域保存后下一次提交使用新版本', captured[1] && captured[1].result_version === 6,
     captured[1] && captured[1].result_version);
   check('409 提示已被其他会话修订', conflictMsg.indexOf('已被其他会话修订') >= 0, conflictMsg);
+
+  // 任务不存在
+  conflict = false;
+  notFoundCode = 'TASK_NOT_FOUND';
+  await p.click('#region-submit');
+  await p.waitForTimeout(300);
+  const missingMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
+  check('区域提交区分任务不存在', missingMsg.indexOf('该任务已不存在') >= 0 && missingMsg.indexOf('T10') < 0,
+    missingMsg);
 
   // 取消
   await p.click('#region-clear');

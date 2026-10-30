@@ -108,6 +108,7 @@ async function waitForMessage(page, text) {
 
   let recognitionCount = 0;
   let forcedConflict = false;
+  let forcedNotFound = '';
   let pendingSave = null;
   const captured = [];
   let exportUrl = '';
@@ -123,6 +124,16 @@ async function waitForMessage(page, text) {
     const taskId = new URL(request.url()).pathname.split('/')[3];
     const body = JSON.parse(request.postData() || '{}');
     captured.push({ taskId, body });
+
+    if (forcedNotFound) {
+      const code = forcedNotFound;
+      forcedNotFound = '';
+      return route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ error_code: code, message: '目标不存在' }),
+      });
+    }
 
     if (forcedConflict) {
       forcedConflict = false;
@@ -174,7 +185,7 @@ async function waitForMessage(page, text) {
   check('复核区显示当前状态', opened.state === '未复核', opened.state);
 
   await page.click('#review-confirm');
-  await waitForMessage(page, '已保存（result_version 4）');
+  await waitForMessage(page, '修订已保存（版本 4）');
   const confirmed = await page.evaluate(() => ({
     status: document.querySelectorAll('#field-list .field-row-status')[0].textContent,
     msg: document.getElementById('review-message').textContent,
@@ -183,12 +194,12 @@ async function waitForMessage(page, text) {
     captured[0].body.result_version === 3 && captured[0].body.field_id === 'F01' &&
     captured[0].body.review_status === 'confirmed', JSON.stringify(captured[0].body));
   check('确认后列表状态变为已确认', confirmed.status === '已确认', confirmed.status);
-  check('确认后按完整快照更新到 v4', confirmed.msg.indexOf('result_version 4') >= 0, confirmed.msg);
+  check('确认后按完整快照更新到 v4', confirmed.msg.indexOf('修订已保存（版本 4）') >= 0, confirmed.msg);
 
   // 修订
   await page.fill('#review-value', 'JX-2024-002');
   await page.click('#review-save');
-  await waitForMessage(page, '已保存（result_version 5）');
+  await waitForMessage(page, '修订已保存（版本 5）');
   const revised = await page.evaluate(() => ({
     value: document.querySelectorAll('#field-list .field-row-value')[0].textContent,
     status: document.querySelectorAll('#field-list .field-row-status')[0].textContent,
@@ -201,7 +212,7 @@ async function waitForMessage(page, text) {
 
   // 不适用
   await page.click('#review-na');
-  await waitForMessage(page, '已保存（result_version 6）');
+  await waitForMessage(page, '修订已保存（版本 6）');
   const notApplicable = await page.evaluate(() => document.querySelectorAll('#field-list .field-row-status')[0].textContent);
   check('不适用请求正确', captured[2].body.review_status === 'not_applicable', JSON.stringify(captured[2].body));
   check('列表状态变为不适用', notApplicable === '不适用', notApplicable);
@@ -231,6 +242,20 @@ async function waitForMessage(page, text) {
   check('重新加载采用服务端最新快照', reloaded.value === '加载后值', reloaded.value);
   check('重新加载完成后收起入口', reloaded.hidden === true, String(reloaded.hidden));
 
+  // 404 按错误码区分字段与任务，不向用户暴露内部任务名
+  forcedNotFound = 'FIELD_NOT_FOUND';
+  await page.click('#review-confirm');
+  await waitForMessage(page, '该字段已不存在');
+  const fieldMissing = await page.evaluate(() => document.getElementById('review-message').textContent);
+  check('字段不存在时给出可操作提示', fieldMissing.indexOf('重新加载后再复核') >= 0 && fieldMissing.indexOf('T10') < 0,
+    fieldMissing);
+
+  forcedNotFound = 'TASK_NOT_FOUND';
+  await page.click('#review-confirm');
+  await waitForMessage(page, '该任务已不存在');
+  const taskMissing = await page.evaluate(() => document.getElementById('review-message').textContent);
+  check('任务不存在时提示重新识别', taskMissing.indexOf('重新识别图纸') >= 0, taskMissing);
+
   // 同任务连续保存：先发出的旧响应不得覆盖后发出的结果
   const firstSave = deferred();
   pendingSave = { promise: firstSave.promise, snapshot: changedSnapshot('t1', 8, 'F01', '旧响应') };
@@ -238,7 +263,7 @@ async function waitForMessage(page, text) {
   await page.waitForTimeout(120);
   await page.fill('#review-value', '新响应');
   await page.click('#review-save');
-  await waitForMessage(page, '已保存（result_version 8）');
+  await waitForMessage(page, '修订已保存（版本 8）');
   firstSave.resolve();
   await page.waitForTimeout(180);
   const consecutive = await page.evaluate(() => ({
@@ -248,7 +273,7 @@ async function waitForMessage(page, text) {
   }));
   check('连续保存使用最新请求的回写', consecutive.value === '新响应' && consecutive.listValue === '新响应',
     consecutive.value + ' / ' + consecutive.listValue);
-  check('连续保存旧响应不覆盖新提示', consecutive.msg.indexOf('已保存（result_version 8）') >= 0, consecutive.msg);
+  check('连续保存旧响应不覆盖新提示', consecutive.msg.indexOf('修订已保存（版本 8）') >= 0, consecutive.msg);
 
   // 保存中切字段：旧字段响应不得重开旧字段
   const switchSave = deferred();
@@ -298,7 +323,7 @@ async function waitForMessage(page, text) {
   check('跨任务旧响应不写 A 的成功提示', crossTask.msg.indexOf('已保存') < 0, crossTask.msg);
 
   await page.click('#review-confirm');
-  await waitForMessage(page, '已保存（result_version 6）');
+  await waitForMessage(page, '修订已保存（版本 6）');
   const bSaveBody = captured[captured.length - 1].body;
   check('跨任务后 B 保存仍使用 B 的版本', bSaveBody.result_version === 5, String(bSaveBody.result_version));
 
