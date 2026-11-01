@@ -1,5 +1,7 @@
 # 现有API与联调边界
 
+2026年10月30日T10后端基础见[T10记录](tasks/T10.md)：新增当前/历史任务读取、基础字段复核PATCH及SQLite不可变版本。成功结果同时提供顶层fields/issues/completeness/engineering_items，保留旧result。修订载荷采用C的PR #11格式，草案中的base_result_version/changes不是当前实现。真实浏览器与B/C整体验收仍待完成。
+
 2026年10月28日T05后端增量见[T05记录](tasks/T05.md)：成功响应增加task.task_id及原图image_width/image_height、coordinate_space；blocks增加block_id/text_raw/polygon。task不是完整版本接口，原始OCR响应仅服务端关联保存。原有job_id/provider/result/blocks继续保留。
 
 本页描述当前实际路由（2026年10月17日更新）。方案中的异步任务、修订和查询接口尚未实现，不能按拟定接口直接联调。
@@ -8,8 +10,10 @@
 | --- | --- | --- |
 | GET / | 初版页面 | HTML |
 | GET /api/health | 应用健康与模式 | status、ocr_mode、service |
+| GET /api/tasks/{task_id} | 当前任务及结果 | 完整快照；可选result_version读取历史，缺失404 |
+| PATCH /api/tasks/{task_id}/fields | 基础字段复核或独立区域保存 | result_version、field_id、review_status、reason；冲突409 |
 | POST /api/recognize | 同步上传识别 | job_id、provider、result、blocks |
-| GET /api/export/{job_id} | 当前结果Excel | xlsx或错误JSON |
+| GET /api/export/{job_id} | 结果Excel | 可选result_version；响应头及文件名标版本，缺省最新版 |
 
 ## 识别请求与结果
 
@@ -71,7 +75,7 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 有效图片进入识别后才分配任务；失败记录保存为outputs/{job_id}.json，另含stage（初始化、OCR、结构化解析）、ocr_mode及created_at，不含result或异常全文。日志仅记录任务编号、阶段和异常类型。成功响应保持原结构。失败任务仍无查询接口，由A按任务编号检查本地记录；存储写入本身失败仍可能返回500。SDK模式失败不回退Demo。400/413请求不创建任务记录。
 
-Excel包含结构化结果、字段明细、OCR原文，尚无指定历史版本。
+Excel包含结构化结果、字段明细、OCR原文，已可指定历史版本；完整问题、证据及复核明细尚待T12。
 
 ## T04拟定契约
 
@@ -79,4 +83,4 @@ Excel包含结构化结果、字段明细、OCR原文，尚无指定历史版本
 
 复用已有路由，先共同确认任务状态、schema_version、result_version、rule_version、原图元数据、OCR块ID与polygon、字段来源和review_status。正常、待复核、失败、冲突四类样例需三方会签；确认、补录、不适用、手工证据及指定版本导出随后实现。接口落地后更新本页。
 
-B已按上述方向提供`fields`、`engineering_items`、`issues`与`completeness`的建议结构（见[字段契约](contracts/fields.md)），待T04会签后冻结。当前识别失败仍不保存任务JSON，`issues`只覆盖已实现的9条规则。
+B已提供`fields`、`engineering_items`、`issues`与`completeness`（见[字段契约](contracts/fields.md)）。本轮统一提供顶层与result内兼容结构，后续完整会签及新增规则验收仍需B/C确认。识别失败已保存脱敏JSON，`issues`仅覆盖实际实现的规则，不代表工程设计正确。
