@@ -42,6 +42,23 @@
 | `engineering_items` | 尺寸与引注原文 + 粗分类提示 + 框 |
 | `unsupported` | 形位公差框、基准、投影符号，当前不解析 |
 
+### 数据完整性与失败口径（2026-11-01 修订）
+
+下载中断或目录不完整时，过去会**静默**跳过缺文件的样本，`samples=0` 也正常返回，
+而且输出文件在检查之前就被 `"w"` 模式截断。现在改为：
+
+| 情况 | 行为 |
+| --- | --- |
+| metadata 不存在 / 为空 / 有坏 JSON | 退出码 `2`，不写任何文件，提示先 `--download` |
+| 任一目标样本缺 labels 或 image、文件为 0 字节、标注 JSON 不可读 | 退出码 `2`，stderr 列出样本与原因，**既有真值保持原样** |
+| 加 `--allow-partial` | 照常生成，manifest 标 `status=incomplete` 并列出完整跳过清单 |
+
+- 写出采用临时文件 + `os.replace`：全部样本写完才替换目标文件，中途失败不留半份真值。
+- 每次成功转换同时写 `annotations.manifest.json`：`status`、`samples`、`fields`、`items`、
+  `unsupported`、`skipped_count`、`skipped[]`（含 `sample_id`、`reason`、`labels`、`image`）。
+  评测取分母前先读 manifest，`status != ok` 的结果只能演练流程。
+- 只检查文件存在与可解析，不校验图形内容；图片是否真是图纸不在本脚本职责内。
+
 ### 实际覆盖（130 个样本）
 
 - 字段：`title`、`scale` 各 130 个，全部来自标题栏单元格配对；**没有材料、图号、零件号真值**，

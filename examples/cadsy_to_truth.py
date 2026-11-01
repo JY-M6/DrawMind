@@ -7,10 +7,15 @@
 用法：
     python examples/cadsy_to_truth.py --download
     python examples/cadsy_to_truth.py --convert
+    python examples/cadsy_to_truth.py --convert --allow-partial   # 数据残缺时显式放行
 
 输出：
-    data/cadsy/annotations.jsonl   每行一个样本的真值
-    data/cadsy/                       图片、标注与原 metadata
+    data/cadsy/annotations.jsonl            每行一个样本的真值
+    data/cadsy/annotations.manifest.json    状态、样本数与跳过清单（可机检）
+    data/cadsy/                             图片、标注与原 metadata
+
+退出码：0 成功；2 数据不完整或 metadata 不可用。失败时**不写任何输出文件**，
+既有真值保持原样，避免残缺下载把评测分母悄悄改小。
 
 真值转换保持独立：本脚本不调用 services 下的解析器，避免“用被测实现生成真值”。
 """
@@ -19,9 +24,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import sys
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import requests
 
@@ -59,6 +67,9 @@ ITEM_HINTS = (
 )
 
 SUPPORTED_DIMENSION_TYPES = {"dimension", "callout"}
+
+# metadata 里每个样本固定有两种版式；缺任何一种都算数据不完整。
+REQUIRED_STYLES = ("asme", "iso")
 
 
 def _allowed(path: str) -> bool:
@@ -204,90 +215,218 @@ def _pair_title_block(annotations: list[dict[str, Any]]) -> dict[str, dict[str, 
     return fields
 
 
-def convert(root: Path, output: Path) -> dict[str, int]:
-    metadata_path = root / "metadata.jsonl"
-    if not metadata_path.exists():
-        raise SystemExit(f"缺少 {metadata_path}，请先执行 --download")
+def _die(message: str, code: int = 2) -> NoReturn:
+    """数据或参数不满足时非零退出，且不写任何输出文件。"""
 
-    samples = 0
-    field_count = 0
-    item_count = 0
-    unsupported_count = 0
-    output.parent.mkdir(parents=True, exist_ok=True)
+    print(message, file=sys.stderr)
+    raise SystemExit(code)
 
-    with open(output, "w", encoding="utf-8") as writer:
-        for line in metadata_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
+
+def _read_metadata(metadata_path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    text = metadata_path.read_text(encoding="utf-8")
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
             row = json.loads(line)
-            part_id = row.get("part_id") or row.get("uuid")
-            for style in ("asme", "iso"):
-                labels_rel = row.get(f"{style}_labels")
-                image_rel = row.get(f"{style}_image")
-                if not labels_rel or not image_rel:
-                    continue
-                labels_path = root / labels_rel
-                if not labels_path.exists():
-                    continue
-                annotations = json.loads(labels_path.read_text(encoding="utf-8")).get(
-                    "annotations", []
-                )
+        except json.JSONDecodeError as error:
+            _die(f"{metadata_path} 第 {number} 行不是合法 JSON：{error}")
+        if not isinstance(row, dict):
+            _die(f"{metadata_path} 第 {number} 行不是对象，无法解析样本路径")
+        rows.append(row)
+    return rows
 
-                fields = _pair_title_block(annotations)
-                items: list[dict[str, Any]] = []
-                unsupported: list[dict[str, Any]] = []
-                for annotation in annotations:
-                    annotation_type = annotation.get("type")
-                    text = str(annotation.get("text", "")).strip()
-                    if annotation_type in SUPPORTED_DIMENSION_TYPES:
-                        items.append(
-                            {
-                                "raw_text": text,
-                                "hint": _item_hint(text),
-                                "box": annotation["box"],
-                                "view": annotation.get("view"),
-                            }
-                        )
-                    elif annotation_type not in {
-                        "title_block_label",
-                        "title_block_value",
-                    }:
-                        unsupported.append(
-                            {
-                                "type": annotation_type,
-                                "text": text,
-                                "box": annotation["box"],
-                                "view": annotation.get("view"),
-                            }
-                        )
 
-                sample = {
-                    "sample_id": f"{part_id}_{style}",
-                    "source": DATASET,
-                    "license": "Apache-2.0",
-                    "synthetic": True,
-                    "split": "development",
-                    "style": style,
-                    "image": str(image_rel),
-                    # 标注框是归一化坐标（0–1）；图像尺寸仅作参考画布记录。
-                    "box_space": "normalized",
-                    "image_width": CANVAS_WIDTH,
-                    "image_height": CANVAS_HEIGHT,
-                    "fields": fields,
-                    "engineering_items": items,
-                    "unsupported": unsupported,
+def _inspect_row(
+    root: Path, row: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """预检一行 metadata，返回（可转换计划，被跳过样本）。
+
+    缺文件必须在这里查清：过去缺 labels 直接 continue，会静默产出一个样本数偏少、
+    却看起来正常的真值集，评测分母跟着悄悄变，而且旧输出已被截断。
+    """
+
+    part_id = row.get("part_id") or row.get("uuid") or "unknown"
+    plans: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+
+    for style in REQUIRED_STYLES:
+        labels_rel = row.get(f"{style}_labels")
+        image_rel = row.get(f"{style}_image")
+        sample_id = f"{part_id}_{style}"
+        entry = {
+            "sample_id": sample_id,
+            "style": style,
+            "labels": labels_rel,
+            "image": image_rel,
+        }
+
+        if not labels_rel or not image_rel:
+            skipped.append({**entry, "reason": "metadata_missing_paths"})
+            continue
+
+        labels_path = root / labels_rel
+        image_path = root / image_rel
+        problems: list[str] = []
+        if not labels_path.is_file():
+            problems.append("missing_labels")
+        elif labels_path.stat().st_size == 0:
+            problems.append("empty_labels")
+        if not image_path.is_file():
+            problems.append("missing_image")
+        elif image_path.stat().st_size == 0:
+            problems.append("empty_image")
+        if problems:
+            skipped.append({**entry, "reason": "+".join(problems)})
+            continue
+
+        try:
+            payload = json.loads(labels_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            skipped.append({**entry, "reason": f"invalid_labels:{type(error).__name__}"})
+            continue
+        annotations = payload.get("annotations") if isinstance(payload, dict) else None
+        if not isinstance(annotations, list):
+            skipped.append({**entry, "reason": "invalid_labels:no_annotations"})
+            continue
+
+        plans.append({**entry, "part_id": part_id, "annotations": annotations})
+
+    return plans, skipped
+
+
+def _build_sample(plan: dict[str, Any]) -> dict[str, Any]:
+    """把预检过的标注转成一条真值样本。"""
+
+    annotations = plan["annotations"]
+    fields = _pair_title_block(annotations)
+    items: list[dict[str, Any]] = []
+    unsupported: list[dict[str, Any]] = []
+    for annotation in annotations:
+        annotation_type = annotation.get("type")
+        text = str(annotation.get("text", "")).strip()
+        if annotation_type in SUPPORTED_DIMENSION_TYPES:
+            items.append(
+                {
+                    "raw_text": text,
+                    "hint": _item_hint(text),
+                    "box": annotation["box"],
+                    "view": annotation.get("view"),
                 }
-                writer.write(json.dumps(sample, ensure_ascii=False) + "\n")
-                samples += 1
-                field_count += len(fields)
-                item_count += len(items)
-                unsupported_count += len(unsupported)
+            )
+        elif annotation_type not in {"title_block_label", "title_block_value"}:
+            unsupported.append(
+                {
+                    "type": annotation_type,
+                    "text": text,
+                    "box": annotation["box"],
+                    "view": annotation.get("view"),
+                }
+            )
 
     return {
-        "samples": samples,
-        "fields": field_count,
-        "items": item_count,
-        "unsupported": unsupported_count,
+        "sample_id": plan["sample_id"],
+        "source": DATASET,
+        "license": "Apache-2.0",
+        "synthetic": True,
+        "split": "development",
+        "style": plan["style"],
+        "image": plan["image"],
+        # 标注框是归一化坐标（0–1）；图像尺寸仅作参考画布记录。
+        "box_space": "normalized",
+        "image_width": CANVAS_WIDTH,
+        "image_height": CANVAS_HEIGHT,
+        "fields": fields,
+        "engineering_items": items,
+        "unsupported": unsupported,
+    }
+
+
+def _skipped_report(skipped: list[dict[str, Any]]) -> str:
+    lines = [f"数据不完整：{len(skipped)} 个样本缺少必需文件或标注不可读，未生成真值。"]
+    for entry in skipped[:10]:
+        where = entry.get("labels") or entry.get("image") or "metadata 未给出路径"
+        lines.append(f"  - {entry['sample_id']}：{entry['reason']}（{where}）")
+    if len(skipped) > 10:
+        lines.append(f"  …… 另有 {len(skipped) - 10} 个，见 --allow-partial 的 manifest")
+    lines.append(
+        "请重新执行 --download 补齐；确需使用残缺数据时加 --allow-partial，"
+        "输出会标 status=incomplete，并在 manifest 记录完整跳过清单。"
+    )
+    return "\n".join(lines)
+
+
+def convert(root: Path, output: Path, allow_partial: bool = False) -> dict[str, Any]:
+    """转换 metadata 指向的样本；数据不完整时默认失败且不碰既有输出。
+
+    先预检再写出：缺标注、缺图片、标注不可读的样本一次性列清。
+    `allow_partial=True` 时才允许生成缺样本的真值集，并在 manifest 里标
+    `status=incomplete` 与完整跳过清单，避免评测分母静默变化。
+    """
+
+    metadata_path = root / "metadata.jsonl"
+    if not metadata_path.is_file():
+        _die(f"缺少 {metadata_path}，请先执行 --download")
+
+    rows = _read_metadata(metadata_path)
+    if not rows:
+        _die(f"{metadata_path} 没有任何样本，拒绝生成空真值集")
+
+    plans: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for row in rows:
+        row_plans, row_skipped = _inspect_row(root, row)
+        plans.extend(row_plans)
+        skipped.extend(row_skipped)
+
+    if not plans:
+        _die(_skipped_report(skipped) if skipped else "metadata 里没有可转换样本")
+    if skipped and not allow_partial:
+        _die(_skipped_report(skipped))
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path = output.parent / f"{output.stem}.manifest.json"
+    temp_path = output.with_name(f"{output.name}.part")
+
+    counts = {"samples": 0, "fields": 0, "items": 0, "unsupported": 0}
+    try:
+        with open(temp_path, "w", encoding="utf-8") as writer:
+            for plan in plans:
+                sample = _build_sample(plan)
+                writer.write(json.dumps(sample, ensure_ascii=False) + "\n")
+                counts["samples"] += 1
+                counts["fields"] += len(sample["fields"])
+                counts["items"] += len(sample["engineering_items"])
+                counts["unsupported"] += len(sample["unsupported"])
+        # 全部样本写完才替换目标文件：中途失败不能留下半份真值。
+        os.replace(temp_path, output)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+    manifest = {
+        "dataset": DATASET,
+        "license": "Apache-2.0",
+        "synthetic": True,
+        "status": "incomplete" if skipped else "ok",
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "metadata": str(metadata_path),
+        "output": str(output),
+        **counts,
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+        "note": "Cadsy 为合成数据，只能演练流程，不能作为真实识别成绩。",
+    }
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+    return {
+        **counts,
+        "status": manifest["status"],
+        "skipped": len(skipped),
+        "output": str(output),
+        "manifest": str(manifest_path),
     }
 
 
@@ -297,6 +436,11 @@ def main() -> None:
     parser.add_argument("--convert", action="store_true", help="转换为 annotations.jsonl")
     parser.add_argument("--root", default=str(DEFAULT_ROOT), help="数据目录")
     parser.add_argument("--output", default="", help="真值输出路径")
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="数据不完整时仍生成真值，manifest 标 status=incomplete 并列出跳过样本",
+    )
     arguments = parser.parse_args()
 
     root = Path(arguments.root)
@@ -304,13 +448,15 @@ def main() -> None:
         download(root)
     if arguments.convert or not arguments.download:
         output = Path(arguments.output) if arguments.output else root / "annotations.jsonl"
-        stats = convert(root, output)
+        stats = convert(root, output, allow_partial=arguments.allow_partial)
         print(
-            "samples={samples} fields={fields} items={items} unsupported={unsupported}".format(
-                **stats
-            )
+            "samples={samples} fields={fields} items={items} "
+            "unsupported={unsupported} status={status} skipped={skipped}".format(**stats)
         )
-        print(f"written: {output}")
+        print(f"written: {stats['output']}")
+        print(f"manifest: {stats['manifest']}")
+        if stats["status"] != "ok":
+            print("警告：数据不完整，本次真值只能演练流程，不能作为评测分母。")
         print("注意：Cadsy 为合成数据（Apache-2.0），不能作为真实识别成绩。")
 
 
