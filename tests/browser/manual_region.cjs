@@ -43,9 +43,16 @@ const PAYLOAD = {
     if (conflict) return r.fulfill({ status: 409, contentType: 'application/json',
       body: JSON.stringify({ error_code: 'VERSION_CONFLICT', current_result_version: 7 }) });
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      task: { task_id: 'r1', result_version: 6 }, result_version: 6,
-      fields: PAYLOAD.result.fields, issues: [], engineering_items: [],
+      job_id: 'r1', provider: 'huaweicloud-ocr', blocks: PAYLOAD.blocks,
+      task: { task_id: 'r1', provider: 'huaweicloud-ocr', mode: 'live',
+              image_width: 1700, image_height: 1200, result_version: 6 },
+      result_version: 6, fields: PAYLOAD.result.fields, issues: [], engineering_items: [],
       completeness: { numerator: 1, denominator: 1 },
+      result: {
+        file_name: '区域联调图纸.png', title: '端盖', raw_text: '', rows: [],
+        issues: [], completeness: { numerator: 1, denominator: 1 },
+        fields: PAYLOAD.result.fields, part_numbers: ['JX-2024-001'],
+      },
     }) });
   });
   await p.click('#submit-button');
@@ -80,8 +87,16 @@ const PAYLOAD = {
   check('提交载荷含 result_version 与四点', body.result_version === 5 && Array.isArray(mr.polygon) && mr.polygon.length === 4,
     JSON.stringify(body).slice(0, 140));
   check('提交载荷带原图宽高', mr.image_width === 1700 && mr.image_height === 1200, mr.image_width + 'x' + mr.image_height);
-  const okMsg = await p.evaluate(() => document.getElementById('region-message').textContent);
-  check('提交成功提示包含递增版本且不夸大处理', okMsg.indexOf('区域已保存（v6）') >= 0 && okMsg.indexOf('尚未重新解析') >= 0, okMsg);
+  const regionSnapshot = await p.evaluate(() => ({
+    msg: document.getElementById('region-message').textContent,
+    title: document.getElementById('result-title').textContent,
+    jsonVersion: JSON.parse(document.getElementById('json-text').textContent).result_version,
+  }));
+  check('提交成功提示包含递增版本且不夸大处理',
+    regionSnapshot.msg.indexOf('区域已保存（v6）') >= 0 && regionSnapshot.msg.indexOf('尚未重新解析') >= 0,
+    regionSnapshot.msg);
+  check('区域保存采用完整快照并保留标题', regionSnapshot.title === '端盖' && regionSnapshot.jsonVersion === 6,
+    JSON.stringify(regionSnapshot));
 
   // 冲突
   conflict = true;

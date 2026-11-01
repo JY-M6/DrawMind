@@ -34,7 +34,7 @@ function makePayload(taskId, fileName, title, partNumber, version) {
     ],
     result: {
       file_name: fileName, title, raw_text: '', rows: [], issues: [],
-      completeness: { numerator: 2, denominator: 2 },
+      completeness: { numerator: 3, denominator: 3 },
       fields: [
         { field_id: 'F01', type: 'part_number', type_label: '零件号', raw_text: partNumber, value: partNumber,
           unit: null, source_block_ids: ['b001'], ocr_confidence: 0.97,
@@ -42,6 +42,9 @@ function makePayload(taskId, fileName, title, partNumber, version) {
         { field_id: 'F02', type: 'material', type_label: '材料', raw_text: '45钢', value: '45钢',
           unit: null, source_block_ids: ['b002'], ocr_confidence: 0.95,
           review_status: 'needs_review', value_origin: 'ocr' },
+        { field_id: 'F03', type: 'title', type_label: '名称', raw_text: title, value: title,
+          unit: null, source_block_ids: ['b001'], ocr_confidence: 0.97,
+          review_status: 'unreviewed', value_origin: 'ocr' },
       ],
     },
   };
@@ -54,16 +57,45 @@ function resetServer() {
   server.t1 = { version: 3, fields: clone(payloadA.result.fields) };
   server.t2 = { version: 5, fields: clone(payloadB.result.fields) };
 }
+function payloadFor(taskId) {
+  return taskId === 't1' ? payloadA : payloadB;
+}
+function syncLegacyResult(taskId, fields, issues, completeness) {
+  const result = clone(payloadFor(taskId).result);
+  const firstValue = (type) => {
+    const field = fields.find((item) => item.type === type && item.value !== null && item.value !== '');
+    return field ? field.value : null;
+  };
+  result.fields = clone(fields);
+  result.issues = clone(issues);
+  result.completeness = clone(completeness);
+  const title = firstValue('title');
+  const partNumber = firstValue('part_number');
+  const material = firstValue('material');
+  const remarks = firstValue('remarks');
+  if (title !== null) result.title = title;
+  if (partNumber !== null) result.part_numbers = [partNumber];
+  if (material !== null) result.materials = [material];
+  if (remarks !== null) result.remarks = [remarks];
+  return result;
+}
 function snapshotFromFields(taskId, version, fields) {
   const copied = clone(fields);
+  const issues = [];
   const recognized = copied.filter((field) => field.value !== null && field.value !== '').length;
+  const completeness = { numerator: recognized, denominator: copied.length };
+  const base = payloadFor(taskId);
   return {
-    task: { task_id: taskId, result_version: version },
+    job_id: taskId,
+    provider: base.provider,
+    task: Object.assign({}, clone(base.task), { result_version: version }),
+    blocks: clone(base.blocks),
     result_version: version,
     fields: copied,
-    issues: [],
-    completeness: { numerator: recognized, denominator: copied.length },
+    issues,
+    completeness,
     engineering_items: [],
+    result: syncLegacyResult(taskId, copied, issues, completeness),
   };
 }
 function currentSnapshot(taskId) {
@@ -108,6 +140,7 @@ async function waitForMessage(page, text) {
 
   let recognitionCount = 0;
   let forcedConflict = false;
+  let forcedConflictVersion = 7;
   let forcedNotFound = '';
   let pendingSave = null;
   const captured = [];
@@ -141,7 +174,7 @@ async function waitForMessage(page, text) {
         status: 409,
         contentType: 'application/json',
         body: JSON.stringify({
-          error_code: 'VERSION_CONFLICT', current_result_version: 7,
+          error_code: 'VERSION_CONFLICT', current_result_version: forcedConflictVersion,
           message: '结果已更新，请重新加载后再提交。',
         }),
       });
@@ -166,6 +199,13 @@ async function waitForMessage(page, text) {
     return route.fulfill({ status: 200, contentType: 'text/plain', body: 'exported' });
   });
 
+  await page.addInitScript(() => {
+    window.__copiedText = '';
+    const clipboard = {
+      writeText: async (text) => { window.__copiedText = String(text); },
+    };
+    Object.defineProperty(navigator, 'clipboard', { get: () => clipboard, configurable: true });
+  });
   await page.goto('http://127.0.0.1:5000/');
   await page.locator('.sample-card').first().click();
   await page.waitForSelector('#preview-wrap:not(.hidden)');
@@ -327,9 +367,68 @@ async function waitForMessage(page, text) {
   const bSaveBody = captured[captured.length - 1].body;
   check('跨任务后 B 保存仍使用 B 的版本', bSaveBody.result_version === 5, String(bSaveBody.result_version));
 
+  // 全量快照必须同步到标题、JSON、复制与导出，不能只更新列表。
+  await openField(page, 2);
+  const revisedTitle = 'B 安装支架（修订）';
+  await page.fill('#review-value', revisedTitle);
+  await page.click('#review-save');
+  await waitForMessage(page, '修订已保存（版本 7）');
+  const savedState = await page.evaluate(() => {
+    const json = JSON.parse(document.getElementById('json-text').textContent);
+    return {
+      title: document.getElementById('result-title').textContent,
+      listTitle: document.querySelectorAll('#field-list .field-row-value')[2].textContent,
+      jsonVersion: json.result_version,
+      jsonTitle: json.result.title,
+      jsonFieldTitle: json.fields.find((field) => field.field_id === 'F03').value,
+    };
+  });
+  check('保存后标题来自完整快照', savedState.title === revisedTitle, savedState.title);
+  check('保存后列表标题同步', savedState.listTitle === revisedTitle, savedState.listTitle);
+  check('保存后 JSON 面板同步版本与标题', savedState.jsonVersion === 7 && savedState.jsonTitle === revisedTitle &&
+    savedState.jsonFieldTitle === revisedTitle, JSON.stringify(savedState));
+
+  await page.click('#copy-button');
+  await page.waitForTimeout(120);
+  const savedCopy = await page.evaluate(() => window.__copiedText);
+  check('保存后复制源同步标题与版本', savedCopy.indexOf('标题：' + 'B 安装支架（修订）') >= 0 &&
+    savedCopy.indexOf('版本：v7') >= 0 && savedCopy.indexOf('B 安装支架') >= 0, savedCopy);
+
+  // 409 后重新加载也必须刷新所有消费者。
+  forcedConflictVersion = 8;
+  forcedConflict = true;
+  const externalTitle = 'B 安装支架（外部修订）';
+  const titleField = server.t2.fields.find((field) => field.field_id === 'F03');
+  titleField.value = externalTitle;
+  titleField.review_status = 'confirmed';
+  server.t2.version = 8;
+  await page.click('#review-confirm');
+  await waitForMessage(page, '当前版本 v8');
+  await page.click('#review-reload');
+  await waitForMessage(page, '已加载最新版本 v8');
+  const reloadedState = await page.evaluate(() => {
+    const json = JSON.parse(document.getElementById('json-text').textContent);
+    return {
+      title: document.getElementById('result-title').textContent,
+      listTitle: document.querySelectorAll('#field-list .field-row-value')[2].textContent,
+      jsonVersion: json.result_version,
+      jsonTitle: json.result.title,
+    };
+  });
+  check('重新加载后标题采用最新快照', reloadedState.title === externalTitle, reloadedState.title);
+  check('重新加载后列表采用最新快照', reloadedState.listTitle === externalTitle, reloadedState.listTitle);
+  check('重新加载后 JSON 采用最新快照', reloadedState.jsonVersion === 8 && reloadedState.jsonTitle === externalTitle,
+    JSON.stringify(reloadedState));
+
+  await page.click('#copy-button');
+  await page.waitForTimeout(120);
+  const reloadedCopy = await page.evaluate(() => window.__copiedText);
+  check('重新加载后复制源采用最新快照', reloadedCopy.indexOf('标题：' + 'B 安装支架（外部修订）') >= 0 &&
+    reloadedCopy.indexOf('版本：v8') >= 0, reloadedCopy);
+
   await page.click('#export-button');
   await page.waitForTimeout(250);
-  check('导出地址携带当前结果版本', /[?&]result_version=6(?:&|$)/.test(exportUrl), exportUrl);
+  check('导出地址携带重新加载后的结果版本', /[?&]result_version=8(?:&|$)/.test(exportUrl), exportUrl);
 
   check('无 JS 运行时错误', errors.length === 0, errors.join(' | ').slice(0, 160));
   await browser.close();
