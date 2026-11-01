@@ -1,6 +1,14 @@
 """区域划分回归：标题栏、技术要求区与视图区不得互相吞并。"""
 
-from services.regions import detect_regions, region_of_blocks
+from services.regions import (
+    REGION_BASIS_IMAGE,
+    REGION_BASIS_KEYWORD_ONLY,
+    REGION_BASIS_NOT_APPLICABLE,
+    REGION_NAMES,
+    analyze_regions,
+    detect_regions,
+    region_of_blocks,
+)
 
 
 def _block(text, left, top, width=80, height=24, block_id=""):
@@ -69,3 +77,64 @@ def test_no_coordinates_returns_empty_regions():
     blocks = [_block("材料", 0, 0, 0, 0, "b001"), _block("45钢", 0, 0, 0, 0, "b002")]
 
     assert detect_regions(blocks) == []
+
+
+# ---------- 回归：文本包围盒不得冒充原图边界（维护者复现场景） ----------
+
+远离标题栏的四个块 = [
+    _block("名称", 300, 700, 80, 24, "b001"),
+    _block("轴", 400, 700, 40, 24, "b002"),
+    _block("材料", 300, 750, 80, 24, "b003"),
+    _block("45钢", 400, 750, 64, 24, "b004"),
+]
+
+
+def test_missing_image_size_does_not_use_text_bbox_as_canvas():
+    # 不传尺寸时，过去会把 max(right)/max(bottom)（约 464×774）当画布，
+    # x=300 / y=700 因此“落进右下角”，误判成标题栏。
+    report = analyze_regions(远离标题栏的四个块)
+
+    assert report["regions"], "缺尺寸仍应给出退化后的区域，便于页面显示"
+    assert all(region["type"] != "title_block" for region in report["regions"])
+    assert report["meta"]["basis"] == REGION_BASIS_KEYWORD_ONLY
+    assert report["meta"]["degraded"] is True
+    assert report["meta"]["image_width"] is None
+    assert "缺少原图宽高" in report["meta"]["degraded_reason"]
+
+
+def test_real_canvas_keeps_these_blocks_in_drawing_area():
+    # 同一批块在真实 1700×1200 原图里不属于右下角。
+    report = analyze_regions(远离标题栏的四个块, {"image_width": 1700, "image_height": 1200})
+
+    assert [region["type"] for region in report["regions"]] == ["drawing_area"]
+    assert report["meta"]["basis"] == REGION_BASIS_IMAGE
+    assert report["meta"]["degraded"] is False
+
+
+def test_degraded_regions_lower_their_confidence():
+    blocks = [_block("技术要求", 70, 879, 108, 29, "b001"), _block("1. 去毛刺。", 90, 927, 120, 26, "b002")]
+    with_canvas = analyze_regions(blocks, {"image_width": 1700, "image_height": 1200})
+    without_canvas = analyze_regions(blocks)
+
+    assert with_canvas["regions"][0]["confidence"] == "high"
+    assert without_canvas["regions"][0]["confidence"] == "medium"
+
+
+def test_region_carries_page_readable_name():
+    regions = detect_regions(远离标题栏的四个块, {"image_width": 1700, "image_height": 1200})
+
+    assert regions[0]["name"] == REGION_NAMES["drawing_area"] == "视图区"
+
+
+def test_demo_coordinates_are_not_region_evidence():
+    # 演示坐标是占位值：给再真实的原图尺寸也不能据此判区域。
+    report = analyze_regions(
+        远离标题栏的四个块,
+        {"image_width": 1700, "image_height": 1200},
+        coordinate_space="demo_placeholder",
+    )
+
+    assert report["regions"] == []
+    assert report["meta"]["basis"] == REGION_BASIS_NOT_APPLICABLE
+    assert report["meta"]["degraded"] is True
+    assert "占位值" in report["meta"]["degraded_reason"]

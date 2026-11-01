@@ -30,6 +30,20 @@ NOTE_LEFT_TOLERANCE = 120.0
 TITLE_CORNER_X = 0.45
 TITLE_CORNER_Y = 0.60
 
+# 区域类型到页面上显示的名称；C 侧按 name 渲染，缺 name 会退化成 region_id。
+REGION_NAMES = {
+    "title_block": "标题栏",
+    "technical_notes": "技术要求区",
+    "drawing_area": "视图区",
+}
+
+# 区域判定的依据。只有 image_canvas 能使用依赖原图比例的右下角先验。
+REGION_BASIS_IMAGE = "image_canvas"
+REGION_BASIS_KEYWORD_ONLY = "keyword_only"
+REGION_BASIS_NOT_APPLICABLE = "not_applicable"
+
+ORIGINAL_PIXELS = "original_pixels"
+
 
 def _right(block: dict[str, Any]) -> float:
     return block["left"] + max(block.get("width", 0.0), 0.0)
@@ -52,44 +66,86 @@ def _bbox(blocks: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
-def _image_size(text_blocks: list[dict[str, Any]], image_meta: dict[str, Any] | None) -> tuple[float, float]:
+def _canvas(image_meta: dict[str, Any] | None) -> tuple[float, float, bool]:
+    """返回 (宽, 高, 是否拿到真实原图尺寸)。
+
+    不拿 OCR 文本包围盒冒充原图边界：文字最多只覆盖有内容的区域，
+    用它当画布会让右下角先验随“这次识别到多远”漂移，同一张图换次识别就换区域。
+    """
+
     meta = image_meta or {}
-    width = float(meta.get("image_width") or 0)
-    height = float(meta.get("image_height") or 0)
-    if width <= 0:
-        width = max(_right(block) for block in text_blocks)
-    if height <= 0:
-        height = max(_bottom(block) for block in text_blocks)
-    return width, height
+    try:
+        width = float(meta.get("image_width") or 0)
+        height = float(meta.get("image_height") or 0)
+    except (TypeError, ValueError):
+        return 0.0, 0.0, False
+    if width > 0 and height > 0:
+        return width, height, True
+    return 0.0, 0.0, False
 
 
 def _has_position(block: dict[str, Any]) -> bool:
     return any(block.get(key) for key in ("left", "top", "width", "height"))
 
 
-def detect_regions(
+def _downgrade(confidence: str) -> str:
+    return {"high": "medium", "medium": "low"}.get(confidence, "low")
+
+
+def analyze_regions(
     text_blocks: list[dict[str, Any]],
     image_meta: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    """返回区域列表；每块至多属于一个区域。
+    coordinate_space: str = ORIGINAL_PIXELS,
+) -> dict[str, Any]:
+    """划分区域并说明判定依据，返回 {"regions": [...], "meta": {...}}。
 
-    区域类型：title_block（标题栏）、technical_notes（技术要求区）、drawing_area（其余）。
-    没有任何坐标时返回空列表，调用方应退化为“全图一个区域”。
+    退化处理：缺原图尺寸时不做右下角先验（该先验依赖原图比例）；
+    演示坐标是占位值、不对应上传图时整块区域结果不参与复核。
+    两种情况都在 meta.degraded 里写明，不把文本边界当作原图边界。
     """
+
+    width, height, has_canvas = _canvas(image_meta)
+    meta: dict[str, Any] = {
+        "coordinate_space": coordinate_space,
+        "image_width": width or None,
+        "image_height": height or None,
+        "basis": REGION_BASIS_IMAGE,
+        "degraded": False,
+        "degraded_reason": None,
+    }
+
+    if coordinate_space != ORIGINAL_PIXELS:
+        meta.update(
+            basis=REGION_BASIS_NOT_APPLICABLE,
+            degraded=True,
+            degraded_reason="演示坐标是占位值，不对应上传图，区域结果不参与复核",
+        )
+    elif not has_canvas:
+        meta.update(
+            basis=REGION_BASIS_KEYWORD_ONLY,
+            degraded=True,
+            degraded_reason="缺少原图宽高，跳过右下角标题栏先验",
+        )
 
     usable = [block for block in text_blocks if _has_position(block)]
     if not usable:
-        return []
+        meta["degraded"] = True
+        meta["degraded_reason"] = meta["degraded_reason"] or "文字块没有可用坐标"
+        return {"regions": [], "meta": meta}
 
-    width, height = _image_size(usable, image_meta)
+    # 坐标本身不是本图坐标时不划分区域：任何区域结论都会指到错误的位置。
+    if meta["basis"] == REGION_BASIS_NOT_APPLICABLE:
+        return {"regions": [], "meta": meta}
+
     assigned: set[str] = set()
     regions: list[dict[str, Any]] = []
 
-    # 1 标题栏：右下角先验 + 至少两组标签命中
+    # 1 标题栏：右下角先验 + 至少两组标签命中。只有真实画布才允许这一步。
     label_blocks = [
         block
         for block in usable
-        if block["left"] >= width * TITLE_CORNER_X
+        if meta["basis"] == REGION_BASIS_IMAGE
+        and block["left"] >= width * TITLE_CORNER_X
         and block["top"] >= height * TITLE_CORNER_Y
         and TITLE_BLOCK_LABEL_RE.search(block["text"])
     ]
@@ -108,6 +164,7 @@ def detect_regions(
                 {
                     "region_id": "",
                     "type": "title_block",
+                    "name": REGION_NAMES["title_block"],
                     "bbox": _bbox(title_blocks),
                     "block_ids": sorted({block["block_id"] for block in title_blocks}),
                     "method": "corner_prior+label_density",
@@ -141,35 +198,58 @@ def detect_regions(
             note_blocks.append(block)
             assigned.add(block["block_id"])
             last_top = block["top"]
+        note_confidence = "high" if len(note_blocks) > 1 else "medium"
+        if meta["basis"] != REGION_BASIS_IMAGE:
+            note_confidence = _downgrade(note_confidence)
         regions.append(
             {
                 "region_id": "",
                 "type": "technical_notes",
+                "name": REGION_NAMES["technical_notes"],
                 "bbox": _bbox(note_blocks),
                 "block_ids": sorted({block["block_id"] for block in note_blocks}),
                 "method": "keyword_anchor+line_gap",
-                "confidence": "high" if len(note_blocks) > 1 else "medium",
+                "confidence": note_confidence,
             }
         )
 
     # 3 其余块归入视图区；坐标全为 0 的块不参与区域判定
     drawing_blocks = [block for block in usable if block["block_id"] not in assigned]
     if drawing_blocks:
+        drawing_confidence = (
+            "medium" if meta["basis"] == REGION_BASIS_IMAGE else "low"
+        )
         regions.append(
             {
                 "region_id": "",
                 "type": "drawing_area",
+                "name": REGION_NAMES["drawing_area"],
                 "bbox": _bbox(drawing_blocks),
                 "block_ids": sorted({block["block_id"] for block in drawing_blocks}),
                 "method": "residual",
-                "confidence": "medium",
+                "confidence": drawing_confidence,
             }
         )
 
     regions.sort(key=lambda region: (region["bbox"]["top"], region["bbox"]["left"]))
     for index, region in enumerate(regions, start=1):
         region["region_id"] = f"R{index}"
-    return regions
+    return {"regions": regions, "meta": meta}
+
+
+def detect_regions(
+    text_blocks: list[dict[str, Any]],
+    image_meta: dict[str, Any] | None = None,
+    coordinate_space: str = ORIGINAL_PIXELS,
+) -> list[dict[str, Any]]:
+    """返回区域列表；每块至多属于一个区域。
+
+    区域类型：title_block（标题栏）、technical_notes（技术要求区）、drawing_area（其余）。
+    没有任何坐标时返回空列表，调用方应退化为“全图一个区域”。
+    需要判定依据或退化标记时用 analyze_regions。
+    """
+
+    return analyze_regions(text_blocks, image_meta, coordinate_space)["regions"]
 
 
 def region_of_blocks(regions: list[dict[str, Any]]) -> dict[str, str]:

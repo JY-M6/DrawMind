@@ -140,8 +140,28 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `technical_notes` | `技术要求/技术条件/说明` 关键词锚点 + 行距 ≤60px、左列 ≤120px 的连续块 | 遇标题栏标签行停止，避免吞并 |
 | `drawing_area` | 其余有坐标的块 | 属于兜底分区 |
 
+每个区域带 `region_id`、`type`、`name`（`标题栏` / `技术要求区` / `视图区`，供页面直接渲染）、
+`bbox`、`block_ids`、`method`、`confidence`。
+
+**判定依据（`result.region_meta`）**
+
+| 字段 | 取值 | 说明 |
+| --- | --- | --- |
+| `basis` | `image_canvas` / `keyword_only` / `not_applicable` | 只有 `image_canvas` 表示拿到了上传图真实宽高 |
+| `degraded` | 布尔 | 为真时区域结果不能作为复核依据 |
+| `degraded_reason` | 字符串或 `null` | 退化原因 |
+| `image_width` / `image_height` | 数值或 `null` | 判定所用的画布尺寸 |
+
+- 右下角先验依赖原图比例，**没有真实宽高时不做**（`basis=keyword_only`）。禁止用 OCR
+  文本包围盒冒充原图边界：文字只覆盖有内容的部分，会让区域随识别范围漂移。
+- 演示模式的坐标是占位值、不对应上传图（`basis=not_applicable`），此时不划分区域，
+  `regions` 为空、`blocks[].region_id` 为 `null`，页面显示“—”。
+- 冻结口径：`result.region_meta.basis != "image_canvas"` 时，字段与条目的 `region_id`
+  只用于展示，不得计入区域级校核或评测分层。
+
 坐标全为 0（例如被清零的越界块）不参与区域判定；完全没有坐标时 `regions` 为空，
 字段扫描退化为块内与邻近块关联。区域只做“信息分区”，不承诺恢复几何拓扑。
+`blocks[].region_id` 与 `fields[]` / `engineering_items[]` 的 `region_id` 同源，供检查器按块显示所属区域。
 
 ### 配合代号与单位
 

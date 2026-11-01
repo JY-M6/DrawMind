@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from services.engineering import geometry_raw_texts, parse_engineering_items
-from services.regions import detect_regions, region_of_blocks
+from services.regions import ORIGINAL_PIXELS, analyze_regions, region_of_blocks
 from services.textnorm import normalize_line as _normalize_line
 from services.textnorm import normalize_text as normalize_engineering_text
 from services.tolerance_pairs import pair_cross_block_tolerances
@@ -621,16 +621,21 @@ def parse_document(
     filename: str = "",
     image_meta: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
+    coordinate_space: str = ORIGINAL_PIXELS,
 ) -> dict[str, Any]:
     """标准 OCR 块 → 字段、工程条目、校核项与来源。
 
     契约见 docs/contracts/fields.md。旧键（title、part_numbers、dimensions 等）
     保留，避免打断 A 的接口与 C 的页面消费。
+
+    image_meta 必须是上传图的真实宽高；缺省时区域判定会退化，
+    coordinate_space 不是 original_pixels 时区域结果不参与复核。
     """
 
     blocks = list(blocks)
     text_blocks = iter_text_blocks(blocks)
-    regions = detect_regions(text_blocks, image_meta)
+    region_report = analyze_regions(text_blocks, image_meta, coordinate_space)
+    regions = region_report["regions"]
     region_map = region_of_blocks(regions)
     meta_lines = blocks_to_lines_with_sources(blocks)
     lines = [item["text"] for item in meta_lines]
@@ -735,6 +740,7 @@ def parse_document(
         "fields": fields,
         "engineering_items": engineering_items,
         "regions": regions,
+        "region_meta": region_report["meta"],
         "tolerance_pairs": tolerance_report,
         "issues": [],
         "completeness": {},
@@ -750,10 +756,24 @@ def parse_document(
     return result
 
 
-def extract_structured(blocks: Iterable[Any], filename: str = "") -> dict[str, Any]:
-    """兼容入口；新代码请使用 parse_document。"""
+def extract_structured(
+    blocks: Iterable[Any],
+    filename: str = "",
+    image_meta: dict[str, Any] | None = None,
+    coordinate_space: str = ORIGINAL_PIXELS,
+) -> dict[str, Any]:
+    """兼容入口；新代码请使用 parse_document。
 
-    return parse_document(blocks, filename=filename)
+    兼容旧签名，但**必须**把上传图真实宽高通过 image_meta 传进来：
+    区域划分的右下角标题栏先验依赖原图比例，缺了只能退化。
+    """
+
+    return parse_document(
+        blocks,
+        filename=filename,
+        image_meta=image_meta,
+        coordinate_space=coordinate_space,
+    )
 
 
 def build_blocks(lines: Iterable[str]) -> list[dict[str, Any]]:
