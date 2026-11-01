@@ -26,6 +26,7 @@ const context = {
   REQUIRED_FIELDS: ["title", "part_numbers", "dimensions", "materials", "remarks"],
   renderFieldList() {}, renderTable() {}, mountEvidence() {},
   normalizeQuad: require(path.join(root, "static/js/evidence.js")).DrawMindEvidence.normalizeQuad,
+  toQuad: require(path.join(root, "static/js/evidence.js")).DrawMindEvidence.toQuad,
 };
 for (const name of ["qualityBar", "qualityScore", "resultFileName", "resultTitle",
   "metricProvider", "metricMode", "metricBlocks", "metricConfidence", "metricFields",
@@ -34,13 +35,15 @@ for (const name of ["qualityBar", "qualityScore", "resultFileName", "resultTitle
 }
 vm.createContext(context);
 vm.runInContext([
+  // 展示名映射直接读取生产源码，避免夹具与页面口径分叉。
+  source.match(/^  const PROVIDER_TEXT = .*$/m)[0],
   ...["emptyValue", "completenessOf", "describeProvider", "providerOf", "renderResultMode",
     "rectPolygon", "adaptDocument", "completenessOfDocument", "renderResult"]
     .map((name) => functionSource(source, name)),
-  functionSource(evidence, "toQuad"),
   "renderResult(payload);",
 ].join("\n"), context);
-assert.equal(context.metricProvider.textContent, input.payload.provider);
+assert.equal(context.metricProvider.textContent,
+  vm.runInContext("PROVIDER_TEXT[payload.provider] || payload.provider", context));
 assert.equal(context.metricMode.textContent, input.mode === "live" ? "真实识别" : "演示样例");
 assert.equal(elements["result-mode-banner"].dataset.mode, input.mode);
 input.quads.forEach((expected, index) => {
@@ -48,3 +51,4 @@ input.quads.forEach((expected, index) => {
   assert.equal(context.rectPolygon(block).length, expected, "矩形回退：" + index);
   assert.equal(context.toQuad(block).length, expected, "证据绘制：" + index);
 });
+
