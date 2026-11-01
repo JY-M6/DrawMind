@@ -10,12 +10,18 @@
     payload: null,
     sampleId: "",
     document: null,
+    review: { field: null },
+    snapshot: null,
+    region: { value: null },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
 
   let processToken = 0;
   let toastTimer = null;
   let requestSeq = 0;            // 每次提交递增，用于丢弃过期回写
+  let documentSeq = 0;           // 每次渲染新结果 +1，用于丢弃过期保存回写
+  let reviewRequestSeq = 0;      // 每次复核保存 +1，用于丢弃同任务并发旧响应
+  let regionRequestSeq = 0;      // 每次区域提交 +1
   let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
 
   const form = document.getElementById("recognize-form");
@@ -54,6 +60,20 @@
   const fieldCount = document.getElementById("field-count");
   const evidenceCount = document.getElementById("evidence-count");
   const resultStatus = document.getElementById("result-status");
+  const reviewBlock = document.getElementById("review-block");
+  const reviewState = document.getElementById("review-state");
+  const reviewValue = document.getElementById("review-value");
+  const reviewMessage = document.getElementById("review-message");
+  const reviewReload = document.getElementById("review-reload");
+  const reviewConfirm = document.getElementById("review-confirm");
+  const reviewSave = document.getElementById("review-save");
+  const reviewNa = document.getElementById("review-na");
+  const reviewCancel = document.getElementById("review-cancel");
+  const regionBar = document.getElementById("region-bar");
+  const regionInfo = document.getElementById("region-info");
+  const regionSubmit = document.getElementById("region-submit");
+  const regionClear = document.getElementById("region-clear");
+  const regionMessage = document.getElementById("region-message");
   const resultTableBody = document.getElementById("result-table-body");
   const evidenceViewport = document.getElementById("evidence-viewport");
   const evidenceStage = document.getElementById("evidence-stage");
@@ -73,7 +93,16 @@
   const toast = document.getElementById("toast");
 
   const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
-  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注（非 OCR）", none: "不可用", loading: "准备中" };
+  const PROVIDER_TEXT = { demo: "内置样例", "huaweicloud-ocr": "华为云 OCR" };
+  // 字段类型的中文名兜底：避免在页面上直接显示英文枚举
+  const FIELD_LABELS = {
+    drawing_number: "图号", part_number: "零件号", title: "名称", material: "材料", scale: "比例",
+    linear_dimension: "线性尺寸", linear: "线性尺寸", diameter: "直径", radius: "半径", angle: "角度",
+    thread: "螺纹", roughness: "表面粗糙度", tolerance: "公差", fit_code: "配合代号",
+    chamfer: "倒角", technical_requirement: "技术要求",
+  };
+  const labelOf = (field) => field.type_label || FIELD_LABELS[field.type] || field.type;
+  const SOURCE_TEXT = { ocr: "OCR 输出", annotation: "示例标注", none: "不可用", loading: "准备中" };
 
   const CARD_META = {
     "标题": ["题", "#246bfd", "#edf3ff"],
@@ -156,7 +185,7 @@
       if (demoText) demoText.value = sample.text || demoText.value;
       showFile(file, sample.id);
       setMessage(`已加载：${sample.name}`, false);
-      showToast("示例图纸已加载，可以直接开始识别");
+      showToast("示例已加载");
     } catch (error) {
       setMessage(error.message || "示例加载失败。");
     }
@@ -172,8 +201,7 @@
       processStrip.querySelector(`[data-process="${stage}"]`).classList.add("waiting");
     });
     if (processNote) {
-      processNote.textContent =
-        "已提交到服务端，等待同步识别返回；本指示只表示请求进行中，不表示云端已完成的内部阶段。";
+      processNote.textContent = "正在识别，请稍候…";
     }
     progressItems.forEach((item) => item.classList.remove("active"));
     progressItems[0].classList.add("active");
@@ -187,7 +215,7 @@
       item.classList.add("done");
     });
     progressItems.forEach((item) => item.classList.add("active"));
-    if (processNote) processNote.textContent = "服务端已返回结果。";
+    if (processNote) processNote.textContent = "识别完成。";
   }
 
   function setLoading(loading) {
@@ -220,13 +248,13 @@
       return {
         demo: true,
         label: "演示样例（预置文本）",
-        detail: "本次结果来自内置演示文本，不是真实识别结果，不能作为识别效果或准确率证据。",
+        detail: "使用内置样例文本。",
       };
     }
     return {
       demo: false,
       label: "真实识别",
-      detail: `服务端返回 provider=${name}；请同时核对调用时间与输入摘要。`,
+      detail: "结果来自华为云 OCR。",
     };
   }
 
@@ -265,7 +293,7 @@
 
       const name = document.createElement("span");
       name.className = "field-row-name";
-      name.textContent = field.type_label || field.type || field.field_id;
+      name.textContent = labelOf(field) || field.field_id;
 
       const value = document.createElement("span");
       value.className = "field-row-value";
@@ -276,12 +304,13 @@
       status.className = "field-row-status";
       status.dataset.status = field.review_status || "unreviewed";
       status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
-      status.title = (field.source_block_ids || []).length
-        ? "来源块：" + field.source_block_ids.join("、")
-        : "没有 source_block_ids";
+      status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
 
       item.append(dot, name, value, status);
-      item.addEventListener("click", () => linkFieldEvidence(field));
+      item.addEventListener("click", () => {
+        linkFieldEvidence(field);
+        openReview(field);
+      });
       fieldList.appendChild(item);
     });
   }
@@ -293,7 +322,7 @@
       const name = document.createElement("td");
       const value = document.createElement("td");
       const status = document.createElement("td");
-      name.textContent = field.type_label || field.type || field.field_id;
+      name.textContent = labelOf(field) || field.field_id;
       value.className = "value-cell";
       value.textContent = emptyValue(field.value) ? "未识别" : String(field.value);
       status.className = "status-cell";
@@ -345,6 +374,7 @@
   function toEvidenceItem(block) {
     return {
       block_id: block.block_id || "",
+      region_id: block.region_id || "",
       text: block.text || block.text_raw || "",
       polygon: block.polygon,
       left: block.left,
@@ -416,13 +446,22 @@
     });
   }
 
+  function regionName(id) {
+    if (!id) return "";
+    var regions = (state.document && state.document.regions) || [];
+    for (var i = 0; i < regions.length; i++) {
+      if (regions[i].region_id === id) return regions[i].name || regions[i].region_id;
+    }
+    return id;
+  }
+
   function renderInspector(index) {
     const item = state.evidence.items[index];
     evidenceInspector.replaceChildren();
     if (!item) {
       const hint = document.createElement("p");
       hint.className = "evidence-inspector-empty";
-      hint.textContent = "未选中文字块。点击右侧方框或下方列表可查看原文、坐标与置信度。";
+      hint.textContent = "未选中文字块。点击画布上的方框或下方列表可查看原文与坐标。";
       evidenceInspector.appendChild(hint);
       return;
     }
@@ -432,9 +471,10 @@
     const rows = [
       ["原文", item.text],
       ["置信度", window.DrawMindEvidence.formatConfidence(item.confidence)],
+      ["区域", regionName(item.region_id) || "—"],
       ["原图像素", "x " + Math.round(Math.min(...xs)) + "–" + Math.round(Math.max(...xs)) +
                    "　y " + Math.round(Math.min(...ys)) + "–" + Math.round(Math.max(...ys))],
-      ["坐标来源", state.evidence.sourceLabel],
+      ["原图坐标", state.evidence.sourceLabel],
     ];
     const list = document.createElement("dl");
     list.className = "evidence-facts";
@@ -469,20 +509,21 @@
     const viewer = state.evidence.viewer;
     if (!viewer || !field || !state.evidence.items.length) return;
     const ids = Array.isArray(field.source_block_ids) ? field.source_block_ids.filter(Boolean) : [];
+    // 只有真实 OCR 坐标才与 source_block_ids 同源；
+    // 示例标注（annotation）是另一套块，不能按 ID 硬查。
+    const idsUsable = ids.length > 0 && state.evidence.sourceKind === "ocr";
 
-    if (ids.length) {
+    if (idsUsable) {
       const indexes = ids
         .map((id) => state.evidence.indexById[id])
         .filter((index) => typeof index === "number");
       if (!indexes.length) {
-        setEvidenceNote("字段声明的来源 ID 在当前证据中不存在：" + ids.join("、") +
-                        "；不按原文猜测，请人工核对。");
+        setEvidenceNote("该字段暂未关联到原文位置，请人工核对。");
         return;
       }
       selectEvidence(indexes[0]);
       viewer.setHighlights(indexes, "hint");
-      setEvidenceNote("按 source_block_ids 精确关联到 " + indexes.length +
-                      " 个文字块（" + ids.join("、") + "）。");
+      setEvidenceNote("已定位到 " + indexes.length + " 处原文。");
       return;
     }
 
@@ -490,15 +531,267 @@
     const value = field.raw_text || field.value || "";
     const hits = matchEvidence(value);
     if (!hits.length) {
-      setEvidenceNote("该字段没有 source_block_ids，且未在证据中找到与「" + value +
-                      "」相同的原文，需人工核对。");
+      setEvidenceNote("未找到与该字段对应的原文，请人工核对。");
       return;
     }
     selectEvidence(hits[0]);
     viewer.setHighlights(hits, "hint");
-    setEvidenceNote("该字段尚无 source_block_ids，按原文匹配到 " + hits.length +
-                    " 处候选（临时关联，不作精确来源）。");
+    setEvidenceNote("已按原文匹配到 " + hits.length + " 处候选位置。");
   }
+
+  /* ------------------------------------------------------------ 人工复核 */
+  function refreshMetrics(doc) {
+    if (!doc) return;
+    const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(doc.result || {});
+    const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
+    if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
+    if (qualityScore) qualityScore.textContent = percent === null ? "不适用" : percent + "%";
+    if (metricFields) metricFields.textContent = completeness.recognized + "/" + completeness.total;
+    if (resultStatus) {
+      resultStatus.textContent = "已返回结果 · 完整度 " + completeness.recognized + "/" + completeness.total;
+    }
+  }
+
+  /* 完整快照是所有当前结果的唯一来源；原图 snapshot 与证据 URL 保持不动。 */
+  function syncDocumentView(payload) {
+    const result = payload.result || {};
+    const doc = adaptDocument(payload);
+    state.payload = payload;
+    state.document = doc;
+    state.jobId = payload.job_id || state.jobId || "";
+    documentSeq += 1;
+    renderResultMode(payload, state.snapshot);
+    refreshMetrics(doc);
+
+    const provider = String(doc.task.provider || "");
+    const demo = !provider || provider === "demo";
+    const mode = doc.task.mode || (demo ? "demo" : "live");
+    const confidences = doc.blocks
+      .map((block) => block.confidence)
+      .filter((value) => typeof value === "number");
+    const averageConfidence = confidences.length
+      ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length
+      : null;
+
+    resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
+    resultTitle.textContent = result.title || "未命名图纸";
+    metricProvider.textContent = PROVIDER_TEXT[provider] || provider || "未返回";
+    metricMode.textContent = MODE_TEXT[mode] || mode;
+    metricBlocks.textContent = doc.blocks.length;
+    metricConfidence.textContent = averageConfidence === null
+      ? "未提供"
+      : `${(averageConfidence * 100).toFixed(1)}%`;
+    renderFieldList(doc.fields);
+    renderTable(doc.fields);
+    rawText.textContent = result.raw_text || "未返回 OCR 文本";
+    jsonText.textContent = JSON.stringify(payload, null, 2);
+    emptyState.classList.add("hidden");
+    resultContent.classList.remove("hidden");
+    copyButton.disabled = false;
+    exportButton.disabled = false;
+    return doc;
+  }
+
+  function applySnapshot(data) {
+    if (!data || typeof data !== "object") return null;
+    return syncDocumentView(data);
+  }
+
+  async function reloadTask() {
+    const doc = state.document;
+    if (!doc) return;
+    const taskId = (doc.task && doc.task.task_id) || state.jobId;
+    if (!taskId) return;
+    const docSeq = documentSeq;
+    const stale = function () { return state.document !== doc || documentSeq !== docSeq; };
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId));
+      const data = await response.json().catch(function () { return {}; });
+      if (stale()) return;
+      if (!response.ok) { setReviewMessage("重新加载失败。", "error"); return; }
+      const updatedDoc = applySnapshot(data);
+      if (!updatedDoc) { setReviewMessage("重新加载失败。", "error"); return; }
+      const current = state.review.field
+        ? updatedDoc.fields.filter(function (f) { return f.field_id === state.review.field.field_id; })[0]
+        : null;
+      if (current) openReview(current);
+      if (reviewReload) reviewReload.hidden = true;
+      setReviewMessage("已加载最新版本 v" + (updatedDoc.task.result_version || "?"), "ok");
+    } catch (error) {
+      if (stale()) return;
+      setReviewMessage("重新加载失败，请稍后重试。", "error");
+    }
+  }
+
+  function setReviewMessage(text, kind) {
+    if (!reviewMessage) return;
+    reviewMessage.textContent = text || "";
+    reviewMessage.className = "review-message" + (kind ? " is-" + kind : "");
+  }
+
+  function missingTargetMessage(data, action) {
+    const code = data && data.error_code;
+    if (code === "FIELD_NOT_FOUND") return "该字段已不存在，请重新加载后再复核。";
+    if (code === "TASK_NOT_FOUND") return "该任务已不存在，请重新识别图纸。";
+    return action + "未保存，请确认服务状态后重试。";
+  }
+
+  function openReview(field) {
+    if (!reviewBlock || !field) return;
+    state.review.field = field;
+    reviewBlock.hidden = false;
+    if (reviewReload) reviewReload.hidden = true;
+    reviewValue.value = emptyValue(field.value) ? "" : String(field.value);
+    reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+    reviewState.setAttribute("data-status", field.review_status || "unreviewed");
+    setReviewMessage("");
+  }
+
+  function closeReview() {
+    state.review.field = null;
+    if (reviewBlock) reviewBlock.hidden = true;
+    setReviewMessage("");
+  }
+
+  async function patchField(patch) {
+    const field = state.review.field;
+    if (!field) return;
+    const doc = state.document;
+    const task = (doc && doc.task) || {};
+    const taskId = task.task_id || state.jobId || "";
+    if (!taskId) { setReviewMessage("缺少任务编号，无法保存。", "error"); return; }
+
+    const docSeq = documentSeq;
+    const reqSeq = ++reviewRequestSeq;
+    const version = typeof task.result_version === "number" ? task.result_version : 1;
+    const body = Object.assign({ result_version: version, field_id: field.field_id, reason: "人工复核" }, patch);
+    // 过期判定：任务已切换、文档已重渲染，或已有更新的保存请求
+    const stale = function () {
+      return state.document !== doc || documentSeq !== docSeq ||
+             reqSeq !== reviewRequestSeq || state.review.field !== field;
+    };
+
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(function () { return {}; });
+      if (stale()) return;
+      if (response.status === 409) {
+        setReviewMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
+                         "），请重新加载后再提交。", "error");
+        if (reviewReload) reviewReload.hidden = false;
+        return;
+      }
+      if (response.status === 404) {
+        setReviewMessage(missingTargetMessage(data, "复核"), "error");
+        return;
+      }
+      if (!response.ok) throw new Error(data.message || data.error || "保存失败");
+      const updatedDoc = applySnapshot(data);
+      if (!updatedDoc) throw new Error("保存结果为空，请重新加载后再提交。");
+      const updated = updatedDoc.fields.filter(function (f) { return f.field_id === field.field_id; })[0];
+      openReview(updated || field);
+      setReviewMessage("修订已保存（版本 " + (updatedDoc.task.result_version || version) + "）。", "ok");
+    } catch (error) {
+      if (stale()) return;
+      setReviewMessage(error.message || "保存失败，请稍后重试。", "error");
+    }
+  }
+
+
+  if (reviewConfirm) reviewConfirm.addEventListener("click", function () { patchField({ review_status: "confirmed" }); });
+  if (reviewSave) reviewSave.addEventListener("click", function () {
+    patchField({ value: reviewValue.value, value_origin: "manual", review_status: "confirmed" });
+  });
+  if (reviewNa) reviewNa.addEventListener("click", function () {
+    patchField({ review_status: "not_applicable", value_origin: "manual" });
+  });
+  if (reviewCancel) reviewCancel.addEventListener("click", closeReview);
+  if (reviewReload) reviewReload.addEventListener("click", reloadTask);
+
+  /* -------------------------------------------------------- 手工框选区域 */
+  function setRegionMessage(text, kind) {
+    if (!regionMessage) return;
+    regionMessage.textContent = text || "";
+    regionMessage.className = "region-message" + (kind ? " is-" + kind : "");
+  }
+
+  function clearRegion() {
+    state.region.value = null;
+    if (state.evidence.viewer) {
+      state.evidence.viewer.setRegionMode(false);
+      state.evidence.viewer.clearRegion();
+    }
+    const button = document.querySelector('[data-ev="region"]');
+    if (button) button.setAttribute("aria-pressed", "false");
+    if (regionBar) regionBar.hidden = true;
+    setRegionMessage("");
+  }
+
+  async function submitRegion() {
+    const region = state.region.value;
+    if (!region) return;
+    const doc = state.document;
+    const task = (doc && doc.task) || {};
+    const taskId = task.task_id || state.jobId || "";
+    if (!taskId) { setRegionMessage("缺少任务编号，无法提交。", "error"); return; }
+    const docSeq = documentSeq;
+    if (!region.task_id || region.task_id !== taskId || region.document_seq !== docSeq) {
+      clearRegion();
+      setRegionMessage("该框选属于上一张图纸，请重新框选。", "error");
+      return;
+    }
+    const reqSeq = ++regionRequestSeq;
+    const version = typeof task.result_version === "number" ? task.result_version : 1;
+    const stale = function () {
+      return state.document !== doc || documentSeq !== docSeq || reqSeq !== regionRequestSeq;
+    };
+    const body = {
+      result_version: version,
+      manual_region: {
+        polygon: region.polygon,
+        image_width: region.image_width,
+        image_height: region.image_height,
+        note: "原图像素坐标，左上为原点",
+      },
+      reason: "人工指定区域，待算法再解析",
+    };
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(function () { return {}; });
+      if (stale()) return;
+      if (response.status === 409) {
+        setRegionMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
+                         "），请重新加载后再提交。", "error");
+        return;
+      }
+      if (response.status === 404) {
+        setRegionMessage(missingTargetMessage(data, "框选"), "error");
+        return;
+      }
+      if (!response.ok) throw new Error(data.message || data.error || "提交失败");
+      const updatedDoc = applySnapshot(data);
+      if (!updatedDoc) throw new Error("保存结果为空，请重新加载后再提交。");
+      state.region.value = Object.assign({}, region, {
+        task_id: updatedDoc.task.task_id,
+        document_seq: documentSeq,
+      });
+      setRegionMessage("区域已保存（v" + (updatedDoc.task.result_version || version) + "），本次仅记录，尚未重新解析。", "ok");
+    } catch (error) {
+      if (stale()) return;
+      setRegionMessage(error.message || "提交失败，请稍后重试。", "error");
+    }
+  }
+
+  if (regionSubmit) regionSubmit.addEventListener("click", submitRegion);
+  if (regionClear) regionClear.addEventListener("click", clearRegion);
 
   function rectPolygon(block) {
     const left = Number(block.left) || 0;
@@ -516,7 +809,11 @@
     const result = payload.result || {};
     const provider = providerOf(payload);
     const demo = !provider || provider === "demo";
-    const isContract = Array.isArray(payload.fields);
+    // 兼容两种契约形态：顶层 fields（契约样例）与 result.fields（当前 /api/recognize 实际返回）。
+    const contractDoc = Array.isArray(payload.fields)
+      ? payload
+      : (Array.isArray(result.fields) ? result : null);
+    const isContract = !!contractDoc;
 
     const blocks = (Array.isArray(payload.blocks) ? payload.blocks : []).map((block, index) => ({
       block_id: block.block_id || ("b" + String(index + 1).padStart(3, "0")),
@@ -528,22 +825,86 @@
       region_id: block.region_id,
     }));
 
+    // 只有找不到同名真实 block_id 时，才把 block-N 当数组索引兜底；
+    // 否则会把恰好叫 block-0 的真实 ID 换成别的块，导致证据错指。
+    const knownBlockIds = new Set(blocks.map((block) => block.block_id));
+    const toBlockId = (id) => {
+      const raw = String(id || "");
+      if (!raw) return raw;
+      if (knownBlockIds.has(raw)) return raw;
+      const legacy = /^block-(\d+)$/.exec(raw);
+      const legacyIndex = legacy ? Number(legacy[1]) : -1;
+      return legacyIndex >= 0 && blocks[legacyIndex] ? blocks[legacyIndex].block_id : raw;
+    };
+
     let fields;
     if (isContract) {
-      fields = payload.fields.map((field, index) => ({
+      fields = contractDoc.fields.map((field, index) => ({
         field_id: field.field_id || ("F" + String(index + 1).padStart(2, "0")),
         type: field.type || "unknown",
-        type_label: field.type_label || field.type || "字段",
+        type_label: field.type_label || "",   // 空则由 labelOf 映射成中文，避免显示英文枚举
         raw_text: field.raw_text || "",
         value: field.value === undefined ? null : field.value,
         unit: field.unit === undefined ? null : field.unit,
-        source_block_ids: Array.isArray(field.source_block_ids) ? field.source_block_ids.slice() : [],
+        source_block_ids: (Array.isArray(field.source_block_ids) ? field.source_block_ids : []).map(toBlockId),
         ocr_confidence: field.ocr_confidence === undefined ? null : field.ocr_confidence,
         review_status: field.review_status || "unreviewed",
         value_origin: field.value_origin || "ocr",
         unit_source: field.unit_source || "unknown",
         evidence_type: field.evidence_type || "ocr_block",
       }));
+
+      // 工程条目：fields 只含标题栏基础字段，尺寸/公差/螺纹等在这里，
+      // 前端必须一起消费，否则启用 fields 后旧 rows 的工程信息会丢失。
+      const engineeringItems = Array.isArray(contractDoc.engineering_items)
+        ? contractDoc.engineering_items
+        : [];
+      engineeringItems.forEach((item, index) => {
+        fields.push({
+          field_id: item.item_id || ("E" + String(index + 1).padStart(2, "0")),
+          type: item.type || "unknown",
+          type_label: item.type_label || "",
+          raw_text: item.raw_text || "",
+          value: emptyValue(item.raw_text)
+            ? (item.value === null ? null : item.value)
+            : item.raw_text,
+          unit: item.unit === undefined ? null : item.unit,
+          source_block_ids: (Array.isArray(item.source_block_ids) ? item.source_block_ids : []).map(toBlockId),
+          ocr_confidence: item.ocr_confidence === undefined ? null : item.ocr_confidence,
+          review_status: item.review_status || "unreviewed",
+          value_origin: item.value_origin || "ocr",
+          unit_source: "unknown",
+          evidence_type: "ocr_block",
+        });
+      });
+
+      // 旧键里的备注、数量、表面处理不在 B 的 fields 内，作为补充字段保留，
+      // 避免切换契约后结构化表少项。
+      [
+        ["remarks", "备注/技术要求", result.remarks],
+        ["quantity", "数量", result.quantity],
+        ["surface_treatment", "表面处理", result.surface_treatment],
+      ].forEach(([key, label, raw]) => {
+        const text = Array.isArray(raw)
+          ? raw.filter((value) => !emptyValue(value)).join("；")
+          : raw;
+        if (emptyValue(text)) return;
+        if (fields.some((field) => field.type === key)) return;
+        fields.push({
+          field_id: "L" + key,
+          type: key,
+          type_label: label,
+          raw_text: String(text),
+          value: String(text),
+          unit: null,
+          source_block_ids: [],
+          ocr_confidence: null,
+          review_status: "unreviewed",
+          value_origin: "ocr",
+          unit_source: "unknown",
+          evidence_type: "unresolved",
+        });
+      });
     } else {
       const rows = Array.isArray(result.rows) ? result.rows : [];
       fields = rows.map((row, index) => ({
@@ -565,17 +926,22 @@
     return {
       isContract,
       task: payload.task || {
-        task_id: payload.job_id || "",
+        task_id: payload.job_id || result.job_id || "",
         provider,
         mode: payload.mode || (demo ? "demo" : "live"),
-        schema_version: "legacy",
-        rule_version: "legacy",
-        result_version: 1,
+        schema_version: result.schema_version || "legacy",
+        rule_version: result.rule_version || "legacy",
+        result_version: result.result_version || 1,
       },
       blocks,
       fields,
-      issues: Array.isArray(payload.issues) ? payload.issues : [],
-      completeness: payload.completeness || null,
+      regions: Array.isArray(payload.regions)
+        ? payload.regions
+        : (Array.isArray(result.regions) ? result.regions : []),
+      issues: Array.isArray(payload.issues)
+        ? payload.issues
+        : (Array.isArray(result.issues) ? result.issues : []),
+      completeness: payload.completeness || result.completeness || null,
       result,
     };
   }
@@ -593,10 +959,13 @@
     return { recognized, total, ratio: total ? recognized / total : null };
   }
 
+  // 首次识别保持固定消费夹具所需的最小函数边界；保存与重载统一走 syncDocumentView。
   function renderResult(payload, snapshot) {
     const result = payload.result || {};
     const doc = adaptDocument(payload);
     state.document = doc;
+    state.snapshot = snapshot;
+    if (typeof documentSeq === "number") documentSeq += 1;
     const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
     const provider = String(doc.task.provider || "");
     const demo = !provider || provider === "demo";
@@ -614,7 +983,7 @@
     qualityScore.textContent = percent === null ? "不适用" : percent + "%";
     resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
-    metricProvider.textContent = provider || "未返回";
+    metricProvider.textContent = PROVIDER_TEXT[provider] || provider || "未返回";
     metricMode.textContent = MODE_TEXT[mode] || mode;
     metricBlocks.textContent = doc.blocks.length;
     metricConfidence.textContent = averageConfidence === null
@@ -630,7 +999,6 @@
     mountEvidence(payload, snapshot, doc);
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
-
     emptyState.classList.add("hidden");
     resultContent.classList.remove("hidden");
     copyButton.disabled = false;
@@ -702,11 +1070,11 @@
     hint.className = "evidence-inspector-empty";
     hint.textContent = "正在准备证据…";
     evidenceInspector.appendChild(hint);
-    setEvidenceSource("loading", "坐标来源：准备中");
+    setEvidenceSource("loading", "原图坐标 · 准备中");
     if (metricEvidence) metricEvidence.textContent = "准备中";
     if (metricImage) metricImage.textContent = "—";
     setEvidenceNote("");
-    showEvidenceStatus("正在解码原图并准备证据…");
+    showEvidenceStatus("正在加载原图…");
   }
 
   /* 图、框、列表、来源、指标在同一段同步代码里一次性发布，中间不插入 await。 */
@@ -740,11 +1108,11 @@
     evidenceList.appendChild(empty);
     if (evidenceCount) evidenceCount.textContent = "0";
     renderInspector(-1);
-    setEvidenceSource("none", "坐标来源：不可用");
+    setEvidenceSource("none", "原图坐标 · 不可用");
     if (metricEvidence) metricEvidence.textContent = "不可用";
     if (metricImage) metricImage.textContent = "解码失败";
-    setEvidenceNote("原图未能解码（文件损坏或格式不支持），本面板不绘制证据框，避免把框画到错误的位置。");
-    showEvidenceStatus("原图解码失败");
+    setEvidenceNote("原图无法解码，请更换图片。");
+    showEvidenceStatus("原图加载失败");
   }
 
   async function mountEvidence(payload, snapshot, doc) {
@@ -768,7 +1136,7 @@
     if (!isDemo) {
       const blocks = doc && Array.isArray(doc.blocks) ? doc.blocks : [];
       publishEvidence(snapshot, measured, blocks.map(toEvidenceItem),
-                      "ocr", "坐标来源：OCR 输出（provider=" + provider + "）", "");
+                      "ocr", "原图坐标 · OCR", "");
       return;
     }
 
@@ -782,8 +1150,7 @@
         const scaleX = doc.image_width ? measured.width / doc.image_width : 1;
         const scaleY = doc.image_height ? measured.height / doc.image_height : 1;
         publishEvidence(snapshot, measured, toEvidenceItems(blocks, scaleX, scaleY),
-                        "annotation", "坐标来源：示例图纸自带标注（非 OCR 输出）",
-                        "演示提供方的坐标是占位值、与本图文字不对应，本面板改用示例图纸自带标注，仅用于演示与联调；接入真实 OCR 后自动切换为 OCR 坐标。");
+                        "annotation", "原图坐标 · 示例标注", "");
         return;
       } catch (error) {
         if (snapshot.id !== requestSeq) return;
@@ -791,8 +1158,8 @@
     }
 
     // 有图但没有可用坐标：仍然发布图片，只是不画框并写明原因。
-    publishEvidence(snapshot, measured, [], "none", "坐标来源：不可用",
-                    "当前提供方没有返回与本图对应的坐标，本面板不绘制证据框，接入真实 OCR 后自动显示。");
+    publishEvidence(snapshot, measured, [], "none", "原图坐标 · 不可用",
+                    "暂未取得文字位置信息。");
   }
 
 
@@ -808,6 +1175,19 @@
         li.classList.toggle("is-active", li.dataset.index === String(index));
       });
     },
+    onRegion: (region) => {
+      const taskId = (state.document && state.document.task && state.document.task.task_id) || state.jobId || "";
+      state.region.value = Object.assign({}, region, {
+        task_id: taskId,
+        document_seq: documentSeq,
+      });
+      if (regionBar) {
+        regionBar.hidden = false;
+        regionInfo.textContent = "已框选 " + region.region.x0 + "," + region.region.y0 +
+          " → " + region.region.x1 + "," + region.region.y1 + "（原图像素）";
+        setRegionMessage("");
+      }
+    },
     onViewChange: (view) => {
       const ratio = Math.round((view.ratio || 1) * 100);
       evidenceZoom.textContent = "缩放 " + ratio + "%　原图 " + view.imageWidth + "×" + view.imageHeight;
@@ -822,6 +1202,12 @@
       else if (action === "out") viewer.zoomBy(1 / 1.25);
       else if (action === "fit") viewer.fit();
       else if (action === "one") viewer.setZoomRatio(1 / (viewer.getView().fit || 1));
+      else if (action === "region") {
+        const on = button.getAttribute("aria-pressed") !== "true";
+        button.setAttribute("aria-pressed", String(on));
+        viewer.setRegionMode(on);
+        if (!on) clearRegion();
+      }
     });
   });
 
@@ -863,7 +1249,7 @@
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!state.file) {
-      setMessage("请先上传图片，或点击上方示例图纸。");
+      setMessage("请先选择一张图纸。");
       showToast("还没有选择图纸");
       return;
     }
@@ -891,6 +1277,8 @@
       if (!response.ok) throw new Error(payload.error || "识别失败，请检查服务配置。");
       if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
       completeProcessAnimation();
+      closeReview();
+      clearRegion();
       renderResult(payload, snapshot);
       setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
       showToast("识别完成");
@@ -916,18 +1304,30 @@
     });
   });
 
+  function documentCopyText() {
+    const doc = state.document;
+    if (!doc) return "";
+    const result = (state.payload && state.payload.result) || {};
+    const titleField = doc.fields.find(function (field) { return field.type === "title"; });
+    const title = result.title || (titleField && titleField.value) || "未命名图纸";
+    const lines = [
+      "文件：" + (result.file_name || doc.task.task_id || "-"),
+      "标题：" + title,
+      "版本：v" + (doc.task.result_version || "?"),
+    ];
+    const seen = new Set(["title"]);
+    doc.fields.forEach(function (field) {
+      if (seen.has(field.type)) return;
+      seen.add(field.type);
+      lines.push((labelOf(field) || field.field_id) + "：" +
+                 (emptyValue(field.value) ? "-" : String(field.value)));
+    });
+    return lines.join("\n");
+  }
+
   copyButton.addEventListener("click", async () => {
     if (!state.payload) return;
-    const result = state.payload.result || {};
-    const lines = [
-      `文件：${result.file_name || "-"}`,
-      `标题：${result.title || "-"}`,
-      `零件号：${(result.part_numbers || []).join("；") || "-"}`,
-      `尺寸：${(result.dimensions || []).join("；") || "-"}`,
-      `材料：${(result.materials || []).join("；") || "-"}`,
-      `备注：${(result.remarks || []).join("；") || "-"}`,
-    ];
-    const copyText = lines.join("\n");
+    const copyText = documentCopyText();
     try {
       await navigator.clipboard.writeText(copyText);
       showToast("结构化结果已复制");
@@ -943,8 +1343,16 @@
   });
 
   exportButton.addEventListener("click", () => {
-    if (!state.jobId) return;
-    window.location.href = `/api/export/${encodeURIComponent(state.jobId)}`;
+    const doc = state.document;
+    const taskId = (doc && doc.task && doc.task.task_id) || state.jobId;
+    if (!taskId) return;
+    const version = doc && doc.task ? doc.task.result_version : null;
+    if (!Number.isInteger(version) || version < 1) {
+      showToast("缺少结果版本，请重新识别后导出。");
+      return;
+    }
+    const query = "?result_version=" + encodeURIComponent(version);
+    window.location.href = "/api/export/" + encodeURIComponent(taskId) + query;
   });
 })();
 

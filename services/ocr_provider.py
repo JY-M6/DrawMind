@@ -232,14 +232,6 @@ def _find_words_results(value: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _as_float(value: Any, default: float = 0.0) -> float:
-    try:
-        number = float(value)
-        return number if math.isfinite(number) else default
-    except (TypeError, ValueError):
-        return default
-
-
 def _as_confidence(value: Any) -> float | None:
     if value is None:
         return None
@@ -255,32 +247,24 @@ def _as_confidence(value: Any) -> float | None:
 
 
 def _location_box(location: Any) -> tuple[float, float, float, float]:
-    if isinstance(location, dict):
-        return (
-            _as_float(location.get("left", location.get("x"))),
-            _as_float(location.get("top", location.get("y"))),
-            _as_float(location.get("width")),
-            _as_float(location.get("height")),
-        )
-
-    if not isinstance(location, (list, tuple)) or not location:
-        return 0.0, 0.0, 0.0, 0.0
-
-    if len(location) >= 4 and all(isinstance(item, (int, float)) for item in location[:4]):
-        x1, y1, x2, y2 = (_as_float(item) for item in location[:4])
-        return min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)
-
-    points = [
-        point
-        for point in location
-        if isinstance(point, (list, tuple)) and len(point) >= 2
-    ]
-    if points:
-        xs = [_as_float(point[0]) for point in points]
-        ys = [_as_float(point[1]) for point in points]
-        return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+    # 只兼容明确的矩形输入；四点必须由四点校验器通过后再计算外接矩形。
+    try:
+        if isinstance(location, dict):
+            box = tuple(float(value) for value in (
+                location.get("left", location.get("x", 0)),
+                location.get("top", location.get("y", 0)),
+                location.get("width", 0), location.get("height", 0),
+            ))
+            if all(math.isfinite(value) for value in box) and box[2] > 0 and box[3] > 0:
+                return box
+        elif (isinstance(location, (list, tuple)) and len(location) == 4
+              and all(isinstance(item, (int, float)) for item in location)):
+            x1, y1, x2, y2 = (float(item) for item in location)
+            if all(math.isfinite(value) for value in (x1, y1, x2, y2)):
+                return min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)
+    except (TypeError, ValueError):
+        pass
     return 0.0, 0.0, 0.0, 0.0
-
 
 def _is_quad_location(location: Any) -> bool:
     """区分四点输入与矩形输入。
