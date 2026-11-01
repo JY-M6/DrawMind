@@ -1,5 +1,7 @@
 # 现有API与联调边界
 
+2026年11月1日云输入检查见[T02补充记录](tasks/T02.md)：SDK类模式要求边长15至30000、总像素不超过1.6亿，Base64按本地保守10000000字节上限检查。不合规返回400/CLOUD_IMAGE_INVALID，在保存图片和构建OCR客户端前结束，不创建任务。Demo保持小图兼容，Pillow原有安全保护不放宽。
+
 2026年11月1日[T12同版Excel](tasks/T12.md)：网页下载绑定当前result_version；接口按所选完整快照生成十张工作表，保留原三表，新增任务、字段复核、问题、证据、工程条目、历史与人工区域明细。各表标注任务与版本，缺失置信度不补分。C逐项对照尚待验收。
 
 2026年10月30日T10后端基础见[T10记录](tasks/T10.md)：新增当前/历史任务读取、基础字段复核PATCH及SQLite不可变版本。成功结果同时提供顶层fields/issues/completeness/engineering_items，保留旧result。修订载荷采用C的PR #11格式，草案中的base_result_version/changes不是当前实现。真实浏览器与B/C整体验收仍待完成。

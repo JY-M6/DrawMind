@@ -19,6 +19,9 @@ BROKEN_PNG = base64.b64decode(
 图片缓冲 = io.BytesIO()
 Image.new("RGB", (8, 8), "white").save(图片缓冲, format="PNG")
 SAMPLE_PNG = 图片缓冲.getvalue()
+云图片缓冲 = io.BytesIO()
+Image.new("RGB", (15, 15), "white").save(云图片缓冲, format="PNG")
+CLOUD_PNG = 云图片缓冲.getvalue()
 
 
 @pytest.fixture(autouse=True)
@@ -172,7 +175,7 @@ def test_failed_task_saved_without_sensitive_exception(stage, monkeypatch, caplo
             monkeypatch.setattr(app_module, "extract_structured", 失败)
     client = app.test_client()
     response = client.post(
-        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+        "/api/recognize", data={"file": (io.BytesIO(CLOUD_PNG), "sample.png")}
     )
     assert response.status_code == 502
     payload = response.get_json()
@@ -190,7 +193,7 @@ def test_failed_task_saved_without_sensitive_exception(stage, monkeypatch, caplo
 def test_missing_cloud_config_does_not_fall_back_to_demo(monkeypatch):
     monkeypatch.setitem(app.config, "HUAWEI_MODE", "sdk")
     response = app.test_client().post(
-        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+        "/api/recognize", data={"file": (io.BytesIO(CLOUD_PNG), "sample.png")}
     )
     assert response.status_code == 502
     assert response.get_json()["status"] == "failed"
