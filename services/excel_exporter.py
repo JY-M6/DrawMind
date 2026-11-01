@@ -84,6 +84,9 @@ def export_excel(result: dict[str, Any], output_path: str | Path) -> Path:
 
         for row in current_sheet.iter_rows(min_row=2):
             for cell in row:
+                # OCR及人工文本按原文导出，不让等号开头的内容变成Excel公式。
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
                 cell.border = border
 
