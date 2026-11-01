@@ -43,3 +43,5 @@ jobs:
         run: python -m pytest -q
       - name: 核验本地HTTP与SDK导入
         run: python 基线核验.py
+      - name: 核验主链路HTTP与双会话冲突
+        run: python 主链路核验.py
