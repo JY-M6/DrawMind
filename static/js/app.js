@@ -710,7 +710,12 @@
 
   function clearRegion() {
     state.region.value = null;
-    if (state.evidence.viewer) state.evidence.viewer.clearRegion();
+    if (state.evidence.viewer) {
+      state.evidence.viewer.setRegionMode(false);
+      state.evidence.viewer.clearRegion();
+    }
+    const button = document.querySelector('[data-ev="region"]');
+    if (button) button.setAttribute("aria-pressed", "false");
     if (regionBar) regionBar.hidden = true;
     setRegionMessage("");
   }
@@ -723,6 +728,11 @@
     const taskId = task.task_id || state.jobId || "";
     if (!taskId) { setRegionMessage("缺少任务编号，无法提交。", "error"); return; }
     const docSeq = documentSeq;
+    if (!region.task_id || region.task_id !== taskId || region.document_seq !== docSeq) {
+      clearRegion();
+      setRegionMessage("该框选属于上一张图纸，请重新框选。", "error");
+      return;
+    }
     const reqSeq = ++regionRequestSeq;
     const version = typeof task.result_version === "number" ? task.result_version : 1;
     const stale = function () {
@@ -758,6 +768,10 @@
       if (!response.ok) throw new Error(data.message || data.error || "提交失败");
       const updatedDoc = applySnapshot(data);
       if (!updatedDoc) throw new Error("保存结果为空，请重新加载后再提交。");
+      state.region.value = Object.assign({}, region, {
+        task_id: updatedDoc.task.task_id,
+        document_seq: documentSeq,
+      });
       setRegionMessage("区域已保存（v" + (updatedDoc.task.result_version || version) + "），本次仅记录，尚未重新解析。", "ok");
     } catch (error) {
       if (stale()) return;
@@ -766,12 +780,7 @@
   }
 
   if (regionSubmit) regionSubmit.addEventListener("click", submitRegion);
-  if (regionClear) regionClear.addEventListener("click", function () {
-    if (state.evidence.viewer) state.evidence.viewer.setRegionMode(false);
-    const btn = document.querySelector('[data-ev="region"]');
-    if (btn) btn.setAttribute("aria-pressed", "false");
-    clearRegion();
-  });
+  if (regionClear) regionClear.addEventListener("click", clearRegion);
 
   function rectPolygon(block) {
     const left = Number(block.left) || 0;
@@ -1153,7 +1162,11 @@
       });
     },
     onRegion: (region) => {
-      state.region.value = region;
+      const taskId = (state.document && state.document.task && state.document.task.task_id) || state.jobId || "";
+      state.region.value = Object.assign({}, region, {
+        task_id: taskId,
+        document_seq: documentSeq,
+      });
       if (regionBar) {
         regionBar.hidden = false;
         regionInfo.textContent = "已框选 " + region.region.x0 + "," + region.region.y0 +
@@ -1251,6 +1264,7 @@
       if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
       completeProcessAnimation();
       closeReview();
+      clearRegion();
       renderResult(payload, snapshot);
       setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
       showToast("识别完成");
