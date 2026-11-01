@@ -19,6 +19,7 @@ from services.standards import (
     COARSE_THREAD_PITCH,
     FIT_GRADES,
     FIT_LETTERS,
+    GDT_SYMBOLS,
     PREFERRED_RA,
     ROUGHNESS_RANGE,
     THREAD_CLASS_GRADES,
@@ -232,6 +233,29 @@ def _check_tolerance(item: Mapping[str, Any], findings: list[dict[str, Any]]) ->
         )
 
 
+def _check_gdt(result: Mapping[str, Any], findings: list[dict[str, Any]]) -> None:
+    """把「形位公差没解析」显式说出来，而不是让它消失在空 issues 里。"""
+
+    text = str(result.get("raw_text") or "")
+    hits = [character for character in text if character in GDT_SYMBOLS]
+    if not hits:
+        return
+    unique = sorted(set(hits))
+    findings.append(
+        {
+            "rule_id": "gdt_unparsed",
+            "severity": INFO,
+            "message": (
+                f"检测到 {len(hits)} 处形位公差/基准符号（{'、'.join(unique)}），"
+                "当前版本不解析，不能视为已校核。"
+            ),
+            "suggested_action": "人工核对形位公差框与基准；本项不计入已校核范围。",
+            "item_id": None,
+            "source_block_ids": [],
+        }
+    )
+
+
 def mechanical_findings(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """返回公差/螺纹/粗糙度相关的待编号问题；不修改入参。"""
 
@@ -246,4 +270,5 @@ def mechanical_findings(result: Mapping[str, Any]) -> list[dict[str, Any]]:
             _check_roughness(item, findings)
         _check_fit_code(item, findings)
         _check_tolerance(item, findings)
+    _check_gdt(result, findings)
     return findings

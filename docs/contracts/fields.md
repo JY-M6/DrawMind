@@ -138,6 +138,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `roughness_not_preferred` | Ra 不在 GB/T 1031 优先数系 | info | 提示可能为设计指定的非优先值，不判错 |
 | `fit_code_invalid` | 配合代号位置代号不在 GB/T 1800.1 基本偏差集合，或等级超出 IT01—IT18 | needs_review | 核对代号，I/L/O/Q/W 在标准中不使用 |
 | `tolerance_zero` | 对称公差为 `±0` | needs_review | 确认漏识别或分隔符误识 |
+| `gdt_unparsed` | 原文含形位公差/基准符号（⌖ ⏥ ⌓ ⌔ ⟂ ∥ ⌭ ◎ ∠） | info | 本项未解析，需人工核对，不计入已校核范围 |
 
 - 严重度取值：`failed`（处理失败）、`needs_review`（需人工复核）、`info`（一般提示）。
 - 只有已实现规则参与判定；“无 issues” 只表示这些规则未发现问题，不代表图纸满足全部标准或设计正确。

@@ -120,3 +120,19 @@ def test_mechanical_rules_do_not_create_items():
     # 校核只读条目，不得反向修改解析结果。
     items = _items("M10×3", "Ra150", "Ø50 Q7")
     assert [item["type"] for item in items] == ["thread", "roughness", "diameter"]
+
+
+# ---------- 未解析的形位公差要显式说出来 ----------
+
+def test_gdt_symbols_are_reported_as_unparsed():
+    issues = parse_document(build_blocks(["⌖0.02 A", "⏥0.05"]), filename="t09.png")["issues"]
+    matched = [issue for issue in issues if issue["rule_id"] == "gdt_unparsed"]
+
+    assert len(matched) == 1
+    assert matched[0]["severity"] == "info"
+    assert "2 处" in matched[0]["message"]
+    assert "不能视为已校核" in matched[0]["message"]
+
+
+def test_plain_drawing_has_no_gdt_issue():
+    assert "gdt_unparsed" not in _rules("Ø10", "材料：45钢", "Ra3.2")

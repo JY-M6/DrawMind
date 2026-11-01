@@ -87,3 +87,7 @@ THREAD_CLASS_GRADES: frozenset[int] = frozenset(range(3, 10))
 THREAD_CLASS_LETTERS: frozenset[str] = frozenset(
     {"H", "G", "F", "E", "h", "g", "f", "e", "d"}
 )
+
+# 形位公差与基准常用符号。当前解析器不处理，只用于把“没解析”这件事显式说出来，
+# 避免 issues 为空被误读成“图上没有形位公差要求”。
+GDT_SYMBOLS: str = "⌖⏥⌓⌔⟂∥⌭◎∠"
