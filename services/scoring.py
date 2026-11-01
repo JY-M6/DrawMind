@@ -109,6 +109,170 @@ def _add(total: dict[str, int], tp: int, fp: int, fn: int) -> None:
     total["fn"] += fn
 
 
+# 证据定位：只有类型与文本都匹配上的条目才谈“位置对不对”，避免用定位指标
+# 掩盖漏检。框约定 [left, top, right, bottom]，与封存件一致。
+LOCALIZATION_THRESHOLD = 0.5
+STRATA = ("template", "part_family", "clarity")
+DIMENSION_LABELS = {"template": "模板", "part_family": "零件家族", "clarity": "清晰度"}
+UNLABELED = "未标注"
+
+
+def _unit_box(
+    box: Any,
+    box_space: str,
+    image_width: int | None,
+    image_height: int | None,
+) -> tuple[float, float, float, float] | None:
+    """把框换算到 0—1 坐标；缺少换算信息时返回 None，不猜。"""
+
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        left, top, right, bottom = (float(value) for value in box)
+    except (TypeError, ValueError):
+        return None
+    if right <= left or bottom <= top:
+        return None
+    if box_space == "normalized":
+        # 预测框允许轻微越界（OCR 框可能压到画布边缘），按可见区域裁剪后再算 IoU；
+        # 真值框在封存时已严格校验，不会走到这里。
+        left, top = max(0.0, left), max(0.0, top)
+        right, bottom = min(1.0, right), min(1.0, bottom)
+        if right <= left or bottom <= top:
+            return None
+        return left, top, right, bottom
+    if not image_width or not image_height:
+        return None
+    left = min(1.0, max(0.0, left / image_width))
+    top = min(1.0, max(0.0, top / image_height))
+    right = min(1.0, max(0.0, right / image_width))
+    bottom = min(1.0, max(0.0, bottom / image_height))
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right, bottom
+
+
+def _iou(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> float:
+    left = max(first[0], second[0])
+    top = max(first[1], second[1])
+    right = min(first[2], second[2])
+    bottom = min(first[3], second[3])
+    if right <= left or bottom <= top:
+        return 0.0
+    intersection = (right - left) * (bottom - top)
+    first_area = (first[2] - first[0]) * (first[3] - first[1])
+    second_area = (second[2] - second[0]) * (second[3] - second[1])
+    union = first_area + second_area - intersection
+    return 0.0 if union <= 0 else intersection / union
+
+
+def _localize(
+    truth_items: list[Mapping[str, Any]],
+    pred_items: list[Mapping[str, Any]],
+    *,
+    matched: int,
+    truth_space: str,
+    truth_size: tuple[int | None, int | None],
+    pred_space: str,
+    pred_size: tuple[int | None, int | None],
+    threshold: float,
+) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    """在已匹配的条目里配对框并算 IoU；配对按 IoU 从高到低，一条只用一次。"""
+
+    stats = {"evaluated": 0, "located": 0, "untracked": 0}
+    by_type: dict[str, dict[str, int]] = {}
+    if matched <= 0:
+        return stats, by_type
+
+    truth_boxes = [
+        _unit_box(item.get("box"), truth_space, truth_size[0], truth_size[1])
+        for item in truth_items
+    ]
+    pred_boxes = [
+        _unit_box(item.get("box"), pred_space, pred_size[0], pred_size[1])
+        for item in pred_items
+    ]
+    candidates: list[tuple[float, int, int, float | None]] = []
+    for truth_index, truth_box in enumerate(truth_boxes):
+        for pred_index, pred_box in enumerate(pred_boxes):
+            if truth_box is None or pred_box is None:
+                candidates.append((-1.0, truth_index, pred_index, None))
+                continue
+            iou = _iou(truth_box, pred_box)
+            candidates.append((iou, truth_index, pred_index, iou))
+    candidates.sort(key=lambda row: (-row[0], row[1], row[2]))
+
+    used_truth: set[int] = set()
+    used_pred: set[int] = set()
+    paired = 0
+    for _, truth_index, pred_index, iou in candidates:
+        if truth_index in used_truth or pred_index in used_pred:
+            continue
+        used_truth.add(truth_index)
+        used_pred.add(pred_index)
+        paired += 1
+        item_type = str(truth_items[truth_index].get("type") or "unknown")
+        if iou is None:
+            stats["untracked"] += 1
+        else:
+            stats["evaluated"] += 1
+            bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
+            bucket["evaluated"] += 1
+            if iou >= threshold:
+                stats["located"] += 1
+                bucket["located"] += 1
+        if paired >= matched:
+            break
+    return stats, by_type
+
+
+def _validate_prediction_boxes(
+    entry: dict[str, Any],
+    source: str,
+    line: int,
+    problems: list[str],
+) -> None:
+    """预测里的框要么合法、要么不写；写坏了说明生成端有 bug，直接失败。"""
+
+    box_space = str(entry.get("box_space") or "pixel").strip().lower()
+    if box_space not in {"pixel", "normalized"}:
+        problems.append(f"{source} 第 {line} 行 box_space={box_space!r} 非法")
+        return
+    for name in ("image_width", "image_height"):
+        value = entry.get(name)
+        if value is None:
+            continue
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            problems.append(f"{source} 第 {line} 行 {name}={value!r} 必须是正整数")
+            return
+    items = entry.get("engineering_items") or []
+    if not isinstance(items, list):
+        problems.append(f"{source} 第 {line} 行 engineering_items 必须是列表")
+        return
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            problems.append(f"{source} 第 {line} 行 engineering_items[{index}] 不是对象")
+            continue
+        box = item.get("box")
+        if box is None:
+            continue
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            problems.append(f"{source} 第 {line} 行 engineering_items[{index}].box 必须是 4 个数")
+            continue
+        try:
+            left, top, right, bottom = (float(value) for value in box)
+        except (TypeError, ValueError):
+            problems.append(f"{source} 第 {line} 行 engineering_items[{index}].box 含非数值")
+            continue
+        if right <= left or bottom <= top:
+            problems.append(
+                f"{source} 第 {line} 行 engineering_items[{index}].box 必须 left<right、top<bottom"
+            )
+
+
 def read_predictions(path: Path) -> dict[str, dict[str, Any]]:
     predictions: dict[str, dict[str, Any]] = {}
     problems: list[str] = []
@@ -131,6 +295,7 @@ def read_predictions(path: Path) -> dict[str, dict[str, Any]]:
         if sample_id in predictions:
             problems.append(f"预测里 {sample_id} 重复出现")
             continue
+        _validate_prediction_boxes(entry, str(path), number, problems)
         predictions[sample_id] = entry
     if problems:
         raise ScoringError(problems)
@@ -169,8 +334,13 @@ def score(
     split: str | None = None,
     data_root: Path | None = None,
     code_commit: str | None = None,
+    iou_threshold: float = LOCALIZATION_THRESHOLD,
 ) -> dict[str, Any]:
     """按封存真值给预测打分，返回可直接落盘的报告。"""
+
+    if not 0.0 < float(iou_threshold) <= 1.0:
+        raise ScoringError([f"iou_threshold={iou_threshold!r} 必须在 (0, 1] 内"])
+    iou_threshold = float(iou_threshold)
 
     seal = load_seal(Path(seal_path))
 
@@ -201,6 +371,9 @@ def score(
     predicted_count = 0
     rule_versions: set[str] = set()
     schema_versions: set[str] = set()
+    localization_total = {"evaluated": 0, "located": 0, "untracked": 0}
+    localization_by_type: dict[str, dict[str, int]] = {}
+    strata: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in STRATA}
 
     for sample in samples:
         sample_id = str(sample.get("sample_id"))
@@ -236,12 +409,10 @@ def score(
                 continue
             pred_field_counter[_field_key(field)] += 1
 
-        truth_item_counter = Counter(
-            _item_key(item) for item in (sample.get("engineering_items") or [])
-        )
-        pred_item_counter = Counter(
-            _item_key(item) for item in ((prediction or {}).get("engineering_items") or [])
-        )
+        truth_items = list(sample.get("engineering_items") or [])
+        pred_items = list((prediction or {}).get("engineering_items") or [])
+        truth_item_counter = Counter(_item_key(item) for item in truth_items)
+        pred_item_counter = Counter(_item_key(item) for item in pred_items)
 
         field_tp, field_fp, field_fn = _counts(truth_field_counter, pred_field_counter)
         item_tp, item_fp, item_fn = _counts(truth_item_counter, pred_item_counter)
@@ -271,6 +442,44 @@ def score(
         _add(field_micro, field_tp, field_fp, field_fn)
         _add(item_micro, item_tp, item_fp, item_fn)
 
+        sample_localization = {"evaluated": 0, "located": 0, "untracked": 0}
+        if prediction is not None and item_tp:
+            sample_localization, sample_by_type = _localize(
+                truth_items,
+                pred_items,
+                matched=item_tp,
+                truth_space=str(sample.get("box_space") or "pixel"),
+                truth_size=(sample.get("image_width"), sample.get("image_height")),
+                pred_space=str(prediction.get("box_space") or "pixel"),
+                pred_size=(
+                    prediction.get("image_width") or sample.get("image_width"),
+                    prediction.get("image_height") or sample.get("image_height"),
+                ),
+                threshold=iou_threshold,
+            )
+            for name, counts in sample_by_type.items():
+                bucket = localization_by_type.setdefault(name, {"evaluated": 0, "located": 0})
+                bucket["evaluated"] += counts["evaluated"]
+                bucket["located"] += counts["located"]
+            for name in ("evaluated", "located", "untracked"):
+                localization_total[name] += sample_localization[name]
+
+        for dimension in STRATA:
+            label = str(sample.get(dimension) or "").strip() or UNLABELED
+            bucket = strata[dimension].setdefault(
+                label,
+                {
+                    "samples": 0,
+                    "predicted": 0,
+                    "fields": {"tp": 0, "fp": 0, "fn": 0},
+                    "items": {"tp": 0, "fp": 0, "fn": 0},
+                },
+            )
+            bucket["samples"] += 1
+            bucket["predicted"] += 1 if prediction is not None else 0
+            _add(bucket["fields"], field_tp, field_fp, field_fn)
+            _add(bucket["items"], item_tp, item_fp, item_fn)
+
         if not truth_field_counter and not truth_item_counter and not pred_field_counter and not pred_item_counter:
             both_empty += 1
 
@@ -284,6 +493,8 @@ def score(
                 "status": status,
                 "fields": {"tp": field_tp, "fp": field_fp, "fn": field_fn},
                 "items": {"tp": item_tp, "fp": item_fp, "fn": item_fn},
+                "localization": sample_localization,
+                "input_sha256": (prediction or {}).get("input_sha256") or None,
                 "field_fn": sorted(_render(key) for key in (truth_field_counter - pred_field_counter)),
                 "field_fp": sorted(_render(key) for key in (pred_field_counter - truth_field_counter)),
                 "item_fn": sorted(_render(key) for key in (truth_item_counter - pred_item_counter)),
@@ -294,6 +505,31 @@ def score(
     fields_by_type = {name: _metrics(**counts) for name, counts in sorted(field_totals.items())}
     items_by_type = {name: _metrics(**counts) for name, counts in sorted(item_totals.items())}
     macro_values = [entry["f1"] for entry in items_by_type.values() if entry["f1"] is not None]
+
+    strata_report: dict[str, dict[str, Any]] = {}
+    for dimension in STRATA:
+        strata_report[dimension] = {
+            label: {
+                "samples": bucket["samples"],
+                "predicted": bucket["predicted"],
+                "fields": _metrics(**bucket["fields"]),
+                "items": _metrics(**bucket["items"]),
+            }
+            for label, bucket in sorted(strata[dimension].items())
+        }
+
+    localization = {
+        "iou_threshold": iou_threshold,
+        **localization_total,
+        "rate": _ratio(localization_total["located"], localization_total["evaluated"]),
+        "by_type": {
+            name: {
+                **counts,
+                "rate": _ratio(counts["located"], counts["evaluated"]),
+            }
+            for name, counts in sorted(localization_by_type.items())
+        },
+    }
 
     kinds = {str(sample.get("kind")) for sample in seal.get("samples", [])}
     report: dict[str, Any] = {
@@ -328,7 +564,9 @@ def score(
             "by_type": items_by_type,
             "micro": _metrics(**item_micro),
             "macro_f1": round(sum(macro_values) / len(macro_values), 4) if macro_values else None,
+            "localization": localization,
         },
+        "strata": strata_report,
         "both_empty_samples": both_empty,
         "samples": sample_rows,
     }
@@ -413,13 +651,61 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"真值与预测都为空的样本 {report.get('both_empty_samples', 0)} 个（不计入宏平均）。",
     )
 
+    location = report.get("items", {}).get("localization") or {}
+    lines.append("## 证据定位")
+    lines.append("")
+    if not location.get("evaluated") and not location.get("untracked"):
+        lines.append("没有可评估的证据框：真值或预测未提供 box，定位成功率记不适用。")
+    else:
+        lines.append(
+            "阈值 IoU≥{threshold}：定位成功 {located}/{evaluated}（{rate}）；"
+            "缺框无法核对 {untracked} 条。".format(
+                threshold=location.get("iou_threshold"),
+                located=location.get("located", 0),
+                evaluated=location.get("evaluated", 0),
+                rate=_fmt(location.get("rate")),
+                untracked=location.get("untracked", 0),
+            )
+        )
+        if location.get("by_type"):
+            lines.append("")
+            lines.append("| 条目类型 | 可核对 | 定位成功 | 成功率 |")
+            lines.append("| --- | --- | --- | --- |")
+            for name, entry in location["by_type"].items():
+                lines.append(
+                    f"| {name} | {entry['evaluated']} | {entry['located']} | {_fmt(entry['rate'])} |"
+                )
+    lines.append("")
+
+    lines.append("## 分层")
+    lines.append("")
+    for dimension in STRATA:
+        entries = report.get("strata", {}).get(dimension) or {}
+        if not entries:
+            continue
+        lines.append(f"### {DIMENSION_LABELS[dimension]}")
+        lines.append("")
+        lines.append("| 分层 | 样本 | 有预测 | 字段 F1 | 条目 F1 |")
+        lines.append("| --- | --- | --- | --- | --- |")
+        for label, entry in entries.items():
+            lines.append(
+                f"| {label} | {entry['samples']} | {entry['predicted']} | "
+                f"{_fmt(entry['fields']['f1'])} | {_fmt(entry['items']['f1'])} |"
+            )
+        lines.append("")
+
     lines.append("## 逐样本")
     lines.append("")
-    lines.append("| 样本 | split | 状态 | 字段 TP/FP/FN | 条目 TP/FP/FN |")
-    lines.append("| --- | --- | --- | --- | --- |")
+    lines.append("| 样本 | split | 状态 | 字段 TP/FP/FN | 条目 TP/FP/FN | 定位 |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
     for row in report.get("samples", []):
+        location_row = row.get("localization") or {}
+        if location_row.get("evaluated") or location_row.get("untracked"):
+            location_text = f"{location_row.get('located', 0)}/{location_row.get('evaluated', 0)}"
+        else:
+            location_text = "—"
         lines.append(
-            "| {sid} | {split} | {status} | {ft}/{ff}/{fn} | {it}/{iff}/{ifn} |".format(
+            "| {sid} | {split} | {status} | {ft}/{ff}/{fn} | {it}/{iff}/{ifn} | {loc} |".format(
                 sid=row["sample_id"],
                 split=row.get("split"),
                 status=row["status"],
@@ -429,6 +715,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 it=row["items"]["tp"],
                 iff=row["items"]["fp"],
                 ifn=row["items"]["fn"],
+                loc=location_text,
             )
         )
     lines.append("")

@@ -298,3 +298,56 @@ def test_assign_splits_requires_group():
 def test_assign_splits_rejects_bad_ratios():
     with pytest.raises(SealError):
         assign_splits(_entries(6), (0, 0, 0))
+
+
+# ---------- 证据框：坐标口径必须可换算，否则定位指标不可信 ----------
+
+def test_pixel_boxes_require_image_size(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", engineering_items=[
+                {"type": "diameter", "raw_text": "4-Ø10", "box": [10, 10, 60, 40]},
+            ])],
+        )
+
+    assert "box_space=pixel" in str(error.value)
+
+
+def test_pixel_box_with_image_size_is_kept(tmp_path):
+    _, seal = _build(
+        tmp_path,
+        [_sample("s1", box_space="pixel", image_width=1000, image_height=800,
+                 engineering_items=[
+                     {"type": "diameter", "raw_text": "4-Ø10", "box": [10, 10, 60, 40]},
+                 ])],
+    )
+
+    sample = seal["samples"][0]
+    assert sample["box_space"] == "pixel"
+    assert sample["image_width"] == 1000
+    assert sample["engineering_items"][0]["box"] == [10.0, 10.0, 60.0, 40.0]
+
+
+def test_normalized_box_out_of_range_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="normalized", engineering_items=[
+                {"type": "diameter", "raw_text": "4-Ø10", "box": [0.1, 0.1, 1.4, 0.4]},
+            ])],
+        )
+
+    assert "归一化 box" in str(error.value)
+
+
+def test_reversed_box_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="normalized", engineering_items=[
+                {"type": "diameter", "raw_text": "4-Ø10", "box": [0.5, 0.2, 0.4, 0.3]},
+            ])],
+        )
+
+    assert "left<right" in str(error.value)

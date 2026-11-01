@@ -27,6 +27,10 @@ SCHEMA_VERSION = "dataset-seal/1"
 SPLITS = ("dev", "validation", "test")
 KINDS = ("synthetic", "real")
 
+# 证据框坐标空间：pixel 为原图像素（left, top, right, bottom），normalized 为 0—1 归一化。
+# 像素框必须随样本给出原图宽高，否则无法和归一化预测比较，定位指标会算不准。
+BOX_SPACES = ("pixel", "normalized")
+
 # 这些写法等于没有许可，直接拒绝封存。
 UNVERIFIED_LICENSES = frozenset(
     {"", "unknown", "none", "n/a", "na", "unlicensed", "未核实", "未提供", "待确认"}
@@ -115,13 +119,61 @@ def _normalize_fields(raw: Any, sample_id: str) -> tuple[list[dict[str, str]], l
     return fields, problems
 
 
-def _normalize_items(raw: Any, sample_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+def _normalize_box(
+    raw: Any,
+    sample_id: str,
+    index: int,
+    *,
+    box_space: str,
+) -> tuple[list[float] | None, list[str]]:
+    """校验证据框。约定 [left, top, right, bottom]，与 Cadsy 标注一致。"""
+
+    if raw is None:
+        return None, []
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None, [f"{sample_id}：engineering_items[{index}] 的 box 必须是 4 个数"]
+    try:
+        left, top, right, bottom = (float(value) for value in raw)
+    except (TypeError, ValueError):
+        return None, [f"{sample_id}：engineering_items[{index}] 的 box 含非数值"]
+    if not all(value == value for value in (left, top, right, bottom)):  # NaN
+        return None, [f"{sample_id}：engineering_items[{index}] 的 box 含 NaN"]
+    if right <= left or bottom <= top:
+        return None, [
+            f"{sample_id}：engineering_items[{index}] 的 box 必须是 left<right、top<bottom"
+        ]
+
+    problems: list[str] = []
+    if box_space == "normalized" and not all(
+        0.0 <= value <= 1.0 for value in (left, top, right, bottom)
+    ):
+        problems.append(
+            f"{sample_id}：engineering_items[{index}] 归一化 box 超出 0—1：{raw!r}"
+        )
+    return [left, top, right, bottom], problems
+
+
+def _normalize_items(
+    raw: Any,
+    sample_id: str,
+    *,
+    box_space: str = "pixel",
+    image_width: int | None = None,
+    image_height: int | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
     problems: list[str] = []
     items: list[dict[str, Any]] = []
     if raw is None:
         return items, problems
     if not isinstance(raw, list):
         return items, [f"{sample_id}：engineering_items 必须是列表"]
+
+    if box_space == "pixel" and (image_width is None or image_height is None):
+        if any(isinstance(entry, dict) and entry.get("box") is not None for entry in raw):
+            problems.append(
+                f"{sample_id}：box_space=pixel 时必须给 image_width/image_height，"
+                "否则证据框无法换算到同一坐标空间"
+            )
 
     for index, entry in enumerate(raw):
         if not isinstance(entry, dict):
@@ -135,6 +187,13 @@ def _normalize_items(raw: Any, sample_id: str) -> tuple[list[dict[str, Any]], li
         if not item_type:
             problems.append(f"{sample_id}：engineering_items[{index}] 缺少 type")
             continue
+        box, box_problems = _normalize_box(
+            entry.get("box"),
+            sample_id,
+            index,
+            box_space=box_space,
+        )
+        problems.extend(box_problems)
         item: dict[str, Any] = {
             "type": item_type,
             "raw_text": str(raw_text).strip(),
@@ -144,6 +203,7 @@ def _normalize_items(raw: Any, sample_id: str) -> tuple[list[dict[str, Any]], li
             "fit_code": entry.get("fit_code"),
             "value": entry.get("value"),
             "unit": entry.get("unit"),
+            "box": box,
         }
         items.append(item)
     return items, problems
@@ -185,8 +245,28 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
     if not isinstance(label_version, int) or isinstance(label_version, bool) or label_version < 1:
         problems.append(f"{sample_id}：label_version 必须是 ≥1 的整数")
 
+    box_space = str(entry.get("box_space") or "pixel").strip().lower()
+    if box_space not in BOX_SPACES:
+        problems.append(f"{sample_id}：box_space={box_space!r} 不在 {BOX_SPACES}")
+
+    image_width = entry.get("image_width")
+    image_height = entry.get("image_height")
+    for name, value in (("image_width", image_width), ("image_height", image_height)):
+        if value is None:
+            continue
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            problems.append(f"{sample_id}：{name} 必须是正整数，实际 {value!r}")
+            image_width = image_height = None
+            break
+
     fields, field_problems = _normalize_fields(entry.get("fields"), sample_id)
-    items, item_problems = _normalize_items(entry.get("engineering_items"), sample_id)
+    items, item_problems = _normalize_items(
+        entry.get("engineering_items"),
+        sample_id,
+        box_space=box_space,
+        image_width=image_width if isinstance(image_width, int) else None,
+        image_height=image_height if isinstance(image_height, int) else None,
+    )
     problems.extend(field_problems)
     problems.extend(item_problems)
 
@@ -203,6 +283,9 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
         "part_family": str(entry.get("part_family") or "").strip(),
         "clarity": str(entry.get("clarity") or "").strip(),
         "sensitive": bool(entry.get("sensitive", False)),
+        "box_space": box_space,
+        "image_width": image_width if isinstance(image_width, int) else None,
+        "image_height": image_height if isinstance(image_height, int) else None,
         "fields": fields,
         "engineering_items": items,
     }
