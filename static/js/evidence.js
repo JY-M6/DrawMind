@@ -123,6 +123,9 @@
     this.tip = options.tip;
     this.onSelect = options.onSelect || function () {};
     this.onViewChange = options.onViewChange || function () {};
+    this.onRegion = options.onRegion || function () {};
+    this.regionMode = false;
+    this.regionStart = null;
     this.width = 0;
     this.height = 0;
     this.items = [];
@@ -133,7 +136,7 @@
     this.pointer = null;
     this.groups = {};
     var self = this;
-    ["base", "hint", "select", "hit"].forEach(function (name) {
+    ["base", "hint", "select", "hit", "region"].forEach(function (name) {
       self.groups[name] = svgEl("g", { "class": "ev-layer ev-layer--" + name }, self.svg);
     });
     this._bind();
@@ -349,6 +352,24 @@
     return this._apply();
   };
 
+  Viewer.prototype._drawRegion = function (rect) {
+    var g = this.groups.region;
+    while (g.firstChild) { g.removeChild(g.firstChild); }
+    if (!rect) return;
+    var q = [{ x: rect.x0, y: rect.y0 }, { x: rect.x1, y: rect.y0 },
+             { x: rect.x1, y: rect.y1 }, { x: rect.x0, y: rect.y1 }];
+    svgEl("polygon", { "class": "ev-box--manual", points: pointsAttr(q) }, g);
+  };
+
+  Viewer.prototype.setRegionMode = function (on) {
+    this.regionMode = !!on;
+    this.viewport.classList.toggle("is-region-mode", this.regionMode);
+    if (!this.regionMode) { this.regionStart = null; this._drawRegion(null); }
+    return this;
+  };
+
+  Viewer.prototype.clearRegion = function () { this._drawRegion(null); return this; };
+
   Viewer.prototype._readout = function () {
     this.onViewChange(this.getView());
   };
@@ -366,11 +387,25 @@
     viewport.addEventListener("pointerdown", function (event) {
       if (event.button !== 0) return;
       viewport.focus();
+      if (self.regionMode) {
+        var start = self.screenToImage(event.clientX, event.clientY);
+        self.regionStart = start;
+        self._drawRegion(null);
+        return;
+      }
       self.drag = { x: event.clientX, y: event.clientY, tx: self.view.tx, ty: self.view.ty, moved: false };
     });
 
     window.addEventListener("pointermove", function (event) {
       self.pointer = { clientX: event.clientX, clientY: event.clientY };
+      if (self.regionStart) {
+        var pt = self.screenToImage(event.clientX, event.clientY);
+        self._drawRegion({
+          x0: Math.min(self.regionStart.x, pt.x), y0: Math.min(self.regionStart.y, pt.y),
+          x1: Math.max(self.regionStart.x, pt.x), y1: Math.max(self.regionStart.y, pt.y),
+        });
+        return;
+      }
       if (self.drag) {
         var dx = event.clientX - self.drag.x;
         var dy = event.clientY - self.drag.y;
@@ -387,7 +422,26 @@
       self._readout();
     });
 
-    window.addEventListener("pointerup", function () {
+    window.addEventListener("pointerup", function (event) {
+      if (self.regionStart) {
+        var pt = self.screenToImage(event.clientX, event.clientY);
+        var rect = {
+          x0: Math.round(Math.min(self.regionStart.x, pt.x)), y0: Math.round(Math.min(self.regionStart.y, pt.y)),
+          x1: Math.round(Math.max(self.regionStart.x, pt.x)), y1: Math.round(Math.max(self.regionStart.y, pt.y)),
+        };
+        self.regionStart = null;
+        self._drawRegion(rect);
+        if (rect.x1 - rect.x0 > 3 && rect.y1 - rect.y0 > 3) {
+          self.onRegion({
+            polygon: [{ x: rect.x0, y: rect.y0 }, { x: rect.x1, y: rect.y0 },
+                      { x: rect.x1, y: rect.y1 }, { x: rect.x0, y: rect.y1 }],
+            image_width: self.width, image_height: self.height,
+            unit: "original_image_pixel",
+            region: rect,
+          });
+        }
+        return;
+      }
       if (self.drag && self.drag.moved) {
         viewport.classList.remove("is-panning");
       }
