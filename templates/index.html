@@ -163,7 +163,14 @@
                 <button class="ev-btn" type="button" data-ev="in" title="放大">＋</button>
                 <button class="ev-btn ev-btn--text" type="button" data-ev="fit">适宽</button>
                 <button class="ev-btn ev-btn--text" type="button" data-ev="one">1:1</button>
+                <button class="ev-btn ev-btn--text" type="button" data-ev="region" aria-pressed="false">框选区域</button>
                 <span id="evidence-zoom" class="evidence-zoom">--</span>
+              </div>
+              <div id="region-bar" class="region-bar" hidden>
+                <span id="region-info" class="region-info"></span>
+                <button id="region-submit" class="btn btn-primary" type="button">提交区域</button>
+                <button id="region-clear" class="btn" type="button">取消</button>
+                <span id="region-message" class="region-message"></span>
               </div>
             </div>
           </section>
@@ -199,6 +206,25 @@
           <span class="inspector-count" id="field-count">0</span>
         </div>
         <div id="field-list" class="field-list"></div>
+      </section>
+
+      <section class="inspector-block review-block" id="review-block" hidden>
+        <div class="inspector-head">
+          <h3>复核</h3>
+          <span class="review-state" id="review-state" data-status="unreviewed">未选择字段</span>
+        </div>
+        <div class="review-body">
+          <label class="review-label" for="review-value">字段值</label>
+          <input id="review-value" class="review-input" type="text" autocomplete="off">
+          <div class="review-actions">
+            <button id="review-confirm" class="btn" type="button">确认</button>
+            <button id="review-save" class="btn btn-primary" type="button">保存修订</button>
+            <button id="review-na" class="btn" type="button">不适用</button>
+            <button id="review-cancel" class="btn" type="button">取消</button>
+            <button id="review-reload" class="btn" type="button" hidden>重新加载</button>
+          </div>
+          <p id="review-message" class="review-message" role="status"></p>
+        </div>
       </section>
 
       <section class="inspector-block inspector-block--grow">
