@@ -1347,7 +1347,11 @@
     const taskId = (doc && doc.task && doc.task.task_id) || state.jobId;
     if (!taskId) return;
     const version = doc && doc.task ? doc.task.result_version : null;
-    const query = typeof version === "number" ? "?result_version=" + encodeURIComponent(version) : "";
+    if (!Number.isInteger(version) || version < 1) {
+      showToast("缺少结果版本，请重新识别后导出。");
+      return;
+    }
+    const query = "?result_version=" + encodeURIComponent(version);
     window.location.href = "/api/export/" + encodeURIComponent(taskId) + query;
   });
 })();

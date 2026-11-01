@@ -43,9 +43,10 @@ with tempfile.TemporaryDirectory(prefix='drawmind-baseline-') as 临时目录:
         导出 = requests.get(地址+'/api/export/'+结果['job_id'],timeout=10)
         assert 导出.status_code == 200
         工作簿 = load_workbook(io.BytesIO(导出.content))
-        assert 工作簿.sheetnames == ['结构化结果','字段明细','OCR原文']
+        assert 工作簿.sheetnames[:3] == ['结构化结果','字段明细','OCR原文']
+        assert {'任务信息','字段复核','校核问题','OCR证据','工程条目','复核记录','人工区域'} <= set(工作簿.sheetnames)
         assert 工作簿['结构化结果']['B2'].value == 结果['result']['title']
-        记录['检查'].append('实际Excel下载可打开，三类工作表存在，标题与当前结果一致')
+        记录['检查'].append('实际Excel下载可打开，十张工作表存在，标题与当前结果一致')
         伪图片 = requests.post(地址+'/api/recognize', files={'file':('fake.png',b'not an image','image/png')},timeout=10)
         assert 伪图片.status_code == 400
         记录['检查'].append('非图片内容伪装为png返回400，在调用OCR前被拒绝')
