@@ -1,0 +1,556 @@
+{
+  "schema": "drawmind.demo-annotation/1",
+  "note": "合成示例图纸的文字标注坐标，由 examples/generate_extra_samples.py 与图片同时生成；仅用于演示与联调，不是 OCR 输出",
+  "source_image": "bracket.png",
+  "image_width": 1700,
+  "image_height": 1200,
+  "confidence": null,
+  "blocks": [
+    {
+      "region_id": "region_view",
+      "text": "安装支架",
+      "polygon": [
+        {
+          "x": 70,
+          "y": 79
+        },
+        {
+          "x": 226,
+          "y": 79
+        },
+        {
+          "x": 226,
+          "y": 119
+        },
+        {
+          "x": 70,
+          "y": 119
+        }
+      ],
+      "left": 70,
+      "top": 79,
+      "width": 156,
+      "height": 40
+    },
+    {
+      "region_id": "region_view",
+      "text": "机械零件工程图 / MECHANICAL DRAWING",
+      "polygon": [
+        {
+          "x": 70,
+          "y": 138
+        },
+        {
+          "x": 512,
+          "y": 138
+        },
+        {
+          "x": 512,
+          "y": 163
+        },
+        {
+          "x": 70,
+          "y": 163
+        }
+      ],
+      "left": 70,
+      "top": 138,
+      "width": 442,
+      "height": 25
+    },
+    {
+      "region_id": "region_view",
+      "text": "技术要求",
+      "polygon": [
+        {
+          "x": 70,
+          "y": 879
+        },
+        {
+          "x": 178,
+          "y": 879
+        },
+        {
+          "x": 178,
+          "y": 908
+        },
+        {
+          "x": 70,
+          "y": 908
+        }
+      ],
+      "left": 70,
+      "top": 879,
+      "width": 108,
+      "height": 29
+    },
+    {
+      "region_id": "region_view",
+      "text": "1. 未注倒角 C1。",
+      "polygon": [
+        {
+          "x": 90,
+          "y": 927
+        },
+        {
+          "x": 264,
+          "y": 927
+        },
+        {
+          "x": 264,
+          "y": 953
+        },
+        {
+          "x": 90,
+          "y": 953
+        }
+      ],
+      "left": 90,
+      "top": 927,
+      "width": 174,
+      "height": 26
+    },
+    {
+      "region_id": "region_view",
+      "text": "2. 未注公差按 GB/T 1804-m 执行。",
+      "polygon": [
+        {
+          "x": 90,
+          "y": 965
+        },
+        {
+          "x": 451,
+          "y": 965
+        },
+        {
+          "x": 451,
+          "y": 991
+        },
+        {
+          "x": 90,
+          "y": 991
+        }
+      ],
+      "left": 90,
+      "top": 965,
+      "width": 361,
+      "height": 26
+    },
+    {
+      "region_id": "region_view",
+      "text": "3. 焊接后校平。",
+      "polygon": [
+        {
+          "x": 90,
+          "y": 1003
+        },
+        {
+          "x": 251,
+          "y": 1003
+        },
+        {
+          "x": 251,
+          "y": 1030
+        },
+        {
+          "x": 90,
+          "y": 1030
+        }
+      ],
+      "left": 90,
+      "top": 1003,
+      "width": 161,
+      "height": 27
+    },
+    {
+      "region_id": "region_view",
+      "text": "备注：孔位对称。",
+      "polygon": [
+        {
+          "x": 90,
+          "y": 1047
+        },
+        {
+          "x": 270,
+          "y": 1047
+        },
+        {
+          "x": 270,
+          "y": 1073
+        },
+        {
+          "x": 90,
+          "y": 1073
+        }
+      ],
+      "left": 90,
+      "top": 1047,
+      "width": 180,
+      "height": 26
+    },
+    {
+      "region_id": "region_view",
+      "text": "80×60",
+      "polygon": [
+        {
+          "x": 898,
+          "y": 256
+        },
+        {
+          "x": 976,
+          "y": 256
+        },
+        {
+          "x": 976,
+          "y": 278
+        },
+        {
+          "x": 898,
+          "y": 278
+        }
+      ],
+      "left": 898,
+      "top": 256,
+      "width": 78,
+      "height": 22
+    },
+    {
+      "region_id": "region_view",
+      "text": "M8",
+      "polygon": [
+        {
+          "x": 898,
+          "y": 306
+        },
+        {
+          "x": 939,
+          "y": 306
+        },
+        {
+          "x": 939,
+          "y": 328
+        },
+        {
+          "x": 898,
+          "y": 328
+        }
+      ],
+      "left": 898,
+      "top": 306,
+      "width": 41,
+      "height": 22
+    },
+    {
+      "region_id": "region_view",
+      "text": "C2",
+      "polygon": [
+        {
+          "x": 898,
+          "y": 356
+        },
+        {
+          "x": 932,
+          "y": 356
+        },
+        {
+          "x": 932,
+          "y": 378
+        },
+        {
+          "x": 898,
+          "y": 378
+        }
+      ],
+      "left": 898,
+      "top": 356,
+      "width": 34,
+      "height": 22
+    },
+    {
+      "region_id": "region_view",
+      "text": "Ra3.2",
+      "polygon": [
+        {
+          "x": 898,
+          "y": 406
+        },
+        {
+          "x": 965,
+          "y": 406
+        },
+        {
+          "x": 965,
+          "y": 428
+        },
+        {
+          "x": 898,
+          "y": 428
+        }
+      ],
+      "left": 898,
+      "top": 406,
+      "width": 67,
+      "height": 22
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "零件号",
+      "polygon": [
+        {
+          "x": 1000,
+          "y": 869
+        },
+        {
+          "x": 1064,
+          "y": 869
+        },
+        {
+          "x": 1064,
+          "y": 893
+        },
+        {
+          "x": 1000,
+          "y": 893
+        }
+      ],
+      "left": 1000,
+      "top": 869,
+      "width": 64,
+      "height": 24
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "ZJ-2024-007",
+      "polygon": [
+        {
+          "x": 1298,
+          "y": 873
+        },
+        {
+          "x": 1436,
+          "y": 873
+        },
+        {
+          "x": 1436,
+          "y": 894
+        },
+        {
+          "x": 1298,
+          "y": 894
+        }
+      ],
+      "left": 1298,
+      "top": 873,
+      "width": 138,
+      "height": 21
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "图纸名称",
+      "polygon": [
+        {
+          "x": 1000,
+          "y": 921
+        },
+        {
+          "x": 1084,
+          "y": 921
+        },
+        {
+          "x": 1084,
+          "y": 945
+        },
+        {
+          "x": 1000,
+          "y": 945
+        }
+      ],
+      "left": 1000,
+      "top": 921,
+      "width": 84,
+      "height": 24
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "安装支架",
+      "polygon": [
+        {
+          "x": 1298,
+          "y": 923
+        },
+        {
+          "x": 1390,
+          "y": 923
+        },
+        {
+          "x": 1390,
+          "y": 949
+        },
+        {
+          "x": 1298,
+          "y": 949
+        }
+      ],
+      "left": 1298,
+      "top": 923,
+      "width": 92,
+      "height": 26
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "材料",
+      "polygon": [
+        {
+          "x": 1000,
+          "y": 973
+        },
+        {
+          "x": 1044,
+          "y": 973
+        },
+        {
+          "x": 1044,
+          "y": 997
+        },
+        {
+          "x": 1000,
+          "y": 997
+        }
+      ],
+      "left": 1000,
+      "top": 973,
+      "width": 44,
+      "height": 24
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "Q235",
+      "polygon": [
+        {
+          "x": 1298,
+          "y": 977
+        },
+        {
+          "x": 1359,
+          "y": 977
+        },
+        {
+          "x": 1359,
+          "y": 1000
+        },
+        {
+          "x": 1298,
+          "y": 1000
+        }
+      ],
+      "left": 1298,
+      "top": 977,
+      "width": 61,
+      "height": 23
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "数量",
+      "polygon": [
+        {
+          "x": 1000,
+          "y": 1026
+        },
+        {
+          "x": 1044,
+          "y": 1026
+        },
+        {
+          "x": 1044,
+          "y": 1049
+        },
+        {
+          "x": 1000,
+          "y": 1049
+        }
+      ],
+      "left": 1000,
+      "top": 1026,
+      "width": 44,
+      "height": 23
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "2",
+      "polygon": [
+        {
+          "x": 1298,
+          "y": 1029
+        },
+        {
+          "x": 1315,
+          "y": 1029
+        },
+        {
+          "x": 1315,
+          "y": 1050
+        },
+        {
+          "x": 1298,
+          "y": 1050
+        }
+      ],
+      "left": 1298,
+      "top": 1029,
+      "width": 17,
+      "height": 21
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "表面处理",
+      "polygon": [
+        {
+          "x": 1000,
+          "y": 1077
+        },
+        {
+          "x": 1084,
+          "y": 1077
+        },
+        {
+          "x": 1084,
+          "y": 1100
+        },
+        {
+          "x": 1000,
+          "y": 1100
+        }
+      ],
+      "left": 1000,
+      "top": 1077,
+      "width": 84,
+      "height": 23
+    },
+    {
+      "region_id": "region_titleblock",
+      "text": "镀锌",
+      "polygon": [
+        {
+          "x": 1298,
+          "y": 1080
+        },
+        {
+          "x": 1346,
+          "y": 1080
+        },
+        {
+          "x": 1346,
+          "y": 1106
+        },
+        {
+          "x": 1298,
+          "y": 1106
+        }
+      ],
+      "left": 1298,
+      "top": 1080,
+      "width": 48,
+      "height": 26
+    }
+  ]
+}
