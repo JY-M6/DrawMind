@@ -936,11 +936,52 @@
     return { recognized, total, ratio: total ? recognized / total : null };
   }
 
+  // 首次识别保持固定消费夹具所需的最小函数边界；保存与重载统一走 syncDocumentView。
   function renderResult(payload, snapshot) {
+    const result = payload.result || {};
+    const doc = adaptDocument(payload);
+    state.document = doc;
     state.snapshot = snapshot;
-    closeReview();
-    const doc = syncDocumentView(payload);
+    if (typeof documentSeq === "number") documentSeq += 1;
+    const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
+    const provider = String(doc.task.provider || "");
+    const demo = !provider || provider === "demo";
+    const mode = doc.task.mode || (demo ? "demo" : "live");
+    const confidences = doc.blocks
+      .map((block) => block.confidence)
+      .filter((value) => typeof value === "number");
+    const averageConfidence = confidences.length
+      ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length
+      : null;
+
+    renderResultMode(payload, snapshot);
+    const percent = completeness.ratio === null ? null : Math.round(completeness.ratio * 100);
+    if (qualityBar) qualityBar.style.width = (percent === null ? 0 : percent) + "%";
+    qualityScore.textContent = percent === null ? "不适用" : percent + "%";
+    resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
+    resultTitle.textContent = result.title || "未命名图纸";
+    metricProvider.textContent = PROVIDER_TEXT[provider] || provider || "未返回";
+    metricMode.textContent = MODE_TEXT[mode] || mode;
+    metricBlocks.textContent = doc.blocks.length;
+    metricConfidence.textContent = averageConfidence === null
+      ? "未提供"
+      : `${(averageConfidence * 100).toFixed(1)}%`;
+    metricFields.textContent = `${completeness.recognized}/${completeness.total}`;
+    if (resultStatus) {
+      resultStatus.textContent = "已返回结果 · 完整度 " + completeness.recognized + "/" + completeness.total;
+    }
+
+    renderFieldList(doc.fields);
+    renderTable(doc.fields);
     mountEvidence(payload, snapshot, doc);
+    rawText.textContent = result.raw_text || "未返回 OCR 文本";
+    jsonText.textContent = JSON.stringify(payload, null, 2);
+    emptyState.classList.add("hidden");
+    resultContent.classList.remove("hidden");
+    copyButton.disabled = false;
+    exportButton.disabled = false;
+    state.jobId = payload.job_id || "";
+    state.payload = payload;
 
     if (window.innerWidth < 1220) {
       resultPanel.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1209,6 +1250,7 @@
       if (!response.ok) throw new Error(payload.error || "识别失败，请检查服务配置。");
       if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
       completeProcessAnimation();
+      closeReview();
       renderResult(payload, snapshot);
       setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
       showToast("识别完成");
