@@ -69,7 +69,11 @@ def _check_required_fields(
     grouped: dict[str, list[dict[str, Any]]], issues: list[dict[str, Any]]
 ) -> None:
     for field_type in REQUIRED_FIELDS:
-        candidates = [item for item in grouped.get(field_type, []) if str(item.get("value", "")).strip()]
+        entries = grouped.get(field_type, [])
+        if entries and all(item.get("review_status") == "not_applicable" for item in entries):
+            continue
+        candidates = [item for item in entries if item.get("value") is not None
+                      and str(item["value"]).strip() and item.get("review_status") != "not_applicable"]
         if not candidates:
             issues.append(
                 _issue(
@@ -96,6 +100,7 @@ def _check_confidence(
     result: Mapping[str, Any], issues: list[dict[str, Any]], threshold: float
 ) -> None:
     entries = list(result.get("fields", []) or []) + list(result.get("engineering_items", []) or [])
+    entries = [entry for entry in entries if entry.get("review_status") != "not_applicable"]
     seen_confidence = False
     low_items: list[dict[str, Any]] = []
     missing_items: list[dict[str, Any]] = []
@@ -153,7 +158,8 @@ def _check_conflicts(
     for field_type, entries in grouped.items():
         if field_type in {"remarks", "technical_requirements"}:
             continue
-        values = [str(entry.get("value", "")).strip() for entry in entries]
+        values = [str(entry.get("value") or "").strip() for entry in entries
+                  if entry.get("review_status") != "not_applicable"]
         distinct = {value.casefold() for value in values if value}
         if len(distinct) > 1:
             issues.append(
@@ -173,11 +179,14 @@ def _check_material_misclassified(
     materials = {
         str(entry.get("value", "")).strip().casefold()
         for entry in grouped.get("material", [])
-        if str(entry.get("value", "")).strip()
+        if entry.get("value") is not None and str(entry["value"]).strip()
+        and entry.get("review_status") != "not_applicable"
     }
     if not materials:
         return
     for entry in grouped.get("part_number", []):
+        if entry.get("review_status") == "not_applicable":
+            continue
         value = str(entry.get("value", "")).strip()
         if value.casefold() in materials:
             issues.append(
@@ -241,6 +250,8 @@ def _check_title_suspected(
     grouped: dict[str, list[dict[str, Any]]], issues: list[dict[str, Any]]
 ) -> None:
     for entry in grouped.get("title", []):
+        if entry.get("review_status") == "not_applicable":
+            continue
         value = str(entry.get("value", "")).strip()
         if value and _ENGINEERING_SYMBOL_RE.search(value):
             issues.append(
@@ -299,9 +310,13 @@ def compute_completeness(fields: list[dict[str, Any]]) -> dict[str, Any]:
     recognized = {
         str(item.get("type", ""))
         for item in fields
-        if str(item.get("value", "")).strip()
+        if item.get("value") is not None and str(item["value"]).strip()
+        and item.get("review_status") != "not_applicable"
     }
-    applicable = list(REQUIRED_FIELDS)
+    grouped = _fields_by_type({"fields": fields})
+    excluded = {kind for kind, entries in grouped.items()
+                if all(item.get("review_status") == "not_applicable" for item in entries)}
+    applicable = [field for field in REQUIRED_FIELDS if field not in excluded]
     hit = [field for field in applicable if field in recognized]
     denominator = len(applicable)
     return {

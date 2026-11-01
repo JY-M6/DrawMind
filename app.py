@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 import warnings
 from datetime import datetime
@@ -15,6 +16,8 @@ from config import Config
 from services.excel_exporter import export_excel
 from services.extractor import extract_structured
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
+from services.revisions import apply_patch, prepare_task, validate_patch
+from services.task_store import RevisionError, create_snapshot, load_snapshot, revise_snapshot
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -46,11 +49,14 @@ def _json_path(job_id: str) -> Path:
     return _output_folder() / f"{job_id}.json"
 
 
-def _load_job(job_id: str) -> dict | None:
+def _load_job(job_id: str, version=None) -> dict | None:
+    snapshot = load_snapshot(_output_folder(), job_id, version)
+    if snapshot is not None:
+        return snapshot
     path = _json_path(job_id)
-    if not path.exists():
+    if not path.exists() or version not in (None, 1):
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    return prepare_task(json.loads(path.read_text(encoding="utf-8")))
 
 
 def _demo_samples() -> list[dict[str, str]]:
@@ -63,6 +69,22 @@ def _demo_samples() -> list[dict[str, str]]:
             "url": "/static/samples/mechanical_shaft.png",
             "filename": "mechanical_shaft.png",
             "text": "零件号：JX-2024-001\n图纸名称：传动轴组件\n材料：45钢\n尺寸：Ø32×120，M8×1.25，R5，120±0.05 mm\n数量：2\n表面处理：发黑\n技术要求\n1. 未注圆角R2。\n2. 未注公差按GB/T 1804-m执行。\n3. 安装前去除毛刺。\n备注：装配时注意方向标记。\nDWG-2024-001-A",
+        },
+        {
+            "id": "cover_plate",
+            "name": "端盖",
+            "kind": "机械图",
+            "url": "/static/samples/cover_plate.png",
+            "filename": "cover_plate.png",
+            "text": "零件号：FG-2024-018\n图纸名称：端盖\n材料：HT200\n尺寸：Ø500，Ø180，4-Ø20，R10，Ra3.2\n数量：1\n表面处理：发黑\n技术要求\n1. 未注圆角 R3。\n2. 未注公差按 GB/T 1804-m 执行。\n3. 去毛刺。\n备注：配合面不得有划伤。",
+        },
+        {
+            "id": "bracket",
+            "name": "安装支架",
+            "kind": "机械图",
+            "url": "/static/samples/bracket.png",
+            "filename": "bracket.png",
+            "text": "零件号：ZJ-2024-007\n图纸名称：安装支架\n材料：Q235\n尺寸：80×60，M8，C2，Ra3.2\n数量：2\n表面处理：镀锌\n技术要求\n1. 未注倒角 C1。\n2. 未注公差按 GB/T 1804-m 执行。\n3. 焊接后校平。\n备注：孔位对称。",
         },
     ]
 
@@ -206,6 +228,8 @@ def recognize():
         "result": result,
         "blocks": [block.to_dict() for block in blocks],
     }
+    payload = prepare_task(payload)
+    create_snapshot(_output_folder(), payload)
     _json_path(job_id).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -213,12 +237,57 @@ def recognize():
     return jsonify(payload)
 
 
+def _validate_task_id(task_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", task_id):
+        raise RevisionError("INVALID_TASK_ID", "任务编号必须为32位小写十六进制文本。")
+
+
+@app.get("/api/tasks/<task_id>")
+def get_task(task_id):
+    _validate_task_id(task_id)
+    payload = _load_job(task_id, _requested_version())
+    if payload is None:
+        raise RevisionError("RESULT_NOT_FOUND", "找不到该任务或指定版本。", 404)
+    return jsonify(payload)
+
+
+def _requested_version():
+    version = request.args.get("result_version")
+    if version is not None and (len(version) > 10 or not version.isascii() or not version.isdecimal()
+                                or not 1 <= int(version) < 2**31):
+        raise RevisionError("INVALID_VERSION", "result_version必须为正整数。")
+    return int(version) if version is not None else None
+
+
+@app.patch("/api/tasks/<task_id>/fields")
+def patch_task_fields(task_id):
+    _validate_task_id(task_id)
+    body = request.get_json(silent=True)
+    validate_patch(body)
+    legacy = _load_job(task_id)
+    if legacy and legacy.get("status") != "failed" and "fields" not in legacy.get("result", {}):
+        raise RevisionError("TASK_REPROCESS_REQUIRED", "该历史任务缺少结构化字段，请重新识别后再修订。", 409)
+    payload = revise_snapshot(
+        _output_folder(), task_id, body["result_version"],
+        lambda current: apply_patch(current, body), legacy=legacy,
+    )
+    return jsonify(payload)
+
+
+@app.errorhandler(RevisionError)
+def handle_revision_error(error):
+    payload = {"error_code": error.code, "message": str(error), "error": str(error)}
+    if error.current_version is not None:
+        payload["current_result_version"] = error.current_version
+    return jsonify(payload), error.status
+
+
 @app.get("/api/export/<job_id>")
 def export(job_id: str):
     if not job_id or any(char not in "0123456789abcdef" for char in job_id.lower()):
         return jsonify({"error": "无效的任务编号。"}), 400
 
-    payload = _load_job(job_id)
+    payload = _load_job(job_id, _requested_version())
     if not payload:
         return jsonify({"error": "找不到该识别任务，请重新识别。"}), 404
     if payload.get("status") == "failed":
@@ -226,14 +295,18 @@ def export(job_id: str):
 
     result = payload["result"]
     _ensure_storage_dirs()
-    output_path = _output_folder() / f"{job_id}.xlsx"
-    export_excel(result, output_path)
-    return send_file(
+    version = payload.get("task", {}).get("result_version", 1)
+    output_path = _output_folder() / f"{job_id}_v{version}.xlsx"
+    export_excel(result, output_path, snapshot=payload)
+    response = send_file(
         output_path,
         as_attachment=True,
-        download_name=f"engineering_drawing_{job_id[:8]}.xlsx",
+        download_name=f"engineering_drawing_{job_id[:8]}_v{version}.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+    response.headers["X-Result-Version"] = str(version)
+    response.headers["X-Task-Id"] = job_id
+    return response
 
 
 @app.errorhandler(RequestEntityTooLarge)
