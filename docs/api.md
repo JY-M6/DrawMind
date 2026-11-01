@@ -1,5 +1,7 @@
 # 现有API与联调边界
 
+2026年11月1日[T12同版Excel](tasks/T12.md)：网页下载绑定当前result_version；接口按所选完整快照生成十张工作表，保留原三表，新增任务、字段复核、问题、证据、工程条目、历史与人工区域明细。各表标注任务与版本，缺失置信度不补分。C逐项对照尚待验收。
+
 2026年10月30日T10后端基础见[T10记录](tasks/T10.md)：新增当前/历史任务读取、基础字段复核PATCH及SQLite不可变版本。成功结果同时提供顶层fields/issues/completeness/engineering_items，保留旧result。修订载荷采用C的PR #11格式，草案中的base_result_version/changes不是当前实现。真实浏览器与B/C整体验收仍待完成。
 
 2026年10月28日T05后端增量见[T05记录](tasks/T05.md)：成功响应增加task.task_id及原图image_width/image_height、coordinate_space；blocks增加block_id/text_raw/polygon。task不是完整版本接口，原始OCR响应仅服务端关联保存。原有job_id/provider/result/blocks继续保留。
@@ -75,7 +77,7 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 有效图片进入识别后才分配任务；失败记录保存为outputs/{job_id}.json，另含stage（初始化、OCR、结构化解析）、ocr_mode及created_at，不含result或异常全文。日志仅记录任务编号、阶段和异常类型。成功响应保持原结构。失败任务仍无查询接口，由A按任务编号检查本地记录；存储写入本身失败仍可能返回500。SDK模式失败不回退Demo。400/413请求不创建任务记录。
 
-Excel包含结构化结果、字段明细、OCR原文，已可指定历史版本；完整问题、证据及复核明细尚待T12。
+Excel包含结构化结果、字段明细、OCR原文、任务信息、字段复核、校核问题、OCR证据、工程条目、复核记录、人工区域，可指定历史版本。未提供result_version时仍导出最新版；页面显式传所见版本。复杂对象写为JSON文本，原始云响应不在Excel内公开；详见T12的验证与交接。
 
 ## T04拟定契约
 

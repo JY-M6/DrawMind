@@ -297,7 +297,7 @@ def export(job_id: str):
     _ensure_storage_dirs()
     version = payload.get("task", {}).get("result_version", 1)
     output_path = _output_folder() / f"{job_id}_v{version}.xlsx"
-    export_excel(result, output_path)
+    export_excel(result, output_path, snapshot=payload)
     response = send_file(
         output_path,
         as_attachment=True,

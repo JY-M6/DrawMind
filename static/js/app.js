@@ -1032,7 +1032,12 @@
 
   exportButton.addEventListener("click", () => {
     if (!state.jobId) return;
-    window.location.href = `/api/export/${encodeURIComponent(state.jobId)}`;
+    const version = state.document && state.document.task && state.document.task.result_version;
+    if (!Number.isInteger(version) || version < 1) {
+      showToast("缺少结果版本，请重新识别后导出。");
+      return;
+    }
+    window.location.href = `/api/export/${encodeURIComponent(state.jobId)}?result_version=${version}`;
   });
 })();
 
