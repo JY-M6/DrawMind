@@ -1,0 +1,436 @@
+"""数据集分组与封存（T08）。
+
+封存一个评测集：清单、文件摘要、许可、分组与真值，产出可校验的 `seal.json`。
+评分（T14）只认封存件，避免“边评边改真值”。
+
+边界：
+
+- 只校验「数据能不能用于评测」，不评价标注质量——那是三人交叉复核与 `label_version` 的事；
+- 合成与真实必须各自成集：混在一起，准确率就无法说明是真实业务数据还是合成演练；
+- 同一 `group` 不允许跨 split：同模板/同源零件的裁剪、增强、扫描变体必须同组，
+  否则测试集会被近重复样本污染，成绩不可信；
+- 许可未声明或声明为「未核实」的样本拒绝封存，不替使用者承担授权风险。
+
+真值内联进封存件并由摘要覆盖，因此「真值被改」和「图片被换」都能在评分前发现。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+SCHEMA_VERSION = "dataset-seal/1"
+
+SPLITS = ("dev", "validation", "test")
+KINDS = ("synthetic", "real")
+
+# 这些写法等于没有许可，直接拒绝封存。
+UNVERIFIED_LICENSES = frozenset(
+    {"", "unknown", "none", "n/a", "na", "unlicensed", "未核实", "未提供", "待确认"}
+)
+
+# 真值里允许出现的字段类型；与 docs/annotation.md 2.1 的基础字段一致。
+FIELD_TYPES = frozenset(
+    {"drawing_number", "part_number", "title", "material", "scale"}
+)
+
+# 字段状态：图上没有、OCR 漏识、无法判定、不适用。
+# absent / not_applicable 不计入分母；uncertain 单列计数，不参与指标。
+FIELD_STATUSES = frozenset({"absent", "not_applicable", "uncertain", "ocr_miss"})
+EXCLUDED_STATUSES = frozenset({"absent", "not_applicable", "uncertain"})
+
+
+class SealError(Exception):
+    """封存失败：携带全部问题，不只在第一条停下。"""
+
+    def __init__(self, problems: Iterable[str]):
+        self.problems = list(problems)
+        super().__init__(f"数据集封存失败（{len(self.problems)} 项）：\n" + "\n".join(self.problems))
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 16), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def canonical_json(payload: Any) -> str:
+    """稳定序列化：键排序、紧凑分隔符，用于计算摘要。"""
+
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _digest(payload: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def _safe_relative(value: str) -> bool:
+    path = Path(value)
+    return not path.is_absolute() and ".." not in path.parts
+
+
+def _normalize_fields(raw: Any, sample_id: str) -> tuple[list[dict[str, str]], list[str]]:
+    problems: list[str] = []
+    fields: list[dict[str, str]] = []
+    if raw is None:
+        return fields, problems
+    if not isinstance(raw, list):
+        return fields, [f"{sample_id}：fields 必须是列表"]
+
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            problems.append(f"{sample_id}：fields[{index}] 不是对象")
+            continue
+        field_type = str(entry.get("type") or "").strip()
+        value = str(entry.get("value") or "").strip()
+        status = str(entry.get("status") or "").strip()
+        if field_type not in FIELD_TYPES:
+            problems.append(f"{sample_id}：fields[{index}] 的 type={field_type!r} 不在字段字典内")
+            continue
+        if status and status not in FIELD_STATUSES:
+            problems.append(f"{sample_id}：fields[{index}] 的 status={status!r} 不在 {sorted(FIELD_STATUSES)}")
+            continue
+        if status in {"absent", "not_applicable"} and value:
+            problems.append(f"{sample_id}：{field_type} 标了 {status} 又给了值 {value!r}")
+            continue
+        if not status and not value:
+            problems.append(f"{sample_id}：{field_type} 既没有 value 也没有 status")
+            continue
+        if status == "ocr_miss" and not value:
+            problems.append(f"{sample_id}：{field_type} 标了 ocr_miss 但没给真值")
+            continue
+        fields.append({"type": field_type, "value": value, "status": status})
+
+    # 五个基础字段都是单值字段：同一张图出现两个同类型真值，评分分母会算不清。
+    seen_types: set[str] = set()
+    for field in fields:
+        if field["type"] in seen_types:
+            problems.append(f"{sample_id}：{field['type']} 出现多次，单值字段每图只能有一条真值")
+        seen_types.add(field["type"])
+    return fields, problems
+
+
+def _normalize_items(raw: Any, sample_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+    problems: list[str] = []
+    items: list[dict[str, Any]] = []
+    if raw is None:
+        return items, problems
+    if not isinstance(raw, list):
+        return items, [f"{sample_id}：engineering_items 必须是列表"]
+
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            problems.append(f"{sample_id}：engineering_items[{index}] 不是对象")
+            continue
+        raw_text = entry.get("raw_text")
+        item_type = str(entry.get("type") or entry.get("hint") or "").strip()
+        if not str(raw_text or "").strip():
+            problems.append(f"{sample_id}：engineering_items[{index}] 缺少 raw_text")
+            continue
+        if not item_type:
+            problems.append(f"{sample_id}：engineering_items[{index}] 缺少 type")
+            continue
+        item: dict[str, Any] = {
+            "type": item_type,
+            "raw_text": str(raw_text).strip(),
+            "quantity": entry.get("quantity"),
+            "tolerance": entry.get("tolerance"),
+            "thread": entry.get("thread"),
+            "fit_code": entry.get("fit_code"),
+            "value": entry.get("value"),
+            "unit": entry.get("unit"),
+        }
+        items.append(item)
+    return items, problems
+
+
+def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]]:
+    if not isinstance(entry, dict):
+        return {}, [f"第 {index} 行不是对象"]
+
+    problems: list[str] = []
+    sample_id = str(entry.get("sample_id") or "").strip()
+    if not sample_id:
+        sample_id = f"第{index}行"
+        problems.append(f"{sample_id}：缺少 sample_id")
+
+    image = str(entry.get("image") or "").strip()
+    if not image:
+        problems.append(f"{sample_id}：缺少 image")
+    elif not _safe_relative(image):
+        problems.append(f"{sample_id}：image 必须是相对路径且不含 ..，实际 {image!r}")
+
+    split = str(entry.get("split") or "").strip()
+    if split not in SPLITS:
+        problems.append(f"{sample_id}：split={split!r} 不在 {SPLITS}")
+
+    group = str(entry.get("group") or "").strip()
+    if not group:
+        problems.append(f"{sample_id}：缺少 group（同模板/同源零件必须同组，否则会泄漏）")
+
+    license_name = str(entry.get("license") or "").strip()
+    if license_name.casefold() in UNVERIFIED_LICENSES:
+        problems.append(f"{sample_id}：许可未核实（{license_name or '空'}），拒绝封存")
+
+    kind = str(entry.get("kind") or "").strip()
+    if kind not in KINDS:
+        problems.append(f"{sample_id}：kind={kind!r} 不在 {KINDS}")
+
+    label_version = entry.get("label_version")
+    if not isinstance(label_version, int) or isinstance(label_version, bool) or label_version < 1:
+        problems.append(f"{sample_id}：label_version 必须是 ≥1 的整数")
+
+    fields, field_problems = _normalize_fields(entry.get("fields"), sample_id)
+    items, item_problems = _normalize_items(entry.get("engineering_items"), sample_id)
+    problems.extend(field_problems)
+    problems.extend(item_problems)
+
+    sample = {
+        "sample_id": sample_id,
+        "image": image,
+        "split": split,
+        "group": group,
+        "source": str(entry.get("source") or "").strip(),
+        "license": license_name,
+        "kind": kind,
+        "label_version": label_version if isinstance(label_version, int) else None,
+        "template": str(entry.get("template") or "").strip(),
+        "part_family": str(entry.get("part_family") or "").strip(),
+        "clarity": str(entry.get("clarity") or "").strip(),
+        "sensitive": bool(entry.get("sensitive", False)),
+        "fields": fields,
+        "engineering_items": items,
+    }
+    return sample, problems
+
+
+def assign_splits(
+    entries: list[dict[str, Any]],
+    ratios: tuple[int, int, int] = (45, 15, 30),
+    seed: str = "drawmind",
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """按 group 切分 dev/validation/test，保证同组样本不跨 split。
+
+    以「组」为最小单位、按剩余目标缺口分配，因此不会为了凑比例把同一模板的
+    裁剪/增强样本拆到两边。组顺序由 (组大小, 组名的稳定哈希) 决定，同一输入
+    与同一 seed 永远得到同一结果，便于复现。
+
+    分配是计划而非真理：比例只能尽量贴近，组粒度大时会偏离，报告里给出实际计数。
+    """
+
+    if len(ratios) != len(SPLITS):
+        raise SealError([f"ratios 必须给出 {len(SPLITS)} 个值（{SPLITS}）"])
+    if any(value < 0 for value in ratios) or sum(ratios) <= 0:
+        raise SealError(["ratios 必须是非负数且总和大于 0"])
+    if not entries:
+        raise SealError(["没有样本可分配"])
+
+    groups: dict[str, list[int]] = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise SealError([f"第 {index + 1} 行不是对象"])
+        group = str(entry.get("group") or "").strip()
+        if not group:
+            raise SealError([f"第 {index + 1} 行缺少 group，无法按组切分"])
+        groups.setdefault(group, []).append(index)
+
+    total = len(entries)
+    total_ratio = sum(ratios)
+    targets = [total * value / total_ratio for value in ratios]
+    assigned = [0 for _ in SPLITS]
+
+    def order_key(group: str) -> tuple[int, str]:
+        digest = hashlib.sha256(f"{seed}:{group}".encode("utf-8")).hexdigest()
+        return (-len(groups[group]), digest)
+
+    result = [dict(entry) for entry in entries]
+    for group in sorted(groups, key=order_key):
+        members = groups[group]
+        deficits = [targets[index] - assigned[index] for index in range(len(SPLITS))]
+        choice = max(range(len(SPLITS)), key=lambda index: (deficits[index], -index))
+        for index in members:
+            result[index]["split"] = SPLITS[choice]
+        assigned[choice] += len(members)
+
+    stats = {
+        "counts": {SPLITS[index]: assigned[index] for index in range(len(SPLITS))},
+        "groups": len(groups),
+        "seed": seed,
+        "empty_splits": [SPLITS[index] for index in range(len(SPLITS)) if assigned[index] == 0],
+    }
+    return result, stats
+
+
+def read_dataset(path: Path) -> list[Any]:
+    entries: list[Any] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError as error:
+            raise SealError([f"{path} 第 {number} 行不是合法 JSON：{error}"]) from error
+    return entries
+
+
+def build_seal(
+    root: Path,
+    dataset_path: Path,
+    name: str,
+    *,
+    require_test: bool = False,
+) -> dict[str, Any]:
+    """读取数据集并生成封存件；任何结构问题一次性抛 SealError。"""
+
+    root = Path(root)
+    dataset_path = Path(dataset_path)
+    if not dataset_path.is_file():
+        raise SealError([f"数据集清单不存在：{dataset_path}"])
+    if not root.is_dir():
+        raise SealError([f"数据根目录不存在：{root}"])
+
+    entries = read_dataset(dataset_path)
+    if not entries:
+        raise SealError(["数据集清单为空"])
+
+    samples: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for index, entry in enumerate(entries, start=1):
+        sample, sample_problems = _normalize_sample(entry, index)
+        samples.append(sample)
+        problems.extend(sample_problems)
+
+    # 同一批样本之间的交叉检查：重复 ID、分组跨 split、图片内容重复、合成/真实混用。
+    seen_ids: set[str] = set()
+    group_splits: dict[str, set[str]] = {}
+    image_owners: dict[str, str] = {}
+    files: list[dict[str, Any]] = []
+
+    for sample in samples:
+        sample_id = sample["sample_id"]
+        if sample_id in seen_ids:
+            problems.append(f"{sample_id}：sample_id 重复")
+        seen_ids.add(sample_id)
+        group = sample["group"]
+        if group:
+            group_splits.setdefault(group, set()).add(sample["split"])
+
+        image = sample["image"]
+        if not image or not _safe_relative(image):
+            continue
+        image_path = root / image
+        if not image_path.is_file():
+            problems.append(f"{sample_id}：图片不存在 {image}")
+            continue
+        size = image_path.stat().st_size
+        if size == 0:
+            problems.append(f"{sample_id}：图片是 0 字节 {image}")
+            continue
+        digest = _sha256_file(image_path)
+        owner = image_owners.get(digest)
+        if owner is not None:
+            problems.append(
+                f"{sample_id}：图片内容与 {owner} 完全相同（同一图片重复计入会放大指标）"
+            )
+        else:
+            image_owners[digest] = sample_id
+        files.append(
+            {"sample_id": sample_id, "image": image, "sha256": digest, "bytes": size}
+        )
+
+    for group, splits in sorted(group_splits.items()):
+        if len(splits) > 1:
+            problems.append(
+                f"分组 {group} 同时出现在 {sorted(splits)}：同组样本必须留在同一 split，否则测试集被泄漏"
+            )
+
+    kinds = {sample["kind"] for sample in samples if sample["kind"]}
+    if len(kinds) > 1:
+        problems.append(f"同一封存集混用 {sorted(kinds)}：合成与真实必须各自成集")
+
+    splits_present = sorted({sample["split"] for sample in samples if sample["split"] in SPLITS})
+    if require_test and "test" not in splits_present:
+        problems.append("要求包含 test split，但当前封存集没有 test 样本")
+
+    if problems:
+        raise SealError(problems)
+
+    counts = {
+        "total": len(samples),
+        "by_split": {split: sum(1 for s in samples if s["split"] == split) for split in splits_present},
+        "by_kind": {kind: sum(1 for s in samples if s["kind"] == kind) for kind in sorted(kinds)},
+        "by_source": _count_by(samples, "source"),
+        "by_license": _count_by(samples, "license"),
+    }
+    groups_by_split = {
+        split: len({s["group"] for s in samples if s["split"] == split})
+        for split in splits_present
+    }
+
+    seal: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "name": name,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "base_dir": str(root.resolve()),
+        "dataset": str(dataset_path),
+        "counts": counts,
+        "splits": splits_present,
+        "groups": {"total": len(group_splits), "by_split": groups_by_split},
+        "files": sorted(files, key=lambda entry: entry["sample_id"]),
+        "samples": sorted(samples, key=lambda entry: entry["sample_id"]),
+    }
+    seal["digest"] = _digest(seal)
+    return seal
+
+
+def _count_by(samples: list[dict[str, Any]], key: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for sample in samples:
+        value = sample.get(key) or "未填写"
+        counts[value] = counts.get(value, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def write_seal(seal: dict[str, Any], path: Path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(seal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def load_seal(path: Path) -> dict[str, Any]:
+    try:
+        seal = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise SealError([f"无法读取封存件 {path}：{error}"]) from error
+    if not isinstance(seal, dict) or seal.get("schema_version") != SCHEMA_VERSION:
+        raise SealError([f"{path} 不是 {SCHEMA_VERSION} 封存件"])
+    return seal
+
+
+def verify_seal(seal: dict[str, Any], root: Path | None = None) -> list[str]:
+    """校验封存件自身摘要与图片文件；返回问题列表，空表示通过。"""
+
+    problems: list[str] = []
+    payload = {key: value for key, value in seal.items() if key != "digest"}
+    if _digest(payload) != seal.get("digest"):
+        problems.append("封存摘要不匹配：封存件内容被改动过")
+
+    base = Path(root) if root is not None else Path(str(seal.get("base_dir") or ""))
+    for entry in seal.get("files", []):
+        image = entry.get("image")
+        if not image or not _safe_relative(image):
+            problems.append(f"{entry.get('sample_id')}：封存件里的 image 路径非法 {image!r}")
+            continue
+        image_path = base / image
+        if not image_path.is_file():
+            problems.append(f"{entry.get('sample_id')}：图片缺失 {image}")
+            continue
+        if _sha256_file(image_path) != entry.get("sha256"):
+            problems.append(f"{entry.get('sample_id')}：图片内容与封存摘要不一致 {image}")
+    return problems
