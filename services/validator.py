@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from services.mechanical_checks import mechanical_findings
+
 RULE_VERSION = "2026.10-b0.1"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
@@ -308,6 +310,10 @@ def validate_result(
     _check_material_misclassified(grouped, issues)
     _check_items(result, issues)
     _check_title_suspected(grouped, issues)
+
+    # 公差/螺纹/粗糙度的结构校核（T09）：只判写法能否成立，不判设计合理性。
+    for finding in mechanical_findings(result):
+        issues.append(_issue(**finding))
 
     for index, issue in enumerate(issues, start=1):
         issue["issue_id"] = f"I{index:02d}"
