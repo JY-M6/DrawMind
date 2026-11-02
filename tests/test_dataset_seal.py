@@ -4,12 +4,15 @@
 同一张图被计两次、合成与真实混在一起。
 """
 
+import io
 import json
 
 import pytest
+from PIL import Image
 
 from services.dataset_seal import (
     SealError,
+    _digest,
     assign_splits,
     build_seal,
     load_seal,
@@ -41,6 +44,13 @@ def _sample(sample_id="s1", **overrides):
     return sample
 
 
+
+def _png(width=4, height=4, color="white"):
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _write_dataset(tmp_path, samples, contents=None):
     root = tmp_path / "data"
     root.mkdir(exist_ok=True)
@@ -48,8 +58,11 @@ def _write_dataset(tmp_path, samples, contents=None):
     for sample in samples:
         image = root / sample["image"]
         image.parent.mkdir(parents=True, exist_ok=True)
-        content = (contents or {}).get(sample["sample_id"], sample["sample_id"].encode())
-        image.write_bytes(content)
+        width = sample.get("image_width") or 4
+        height = sample.get("image_height") or 4
+        seed = sum(ord(character) for character in sample["sample_id"])
+        default = _png(width, height, (seed % 200, 80, 120))
+        image.write_bytes((contents or {}).get(sample["sample_id"], default))
         lines.append(json.dumps(sample, ensure_ascii=False))
     (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return root
@@ -102,7 +115,7 @@ def test_group_cannot_span_splits(tmp_path):
 
 
 def test_same_image_content_is_rejected(tmp_path):
-    content = b"identical-bytes"
+    content = _png(4, 4, "white")
     root = _write_dataset(
         tmp_path,
         [_sample("s1"), _sample("s2")],
@@ -184,7 +197,7 @@ def test_verify_detects_changed_image(tmp_path):
 
     assert verify_seal(loaded) == []
 
-    (root / "images" / "s1.png").write_bytes(b"tampered")
+    (root / "images" / "s1.png").write_bytes(_png(4, 4, "black"))
     problems = verify_seal(loaded)
     assert any("图片内容与封存摘要不一致" in problem for problem in problems)
 
@@ -298,3 +311,365 @@ def test_assign_splits_requires_group():
 def test_assign_splits_rejects_bad_ratios():
     with pytest.raises(SealError):
         assign_splits(_entries(6), (0, 0, 0))
+
+
+# ---------- 证据框：坐标口径必须可换算，否则定位指标不可信 ----------
+
+def test_pixel_boxes_require_image_size(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", engineering_items=[
+                {"type": "diameter", "raw_text": "4-Ø10", "box": [10, 10, 60, 40]},
+            ])],
+        )
+
+    assert "box_space=pixel" in str(error.value)
+
+
+def test_pixel_box_with_image_size_is_kept(tmp_path):
+    _, seal = _build(
+        tmp_path,
+        [_sample("s1", box_space="pixel", image_width=1000, image_height=800,
+                 engineering_items=[
+                     {"type": "diameter", "raw_text": "4-Ø10", "box": [10, 10, 60, 40]},
+                 ])],
+    )
+
+    sample = seal["samples"][0]
+    assert sample["box_space"] == "pixel"
+    assert sample["image_width"] == 1000
+    assert sample["engineering_items"][0]["box"] == [10.0, 10.0, 60.0, 40.0]
+
+
+def test_normalized_box_out_of_range_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="normalized", engineering_items=[
+                {"type": "diameter", "raw_text": "4-Ø10", "box": [0.1, 0.1, 1.4, 0.4]},
+            ])],
+        )
+
+    assert "归一化 box" in str(error.value)
+
+
+def test_reversed_box_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="normalized", engineering_items=[
+                {"type": "diameter", "raw_text": "4-Ø10", "box": [0.5, 0.2, 0.4, 0.3]},
+            ])],
+        )
+
+    assert "left<right" in str(error.value)
+
+
+# ---------- 图片尺寸/坐标/结构：封存件不能自称可信 ----------
+
+def test_declared_image_size_must_match_actual(tmp_path):
+    root = _write_dataset(
+        tmp_path,
+        [_sample("s1", box_space="pixel", image_width=1000, image_height=800,
+                 engineering_items=[
+                     {"type": "diameter", "raw_text": "Ø10", "box": [10, 10, 60, 40]},
+                 ])],
+        contents={"s1": _png(4, 4)},
+    )
+    with pytest.raises(SealError) as error:
+        build_seal(root, root / "dataset.jsonl", "dims")
+
+    assert "与真实" in str(error.value)
+
+
+def test_non_finite_box_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="pixel", image_width=4, image_height=4,
+                     engineering_items=[
+                         {"type": "diameter", "raw_text": "Ø10",
+                          "box": [0, 0, float("inf"), 4]},
+                     ])],
+        )
+
+    assert "Infinity" in str(error.value)
+
+
+def test_pixel_box_outside_canvas_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="pixel", image_width=4, image_height=4,
+                     engineering_items=[
+                         {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 9, 4]},
+                     ])],
+        )
+
+    assert "超出画布" in str(error.value)
+
+
+def test_reencoded_same_pixels_is_rejected(tmp_path):
+    root = tmp_path / "data"
+    (root / "images").mkdir(parents=True)
+    normal = tmp_path / "normal.png"
+    optimized = tmp_path / "optimized.png"
+    Image.new("RGB", (16, 16), "white").save(normal, format="PNG")
+    Image.new("RGB", (16, 16), "white").save(optimized, format="PNG", optimize=True)
+    assert normal.read_bytes() != optimized.read_bytes()
+    (root / "images" / "s1.png").write_bytes(normal.read_bytes())
+    (root / "images" / "s2.png").write_bytes(optimized.read_bytes())
+    lines = [
+        json.dumps(_sample("s1"), ensure_ascii=False),
+        json.dumps(_sample("s2"), ensure_ascii=False),
+    ]
+    (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(SealError) as error:
+        build_seal(root, root / "dataset.jsonl", "dup")
+
+    assert "像素内容与" in str(error.value)
+
+
+def test_group_is_casefolded_before_leak_check(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [
+                _sample("s1", group="Template-A/shaft-1", split="dev"),
+                _sample("s2", group="template-a/shaft-1/", split="test"),
+            ],
+        )
+
+    assert "同组样本必须留在同一 split" in str(error.value)
+
+
+def test_verify_rejects_missing_files_section(tmp_path):
+    _, seal = _build(tmp_path, [_sample("s1")])
+    broken = {key: value for key, value in seal.items() if key not in ("files", "digest")}
+    broken["digest"] = _digest(broken)
+
+    problems = verify_seal(broken)
+
+    assert any("缺少字段" in problem for problem in problems)
+
+
+# ---------- 感知近重复：缩放/换编码/调亮度/裁切不能绕过跨 split 检查 ----------
+
+def _drawing(seed=0, width=240, height=160):
+    from PIL import ImageDraw
+
+    image = Image.new("RGB", (width, height), "white")
+    draw = ImageDraw.Draw(image)
+    for index in range(6):
+        left = 10 + index * 35 + seed * 3
+        draw.rectangle([left, 15 + seed, left + 22, 55], outline="black", width=2)
+    draw.rectangle([10, 70, width - 10, height - 10], outline="black", width=2)
+    draw.line([20, 90, width - 30, 120], fill="black", width=2)
+    draw.text((20, 130), f"PART-{seed}-M10", fill="black")
+    return image
+
+
+def _other_drawing(seed=0, width=240, height=160):
+    """版式不同的另一张图：圆、斜线、不同文字位置。"""
+
+    from PIL import ImageDraw
+
+    image = Image.new("RGB", (width, height), "white")
+    draw = ImageDraw.Draw(image)
+    for index in range(3):
+        radius = 20 + 12 * index
+        center_x = 50 + 70 * index
+        center_y = 60 + 25 * index
+        draw.ellipse(
+            [center_x - radius, center_y - radius, center_x + radius, center_y + radius],
+            outline="black",
+            width=3,
+        )
+        draw.line([center_x - radius, center_y, center_x + radius, center_y], width=2)
+    draw.polygon([(20, 140), (120, 100), (220, 135)], outline="black")
+    draw.text((150, 20), f"PLATE {seed}", fill="black")
+    return image
+
+
+def _png_bytes(image, **save_options):
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", **save_options)
+    return buffer.getvalue()
+
+
+def _jpeg_bytes(image, quality=80):
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality)
+    return buffer.getvalue()
+
+
+def _build_with_contents(tmp_path, samples, contents):
+    root = _write_dataset(tmp_path, samples, contents=contents)
+    return build_seal(root, root / "dataset.jsonl", "near-dup")
+
+
+def test_resized_reencoded_variant_across_groups_is_rejected(tmp_path):
+    base = _drawing(0)
+    variant = base.resize((120, 80), Image.Resampling.LANCZOS)
+    with pytest.raises(SealError) as error:
+        _build_with_contents(
+            tmp_path,
+            [_sample("s1", group="g1"), _sample("s2", group="g2", split="test")],
+            {"s1": _png_bytes(base), "s2": _jpeg_bytes(variant)},
+        )
+
+    assert "指纹相似度" in str(error.value)
+    assert "同源变体必须同组" in str(error.value)
+
+
+def test_brightness_variant_across_groups_is_rejected(tmp_path):
+    from PIL import ImageEnhance
+
+    base = _drawing(0)
+    brighter = ImageEnhance.Brightness(base).enhance(1.15)
+    with pytest.raises(SealError) as error:
+        _build_with_contents(
+            tmp_path,
+            [_sample("s1", group="g1"), _sample("s2", group="g2")],
+            {"s1": _png_bytes(base), "s2": _png_bytes(brighter)},
+        )
+
+    assert "指纹相似度" in str(error.value)
+
+
+def test_cropped_variant_across_groups_is_rejected(tmp_path):
+    base = _drawing(0)
+    cropped = base.crop((0, 0, 144, 160))  # 左侧 60%，模拟裁掉标题栏/右侧留白
+    with pytest.raises(SealError) as error:
+        _build_with_contents(
+            tmp_path,
+            [_sample("s1", group="g1"), _sample("s2", group="g2")],
+            {"s1": _png_bytes(base), "s2": _png_bytes(cropped)},
+        )
+
+    assert "指纹相似度" in str(error.value)
+
+
+def test_rotated_scan_variant_across_groups_is_rejected(tmp_path):
+    base = _drawing(0)
+    rotated = base.transpose(Image.Transpose.ROTATE_90)  # 整页被转 90°，常见于扫描/手机翻拍
+    with pytest.raises(SealError) as error:
+        _build_with_contents(
+            tmp_path,
+            [_sample("s1", group="g1"), _sample("s2", group="g2")],
+            {"s1": _png_bytes(base), "s2": _png_bytes(rotated)},
+        )
+
+    assert "指纹相似度" in str(error.value)
+
+
+def test_variants_in_same_group_are_allowed(tmp_path):
+    base = _drawing(0)
+    variant = base.resize((120, 80), Image.Resampling.LANCZOS)
+    root = _write_dataset(
+        tmp_path,
+        [_sample("s1", group="same"), _sample("s2", group="same")],
+        contents={"s1": _png_bytes(base), "s2": _jpeg_bytes(variant)},
+    )
+
+    seal = build_seal(root, root / "dataset.jsonl", "same-group")
+
+    assert seal["counts"]["total"] == 2
+
+
+def test_visually_different_drawings_are_not_flagged(tmp_path):
+    root = _write_dataset(
+        tmp_path,
+        [_sample("s1", group="g1"), _sample("s2", group="g2")],
+        contents={"s1": _png_bytes(_drawing(0)), "s2": _png_bytes(_other_drawing(1))},
+    )
+
+    seal = build_seal(root, root / "dataset.jsonl", "distinct")
+
+    assert seal["counts"]["total"] == 2
+
+
+def test_distinct_from_override_is_recorded(tmp_path):
+    base = _drawing(0)
+    variant = base.resize((120, 80), Image.Resampling.LANCZOS)
+    root = _write_dataset(
+        tmp_path,
+        [
+            _sample("s1", group="g1", distinct_from=["s2"]),
+            _sample("s2", group="g2"),
+        ],
+        contents={"s1": _png_bytes(base), "s2": _jpeg_bytes(variant)},
+    )
+
+    seal = build_seal(root, root / "dataset.jsonl", "override")
+
+    samples = {sample["sample_id"]: sample for sample in seal["samples"]}
+    assert samples["s1"]["distinct_from"] == ["s2"]
+
+
+def test_distinct_from_unknown_id_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [_sample("s1", distinct_from=["ghost"])])
+
+    assert "distinct_from 引用了不存在的样本" in str(error.value)
+
+
+def test_perceptual_fingerprint_is_recorded_and_verified(tmp_path):
+    # 纯色图没有可比结构，指纹为空串；用有内容的图验证记录格式。
+    root = _write_dataset(tmp_path, [_sample("s1")], contents={"s1": _png_bytes(_drawing(0))})
+    seal = build_seal(root, root / "dataset.jsonl", "fingerprint")
+    path = write_seal(seal, tmp_path / "seal.json")
+    loaded = load_seal(path)
+
+    record = loaded["files"][0]["perceptual"]
+    assert record["version"] == "gray24-cosine/1"
+    assert len(record["full"]) == 64
+    assert verify_seal(loaded) == []
+
+
+def test_verify_rejects_broken_perceptual_fingerprint(tmp_path):
+    _, seal = _build(tmp_path, [_sample("s1")])
+    seal["files"][0]["perceptual"]["full"] = "not-a-hash"
+    seal["digest"] = _digest({key: value for key, value in seal.items() if key != "digest"})
+
+    problems = verify_seal(seal)
+
+    assert any("全图感知指纹" in problem for problem in problems)
+
+
+# ---------- EXIF 方向：带证据框时坐标口径无法判定，必须拒绝 ----------
+
+def _jpeg_with_orientation(image, orientation):
+    buffer = io.BytesIO()
+    exif = Image.Exif()
+    exif[274] = orientation
+    image.save(buffer, format="JPEG", exif=exif, quality=90)
+    return buffer.getvalue()
+
+
+def test_exif_orientation_with_boxes_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build_with_contents(
+            tmp_path,
+            [_sample("s1", box_space="pixel", image_width=240, image_height=160,
+                     engineering_items=[
+                         {"type": "diameter", "raw_text": "Ø10", "box": [10, 10, 60, 40]},
+                     ])],
+            {"s1": _jpeg_with_orientation(_drawing(0), 6)},
+        )
+
+    assert "EXIF 方向标记" in str(error.value)
+
+
+def test_exif_orientation_without_boxes_is_recorded(tmp_path):
+    root = _write_dataset(
+        tmp_path,
+        [_sample("s1")],
+        contents={"s1": _jpeg_with_orientation(_drawing(0), 6)},
+    )
+
+    seal = build_seal(root, root / "dataset.jsonl", "orientation")
+
+    assert seal["files"][0]["orientation"] == 6
