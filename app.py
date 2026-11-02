@@ -150,6 +150,13 @@ def recognize():
             file.stream.seek(0)
             with Image.open(file.stream, formats=[image_format]) as image:
                 image_width, image_height = image.size
+                cloud_mode = str(app.config["HUAWEI_MODE"]).strip().lower() in {"sdk", "huawei", "huaweicloud", "cloud"}
+                if cloud_mode and image.getexif().get(274, 1) != 1:
+                    # 自动旋转和坐标映射尚未验收，先拒绝可能与页面显示不一致的输入。
+                    return jsonify({
+                        "error": "图片含EXIF旋转或镜像方向，请按显示方向重新导出并移除方向标记后上传。",
+                        "error_code": "EXIF_ORIENTATION_UNSUPPORTED",
+                    }), 400
                 image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
         return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
