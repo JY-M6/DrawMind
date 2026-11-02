@@ -79,8 +79,13 @@ def test_rz_reasonable_value_is_accepted():
     assert "roughness_out_of_range" not in _rules("Rz6.3")
 
 
+def test_rz_first_series_upper_bound_is_accepted():
+    # GB/T 1031 Rz 第一系列上限 1600，不能再按 1000 误报。
+    assert "roughness_out_of_range" not in _rules("Rz1600")
+
+
 def test_rz_out_of_range_is_flagged():
-    assert "roughness_out_of_range" in _rules("Rz1200")
+    assert "roughness_out_of_range" in _rules("Rz1700")
 
 
 # ---------- 配合代号与公差 ----------
