@@ -9,20 +9,37 @@
 
 2026年10月28日T05后端增量见[T05记录](tasks/T05.md)：成功响应增加task.task_id及原图image_width/image_height、coordinate_space；blocks增加block_id/text_raw/polygon。task不是完整版本接口，原始OCR响应仅服务端关联保存。原有job_id/provider/result/blocks继续保留。
 
-本页描述当前实际路由（2026年10月17日更新）。方案中的异步任务、修订和查询接口尚未实现，不能按拟定接口直接联调。
+本页路由按2026年11月2日已合并实现更新。基础字段修订、当前/历史任务读取、同版导出和图纸库查询已实现；识别仍使用同步的 `POST /api/recognize`，没有异步任务创建接口。
 
 | 方法与路径 | 用途 | 当前响应 |
 | --- | --- | --- |
 | GET / | 初版页面 | HTML |
 | GET /api/health | 应用健康与模式 | status、ocr_mode、service |
+| GET /api/drawings | 图纸库查询与分页 | items、total、page、page_size；每任务最新成功快照 |
 | GET /api/tasks/{task_id} | 当前任务及结果 | 完整快照；可选result_version读取历史，缺失404 |
 | PATCH /api/tasks/{task_id}/fields | 基础字段复核或独立区域保存 | result_version、field_id、review_status、reason；冲突409 |
 | POST /api/recognize | 同步上传识别 | job_id、provider、result、blocks |
 | GET /api/export/{job_id} | 结果Excel | 可选result_version；响应头及文件名标版本，缺省最新版 |
 
+## 图纸库查询
+
+`GET /api/drawings` 已随 PR #30 合并，C可直接接入。完整字段取值、排序与已执行验证见[A1实际契约](tasks/A1.md)，以下为当前实现摘要，非拟议接口。
+
+| 参数 | 当前规则 |
+| --- | --- |
+| drawing_number、name、material | 可选；去首尾空白、不区分大小写的包含匹配，多条件取交集，特殊符号按普通文本处理 |
+| page | 默认1，范围1至2147483647 |
+| page_size | 默认20，范围1至100 |
+
+返回 `items`、`total`、`page`、`page_size`。每项包括 `task_id`、`result_version`、`drawing_number`、`name`、`material`、`provider`、`mode`、`created_at`。业务值来自最新快照 `result.fields` 的当前值；缺失或全部不适用返回null，不回填旧版本或OCR原值。created_at沿用已保存格式，缺失为null，不伪造UTC。
+
+只读取SQLite中每任务的最新快照并筛选 `status=completed`；最新快照失败时不回退到历史成功版，旧JSON文件不自动扫描入库。按创建时间降序、task_id升序稳定排序。空库、无匹配、越过末页均返回200及空items，total保留当前筛选总数；非法分页返回400与 `INVALID_PAGINATION`。
+
+打开详情和导出时必须使用列表条目的同一 `task_id` 与 `result_version`，分别调用 `GET /api/tasks/{task_id}?result_version=2` 和 `GET /api/export/{task_id}?result_version=2`。查询后端已实现，不表示C页面或真实图纸效果已验收。
+
 ## 识别请求与结果
 
-请求为multipart/form-data，file必填；demo_text可选，仅Demo使用。允许png、jpg、jpeg、bmp、tif、tiff、webp；图片须通过Pillow结构验证及首帧解码，真实格式须与后缀匹配。空文件、损坏图片及触发Pillow像素上限保护的图片在保存和构建OCR客户端前返回400。默认整体请求上限12MiB；这不是云API的图片大小保证，云端尺寸和编码体积限制仍待T02补齐。
+请求为multipart/form-data，file必填；demo_text可选，仅Demo使用。允许png、jpg、jpeg、bmp、tif、tiff、webp；图片须通过Pillow结构验证及首帧解码，真实格式须与后缀匹配。空文件、损坏图片及触发Pillow像素上限保护的图片在保存和构建OCR客户端前返回400。默认整体请求上限12MiB；云端尺寸和编码体积检查已实现，规则见本页云输入说明。PR #25已合并EXIF方向保护：SDK类模式拒绝非默认方向标记，返回400/EXIF_ORIENTATION_UNSUPPORTED；这不代表已实现自动旋转或坐标逆变换。
 
 ```json
 {
