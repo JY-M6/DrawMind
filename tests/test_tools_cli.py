@@ -4,14 +4,12 @@
 """
 
 import io
-import io
 import json
 import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image
-
+import pytest
 from PIL import Image
 
 REPO = Path(__file__).resolve().parents[1]
@@ -434,11 +432,13 @@ def test_empty_conversion_does_not_destroy_existing_predictions(tmp_path):
 
 # ---------- 位置对位：uuid 文件名下按位置对位是不可靠的 ----------
 
-def test_uuid_job_ids_cannot_use_positional_mapping(tmp_path):
-    """app 用 uuid.uuid4().hex 作 job_id，按文件名排序对位会随机错配。
 
-    uuid 字典序与封存顺序无关，错配后 unmatched 为空、stats 正常、全程无报错——
-    评测数字会静默地全是错的。默认必须拒绝，要求显式 --map。
+
+def test_conversion_writes_atomically(tmp_path, monkeypatch):
+    """转换写文件必须走「临时文件 + 原子替换」。
+
+    直接写目标文件会先截断再写：中途失败就把已有的好预测变成半成品，
+    而且现场只剩一个截断的文件，没有线索。
     """
     root, raw = _raw_dataset(tmp_path, count=1)
     plan = _plan(root, raw)
@@ -449,91 +449,25 @@ def test_uuid_job_ids_cannot_use_positional_mapping(tmp_path):
     )
     assert build.returncode == 0, build.stderr
 
-    outputs = _cloud_output(tmp_path, "a" * 32, [], [])
-    convert = _run(
-        "tools/cloud_output_to_predictions.py",
-        "--outputs", str(outputs),
-        "--seal", str(tmp_path / "seal.json"),
-        "--out", str(tmp_path / "preds.jsonl"),
-    )
-    assert convert.returncode == 2
-    assert "uuid" in convert.stderr
-    assert not (tmp_path / "preds.jsonl").exists()
-
-
-def test_explicit_map_is_accepted_with_uuid_job_ids(tmp_path):
-    """显式 --map 是 uuid 文件名下的正确用法，必须能跑通。"""
-    root, raw = _raw_dataset(tmp_path, count=1)
-    plan = _plan(root, raw)
-    build = _run(
-        "tools/seal_dataset.py", "build",
-        "--root", str(root), "--dataset", str(plan),
-        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
-    )
-    assert build.returncode == 0, build.stderr
-
-    outputs = _cloud_output(tmp_path, "b" * 32, [], [])
-    convert = _run(
-        "tools/cloud_output_to_predictions.py",
-        "--outputs", str(outputs),
-        "--seal", str(tmp_path / "seal.json"),
-        "--out", str(tmp_path / "preds.jsonl"),
-        "--map", "b" * 32 + "=c0",
-    )
-    assert convert.returncode == 0, convert.stderr
-    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
-    assert record["sample_id"] == "c0"
-
-
-def test_map_with_unknown_job_id_is_rejected(tmp_path):
-    """--map 里 job_id 拼错必须报错，不能静默落到位置对位。"""
-    root, raw = _raw_dataset(tmp_path, count=1)
-    plan = _plan(root, raw)
-    build = _run(
-        "tools/seal_dataset.py", "build",
-        "--root", str(root), "--dataset", str(plan),
-        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
-    )
-    assert build.returncode == 0, build.stderr
-
     outputs = _cloud_output(tmp_path, "job001", [], [])
-    convert = _run(
-        "tools/cloud_output_to_predictions.py",
-        "--outputs", str(outputs),
-        "--seal", str(tmp_path / "seal.json"),
-        "--out", str(tmp_path / "preds.jsonl"),
-        "--map", "job001x=c0",
-    )
-    assert convert.returncode == 2
-    assert "不存在" in convert.stderr
+    out = tmp_path / "preds.jsonl"
 
+    import tools.cloud_output_to_predictions as conv
 
-def test_empty_conversion_does_not_destroy_existing_predictions(tmp_path):
-    """转换不出记录时不能清空已有的好预测文件。"""
-    root, raw = _raw_dataset(tmp_path, count=1)
-    plan = _plan(root, raw)
-    build = _run(
-        "tools/seal_dataset.py", "build",
-        "--root", str(root), "--dataset", str(plan),
-        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
-    )
-    assert build.returncode == 0, build.stderr
+    original = conv.Path.write_text
 
-    good = tmp_path / "preds.jsonl"
-    good.write_text('{"sample_id": "c0", "engineering_items": []}\n', encoding="utf-8")
+    def exploding_write_text(self, *args, **kwargs):
+        # 只让临时文件写入失败，模拟中途崩溃
+        if str(self).endswith(".tmp"):
+            raise OSError("模拟写入中断")
+        return original(self, *args, **kwargs)
 
-    # 所有 job 都是失败状态 → 没有可写记录
-    outputs = tmp_path / "outputs"
-    outputs.mkdir(exist_ok=True)
-    (outputs / "job001.json").write_text(
-        json.dumps({"status": "failed"}), encoding="utf-8"
-    )
-    convert = _run(
-        "tools/cloud_output_to_predictions.py",
-        "--outputs", str(outputs),
-        "--seal", str(tmp_path / "seal.json"),
-        "--out", str(good),
-    )
-    assert convert.returncode == 2
-    # 已有文件必须原封不动
-    assert good.read_text(encoding="utf-8") == '{"sample_id": "c0", "engineering_items": []}\n'
+    monkeypatch.setattr(conv.Path, "write_text", exploding_write_text)
+    try:
+        with pytest.raises(OSError):
+            conv.convert(outputs, tmp_path / "seal.json", out)
+    finally:
+        monkeypatch.undo()
+
+    # 目标文件不能被创建或截断
+    assert not out.exists()

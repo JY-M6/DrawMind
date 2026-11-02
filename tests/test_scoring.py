@@ -947,23 +947,25 @@ def test_boolean_is_not_compatible_with_number(tmp_path):
     assert score(seal_path, preds)["items"]["micro"]["tp"] == 0
 
 
-def test_boolean_is_not_compatible_with_number(tmp_path):
-    """布尔与数字不能判成一致。
+def test_structured_field_not_submitted_is_not_compared(tmp_path):
+    """预测完全没提交该字段时，不参与本次比对（兼容只交 raw_text 的预测）。
 
-    Python 里 bool 是 int 的子类，`True == 1`。不显式区分的话，
-    预测把数量写成 true 会与真值的数量 1 判成一致，指标被抬高。
+    这与「提交了但值为空」是两种不同情况：
+    - 提交了值为空 → 这次解析没解析出来 → 整条错误；
+    - 根本没提交   → 无法核对 → 不参与比对。
 
-    真值侧的布尔在封存层就被拒了（见 test_dataset_seal.py），
-    这里测的是评分器自身的第二道防线：外部构造的预测文件可能绕过封存。
+    两者混为一谈会把指标往两个方向都带偏：把空值当未提交会放过漏解析，
+    把未提交当空值会惩罚合法的简化预测格式。
     """
     seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
-        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 1},
+        {"type": "diameter", "raw_text": "120±0.05",
+         "tolerance": {"upper": 0.05, "lower": -0.05}},
     ])])
     preds = _predictions(tmp_path, [{
         "sample_id": "s1", "fields": [],
-        "engineering_items": [
-            {"type": "diameter", "raw_text": "4-Ø10", "quantity": True},
-        ],
+        "engineering_items": [{"type": "diameter", "raw_text": "120±0.05"}],
     }])
 
-    assert score(seal_path, preds)["items"]["micro"]["tp"] == 0
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
+
+
