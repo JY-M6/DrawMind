@@ -24,7 +24,7 @@ def prepare_task(payload):
             fields.append({
                 "field_id": f"F{len(fields) + 1:02d}", "type": field_type, "type_label": label,
                 "value": None, "raw_text": "", "source_block_ids": [], "ocr_confidence": None,
-                "value_origin": "ocr", "review_status": "needs_review",
+                "value_origin": "ocr", "review_status": "needs_review", "region_id": None,
             })
     for field in fields:
         field.setdefault("original_value", deepcopy(field["value"]))

@@ -663,9 +663,20 @@ def parse_document(
         item["region_id"] = region_map.get(first_block)
 
     # 跨块公差：尺寸与偏差分处两块时保守配对，不唯一则不配。
-    tolerance_report = pair_cross_block_tolerances(
-        engineering_items, text_blocks, region_map
-    )
+    # 演示坐标是占位值，配出来的距离毫无几何意义，直接不配对。
+    if coordinate_space == ORIGINAL_PIXELS:
+        tolerance_report = pair_cross_block_tolerances(
+            engineering_items, text_blocks, region_map
+        )
+    else:
+        tolerance_report = {
+            "pairs": [],
+            "unpaired": [],
+            "conflicts": [],
+            "dangling_item_ids": [],
+            "degraded": True,
+            "degraded_reason": "坐标不是原图像素，跳过跨块公差配对",
+        }
     dangling = set(tolerance_report.get("dangling_item_ids", []))
     if dangling:
         engineering_items = [

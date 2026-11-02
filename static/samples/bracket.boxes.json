@@ -7,7 +7,6 @@
   "confidence": null,
   "blocks": [
     {
-      "region_id": "region_view",
       "text": "安装支架",
       "polygon": [
         {
@@ -33,7 +32,6 @@
       "height": 40
     },
     {
-      "region_id": "region_view",
       "text": "机械零件工程图 / MECHANICAL DRAWING",
       "polygon": [
         {
@@ -59,7 +57,6 @@
       "height": 25
     },
     {
-      "region_id": "region_view",
       "text": "技术要求",
       "polygon": [
         {
@@ -85,7 +82,6 @@
       "height": 29
     },
     {
-      "region_id": "region_view",
       "text": "1. 未注倒角 C1。",
       "polygon": [
         {
@@ -111,7 +107,6 @@
       "height": 26
     },
     {
-      "region_id": "region_view",
       "text": "2. 未注公差按 GB/T 1804-m 执行。",
       "polygon": [
         {
@@ -137,7 +132,6 @@
       "height": 26
     },
     {
-      "region_id": "region_view",
       "text": "3. 焊接后校平。",
       "polygon": [
         {
@@ -163,7 +157,6 @@
       "height": 27
     },
     {
-      "region_id": "region_view",
       "text": "备注：孔位对称。",
       "polygon": [
         {
@@ -189,7 +182,6 @@
       "height": 26
     },
     {
-      "region_id": "region_view",
       "text": "80×60",
       "polygon": [
         {
@@ -215,7 +207,6 @@
       "height": 22
     },
     {
-      "region_id": "region_view",
       "text": "M8",
       "polygon": [
         {
@@ -241,7 +232,6 @@
       "height": 22
     },
     {
-      "region_id": "region_view",
       "text": "C2",
       "polygon": [
         {
@@ -267,7 +257,6 @@
       "height": 22
     },
     {
-      "region_id": "region_view",
       "text": "Ra3.2",
       "polygon": [
         {
@@ -293,7 +282,6 @@
       "height": 22
     },
     {
-      "region_id": "region_titleblock",
       "text": "零件号",
       "polygon": [
         {
@@ -319,7 +307,6 @@
       "height": 24
     },
     {
-      "region_id": "region_titleblock",
       "text": "ZJ-2024-007",
       "polygon": [
         {
@@ -345,7 +332,6 @@
       "height": 21
     },
     {
-      "region_id": "region_titleblock",
       "text": "图纸名称",
       "polygon": [
         {
@@ -371,7 +357,6 @@
       "height": 24
     },
     {
-      "region_id": "region_titleblock",
       "text": "安装支架",
       "polygon": [
         {
@@ -397,7 +382,6 @@
       "height": 26
     },
     {
-      "region_id": "region_titleblock",
       "text": "材料",
       "polygon": [
         {
@@ -423,7 +407,6 @@
       "height": 24
     },
     {
-      "region_id": "region_titleblock",
       "text": "Q235",
       "polygon": [
         {
@@ -449,7 +432,6 @@
       "height": 23
     },
     {
-      "region_id": "region_titleblock",
       "text": "数量",
       "polygon": [
         {
@@ -475,7 +457,6 @@
       "height": 23
     },
     {
-      "region_id": "region_titleblock",
       "text": "2",
       "polygon": [
         {
@@ -501,7 +482,6 @@
       "height": 21
     },
     {
-      "region_id": "region_titleblock",
       "text": "表面处理",
       "polygon": [
         {
@@ -527,7 +507,6 @@
       "height": 23
     },
     {
-      "region_id": "region_titleblock",
       "text": "镀锌",
       "polygon": [
         {
