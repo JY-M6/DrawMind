@@ -731,6 +731,34 @@ def test_pixel_box_mislabeled_as_normalized_fails(tmp_path):
     assert "像素坐标请声明" in str(error.value)
 
 
+def test_pixel_box_outside_canvas_fails(tmp_path):
+    # 1000×1000 的图画到 5000：不是“位置偏”，是坐标口径错，直接失败。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "box": [0, 0, 5000, 4000]},
+        {"type": "thread", "raw_text": "M8×1.25-6H", "box": [500, 500, 600, 540]},
+    ])])
+
+    with pytest.raises(ScoringError) as error:
+        score(seal_path, preds)
+
+    assert "超出画布" in str(error.value)
+    assert "1000×1000" in str(error.value)
+
+
+def test_pixel_box_slight_edge_overflow_is_tolerated(tmp_path):
+    # OCR 框压到画布边缘 0.5%：仍可评分，不因一个边缘框让整份报告失败。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "box": [-5, -5, 300, 260]},
+        {"type": "thread", "raw_text": "M8×1.25-6H", "box": [500, 500, 1005, 1005]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+
+
 def test_symbol_normalization_does_not_collapse_different_values(tmp_path):
     # 归一化只统一符号，不能让 Ø10 与 Ø20 变成同一个键。
     seal_path, _ = _seal(tmp_path, [_sample(engineering_items=[

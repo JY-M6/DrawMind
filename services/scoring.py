@@ -405,6 +405,42 @@ def _validate_prediction_boxes(
             )
 
 
+def _validate_pixel_boxes_against_sample(
+    sample: Mapping[str, Any],
+    prediction: Mapping[str, Any],
+    problems: list[str],
+) -> None:
+    """像素框必须落在声明的画布内（允许 2% 的 OCR 边缘溢出），否则不是“位置偏”，是坐标口径错。
+
+    归一化框被误标成 pixel 时，数值集中在 0—1，形状上无法与“很小的 OCR 框”区分，
+    这里不猜；但把 5000 写进 1000 px 的画布必须直接失败，不能裁剪后算成“定位失败”。
+    """
+
+    if str(prediction.get("box_space") or "pixel").strip().lower() != "pixel":
+        return
+    width = prediction.get("image_width") or sample.get("image_width")
+    height = prediction.get("image_height") or sample.get("image_height")
+    if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+        return
+    sample_id = sample.get("sample_id")
+    for index, item in enumerate(prediction.get("engineering_items") or []):
+        if not isinstance(item, Mapping):
+            continue
+        box = item.get("box")
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            continue
+        try:
+            left, top, right, bottom = (float(value) for value in box)
+        except (TypeError, ValueError):
+            continue
+        if not (-0.02 * width <= left and -0.02 * height <= top
+                and right <= 1.02 * width and bottom <= 1.02 * height):
+            problems.append(
+                f"{sample_id}：预测 engineering_items[{index}] 的像素框 {list(box)} "
+                f"超出画布 {width}×{height}；像素坐标请落在图片内，归一化坐标请声明 box_space=normalized"
+            )
+
+
 def read_predictions(path: Path) -> dict[str, dict[str, Any]]:
     predictions: dict[str, dict[str, Any]] = {}
     problems: list[str] = []
@@ -492,6 +528,14 @@ def score(
     unknown = sorted(set(predictions) - {str(s.get("sample_id")) for s in seal.get("samples", [])})
     if unknown:
         raise ScoringError([f"预测里有 {len(unknown)} 个样本不在封存集：{unknown[:5]}"])
+
+    box_problems: list[str] = []
+    for sample in samples:
+        prediction = predictions.get(str(sample.get("sample_id")))
+        if prediction is not None:
+            _validate_pixel_boxes_against_sample(sample, prediction, box_problems)
+    if box_problems:
+        raise ScoringError(box_problems)
 
     field_totals: dict[str, dict[str, int]] = {}
     item_totals: dict[str, dict[str, int]] = {}
