@@ -664,3 +664,75 @@ def test_parser_gap_report_without_bare_number_leaves_bare_unparsed(tmp_path):
     totals = json.loads(out.read_text(encoding="utf-8"))["totals"]
     assert totals["unparsed"] == 1
     assert totals["text_match"] == 0
+
+
+def test_conversion_tolerates_non_list_regions(tmp_path):
+    """`regions` 不是数组时按「没有区域信息」处理，不能让整批转换崩掉。
+
+    旧版 app 或畸形输出可能把 regions 写成对象/数字；直接迭代一个整数会
+    抛 TypeError，一份坏输出就让整批评测零产出。
+    """
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(
+        tmp_path, "job001",
+        [{"type": "diameter", "raw_text": "4-Ø10", "region_id": "R1"}],
+        [],
+        regions=5,
+    )
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
+
+    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    # 映射不到时干脆不带该键，评分侧按「未标注」处理。
+    assert record["engineering_items"][0].get("region") is None
+
+
+def test_conflicting_duplicate_region_id_is_dropped(tmp_path):
+    """同一 region_id 指向两种类型时不下结论，而不是取最后一个。
+
+    猜一个会把该区域的 FP 记到错误的桶里，宁可让这些条目进「未标注」。
+    """
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(
+        tmp_path, "job001",
+        [{"type": "diameter", "raw_text": "4-Ø10", "region_id": "R1"}],
+        [],
+        regions=[
+            {"region_id": "R1", "type": "title_block"},
+            {"region_id": "R1", "type": "drawing_area"},
+        ],
+    )
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
+
+    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    # 映射不到时干脆不带该键，评分侧按「未标注」处理。
+    assert record["engineering_items"][0].get("region") is None

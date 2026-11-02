@@ -484,3 +484,67 @@ def test_cone_angle_is_not_swallowed_as_diameter_extra_value():
     plain = parse_engineering_items(["Ø32×120"])[0]
     assert plain["value"] == 32.0
     assert plain["extra_values"] == [120.0]
+
+
+# ---------- 数量前缀紧贴主体字母：不能把主体吃掉 ----------
+
+def test_quantity_prefix_glued_to_subject_keeps_subject():
+    """`3xR5`、`8xM6`、`4xC2` 里的 x 是数量乘号，主体不能被丢掉。
+
+    主体模式的 (?<![A-Za-z]) 保护本意是防止把单词里的 R/M/C 当标注开头；
+    但它同时会挡住紧贴的 x，让整条标注在技术区直接消失、在视图区退化成
+    「3」和「5」两个假条目。这里锁定两件事：主体仍在、数量仍在、原文完整。
+    """
+
+    radius = parse_engineering_items(["3xR5"])[0]
+    assert radius["type"] == "radius"
+    assert radius["quantity"] == 3
+    assert radius["raw_text"] == "3xR5"
+
+    thread = parse_engineering_items(["8xM6"])[0]
+    assert thread["type"] == "thread"
+    assert thread["quantity"] == 8
+
+    chamfer = parse_engineering_items(["4xC2"])[0]
+    assert chamfer["type"] == "chamfer"
+    assert chamfer["quantity"] == 4
+
+
+def test_glued_quantity_does_not_produce_bare_numbers_in_drawing_area():
+    """同一写法在视图区必须产出同一条主体，而不是两个裸数字。"""
+
+    items = parse_engineering_items(["3xR5"], [{"allow_bare_number": True}])
+
+    assert [(item["type"], item["raw_text"]) for item in items] == [("radius", "3xR5")]
+
+
+def test_fit_code_is_not_turned_into_multiplication():
+    """`50 X7` 是配合代号，X 后面没有空格，不能被当成乘号。"""
+
+    result = _run("配合：Ø50 X7")
+    diameters = _items(result, "diameter")
+
+    assert diameters[0]["fit_code"] == "X7"
+
+
+# ---------- 大写 X 两侧带空格：按乘号处理 ----------
+
+def test_uppercase_x_with_spaces_behaves_like_multiplication():
+    """`Ø32 X 120` 与 `Ø32X120` 必须同解，否则同一张图换空格就换个结果。"""
+
+    spaced = parse_engineering_items(["Ø32 X 120"])[0]
+    tight = parse_engineering_items(["Ø32X120"])[0]
+
+    assert spaced["type"] == tight["type"] == "diameter"
+    assert spaced["value"] == tight["value"] == 32.0
+    assert spaced["extra_values"] == tight["extra_values"] == [120.0]
+
+
+def test_uppercase_x_with_spaces_keeps_multi_dimension_together():
+    """`30 X 40 X 4 DEEP` 是一个槽的多维标注，不能拆成三个裸数字。"""
+
+    items = parse_engineering_items(["30 X 40 X 4 DEEP"], [{"allow_bare_number": True}])
+
+    assert len(items) == 1
+    assert items[0]["value"] == 30.0
+    assert items[0]["extra_values"] == [40.0, 4.0]

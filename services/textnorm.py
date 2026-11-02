@@ -27,9 +27,11 @@ def normalize_line(line: str) -> str:
     for dash in _DASH_VARIANTS:
         line = line.replace(dash, "-")
     # 只在数字之间把 x/X/* 归一化为乘号，避免破坏图号、材料号中的字母。
-    # 小写 x / * 允许两侧有空格（Φ20 x 30）；大写 X 只在不带空格时转，
-    # 避免把配合代号 “50 X7” 写成 “50×7”。
+    # 小写 x / * 允许两侧有空格（Φ20 x 30）；大写 X 分两种情形，见下两行。
     line = re.sub(r"(?<=\d)\s*[x*]\s*(?=\d)", "×", line)
+    # 大写 X 两侧都带空格时才是乘号（`30 X 40`、`SLOT 3 X 7.5`）；
+    # `50 X7` 这类配合代号 X 后没有空格，不能被改成 `50×7`。
+    line = re.sub(r"(?<=\d)\s+X\s+(?=\d)", "×", line)
     line = re.sub(r"(?<=\d)X(?=\d)", "×", line)
     line = re.sub(r"[ \t]+", " ", line)
     return line.strip()

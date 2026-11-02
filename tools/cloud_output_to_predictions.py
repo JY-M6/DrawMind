@@ -206,12 +206,28 @@ def convert(
         # app 的条目带的是运行时 region_id，封存真值用的是语义 region。
         # 这里按 regions[] 把 region_id 翻成语义标签，否则预测侧的 FP 会全部落进
         # 「未标注」桶，区域级精确率失去意义。
-        region_types = {
-            str(region.get("region_id")): str(region.get("type"))
-            for region in result.get("regions") or []
-            if isinstance(region, dict)
-            and str(region.get("type")) in ITEM_REGIONS
-        }
+        #
+        # regions 不是数组时（旧版 app、畸形输出）按「没有区域信息」处理：
+        # 直接迭代一个整数会抛 TypeError，一个坏字段让整批转换零产出。
+        raw_regions = result.get("regions")
+        region_list = raw_regions if isinstance(raw_regions, list) else []
+        region_types: dict[str, str] = {}
+        conflicted: set[str] = set()
+        for region in region_list:
+            if not isinstance(region, dict):
+                continue
+            region_id = str(region.get("region_id"))
+            region_type = str(region.get("type"))
+            if region_type not in ITEM_REGIONS:
+                continue
+            # 同一 region_id 指向两种类型时无法判断该信哪个，宁可不下结论：
+            # 猜一个会让该区域的 FP 记到错误的桶里。
+            if region_id in region_types and region_types[region_id] != region_type:
+                conflicted.add(region_id)
+                continue
+            region_types[region_id] = region_type
+        for region_id in conflicted:
+            region_types.pop(region_id, None)
 
         items = []
         for item in result.get("engineering_items") or []:
