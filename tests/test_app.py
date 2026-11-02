@@ -302,3 +302,64 @@ def test_coordinates_cannot_draw_invalid_fallback(monkeypatch, location, expecte
         assert block["polygon"] is None
         assert [block[key] for key in ("left", "top", "width", "height")] == [0, 0, 0, 0]
     assert_page_consumes(payload, "live", [expected])
+
+
+# ---------- 区域划分：上传所得真实原图尺寸必须贯通到 HTTP 响应 ----------
+
+def _png(width: int, height: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), "white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_regions_use_uploaded_image_size_in_http_response(monkeypatch):
+    """维护者复现：块在 x=300/400、y=700/750，1700×1200 原图里不在右下角。
+
+    旧实现拿文字包围盒当画布，这些块会被判成 title_block；修好后走真实尺寸，
+    必须落在 drawing_area，字段复核状态也随之是 needs_review。
+    """
+    from services.ocr_provider import OCRBlock
+
+    blocks = [
+        OCRBlock(text="名称", left=300, top=700, width=80, height=24, block_id="b001"),
+        OCRBlock(text="轴", left=400, top=700, width=40, height=24, block_id="b002"),
+        OCRBlock(text="材料", left=300, top=750, width=80, height=24, block_id="b003"),
+        OCRBlock(text="45钢", left=400, top=750, width=64, height=24, block_id="b004"),
+    ]
+    provider = SimpleNamespace(name="huaweicloud-ocr", recognize=lambda **kwargs: blocks)
+    monkeypatch.setattr(app_module, "build_ocr_provider", lambda config: provider)
+
+    response = app.test_client().post(
+        "/api/recognize", data={"file": (io.BytesIO(_png(1700, 1200)), "drawing.png")}
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["task"]["image_width"] == 1700
+    assert payload["task"]["image_height"] == 1200
+    meta = payload["result"]["region_meta"]
+    assert meta["basis"] == "image_canvas"
+    assert meta["degraded"] is False
+    assert meta["image_width"] == 1700 and meta["image_height"] == 1200
+    assert [region["type"] for region in payload["result"]["regions"]] == ["drawing_area"]
+    assert {field["review_status"] for field in payload["result"]["fields"]} == {"needs_review"}
+    # C 的检查器按文字块读 region_id，不能只给字段和条目。
+    region_id = payload["result"]["regions"][0]["region_id"]
+    assert [block["region_id"] for block in payload["blocks"]] == [region_id] * 4
+
+
+def test_demo_coordinates_do_not_produce_regions():
+    # 演示坐标是占位值，给真实图尺寸也不能当成区域证据，页面显示“—”更诚实。
+    response = app.test_client().post(
+        "/api/recognize",
+        data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png"), "demo_text": DEMO_TEXT},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["provider"] == "demo"
+    assert payload["result"]["regions"] == []
+    meta = payload["result"]["region_meta"]
+    assert meta["basis"] == "not_applicable"
+    assert meta["degraded"] is True
+    assert all(block["region_id"] is None for block in payload["blocks"])

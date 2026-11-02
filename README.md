@@ -138,6 +138,7 @@ Linux使用`.venv/bin/python`替换路径。生成的`核验记录/`不提交。
 | [团队协作](docs/team.md) | 主责、交接和验收 |
 | [路线图](docs/roadmap.md) | 阶段任务及依赖 |
 | [评测](docs/evaluation.md) | 数据合法性、分组、冻结和指标 |
+| [数据集评估](docs/datasets.md) | 外部数据源、许可与合成数据边界 |
 | [答辩](docs/competition.md) | 团队贡献、演示和交付 |
 | [接管记录](docs/A接管记录.md) | 基线结果及已确认缺口 |
 | [页面核验记录](docs/C接管记录.md) | 页面与示例模式核验、已修项、验证证据与阻塞 |
