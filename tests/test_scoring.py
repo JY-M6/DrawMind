@@ -676,3 +676,18 @@ def test_pixel_box_mislabeled_as_normalized_fails(tmp_path):
         score(seal_path, preds)
 
     assert "像素坐标请声明" in str(error.value)
+
+
+def test_symbol_normalization_does_not_collapse_different_values(tmp_path):
+    # 归一化只统一符号，不能让 Ø10 与 Ø20 变成同一个键。
+    seal_path, _ = _seal(tmp_path, [_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "value": 10},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø20", "value": 20}],
+    }])
+
+    items = score(seal_path, preds)["items"]["micro"]
+
+    assert (items["tp"], items["fp"], items["fn"]) == (0, 1, 1)
