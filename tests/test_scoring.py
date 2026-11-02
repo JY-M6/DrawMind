@@ -622,6 +622,29 @@ def test_localization_respects_structured_compatibility_inside_key(tmp_path):
     assert location["located"] == 0
 
 
+def test_localization_keeps_every_matched_item_in_the_denominator(tmp_path):
+    # 审计复现：两条真值都匹配上了，但「先最大化 IoU 达标」会占掉唯一能配上的预测框，
+    # 另一条真值再也配不上 → 分母缩水、成功率虚高（1/1 而不是 1/2）。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "quantity": 2, "box": [0, 0, 100, 100]},
+        {"type": "diameter", "raw_text": "Ø10", "quantity": 1, "box": [0, 0, 100, 100]},
+    ], image_width=100, image_height=100)])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 100, 100]},
+        {"type": "diameter", "raw_text": "Ø10", "quantity": 2, "box": [20, 20, 30, 30]},
+    ])])
+
+    report = score(seal_path, preds)
+    location = report["items"]["localization"]
+
+    assert report["items"]["micro"]["tp"] == 2
+    assert location["evaluated"] == 2
+    assert location["located"] == 1
+    assert location["rate"] == 0.5
+    # 分母不能比已匹配条目少，否则成功率是虚高的。
+    assert location["evaluated"] + location["untracked"] == report["items"]["micro"]["tp"]
+
+
 # ---------- 结构化字段：原文抄对、解析错不能算 TP ----------
 
 def test_structured_field_mismatch_breaks_item_match(tmp_path):

@@ -258,6 +258,61 @@ def _iou(
     return 0.0 if union <= 0 else intersection / union
 
 
+def _best_assignment(
+    allowed: list[list[int]],
+    good: set[tuple[int, int]],
+    size: int,
+) -> list[tuple[int, int]]:
+    """在允许的边里挑一组配对：先让**配上的条目最多**，再让 **IoU 达标的最多**。
+
+    只挑「达标数最多」的匹配会出问题：它可能占掉某个预测框，使另一条真值再也
+    配不上（结构化不兼容），那条真值就被静默丢掉——定位分母变小、成功率虚高。
+    所以覆盖数优先，达标数其次。
+
+    组内条目一般只有个位数，用状态压缩 DP 求最优；同键条目超过 12 个时退回
+    二分图最大匹配（覆盖数仍最优，达标数可能少算，方向是保守的）。
+    """
+
+    if size <= 12:
+        from functools import lru_cache
+
+        @lru_cache(maxsize=None)
+        def solve(index: int, mask: int) -> tuple[int, int, tuple[tuple[int, int], ...]]:
+            if index == size:
+                return 0, 0, ()
+            best = solve(index + 1, mask)  # 放弃这一条（覆盖不到时才会更优）
+            for right in allowed[index]:
+                if mask & (1 << right):
+                    continue
+                covered, good_count, rest = solve(index + 1, mask | (1 << right))
+                candidate = (
+                    covered + 1,
+                    good_count + (1 if (index, right) in good else 0),
+                    ((index, right),) + rest,
+                )
+                if candidate[:2] > best[:2]:
+                    best = candidate
+            return best
+
+        return list(solve(0, 0)[2])
+
+    matched_right: dict[int, int] = {}
+
+    def augment(index: int, seen: set[int]) -> bool:
+        for right in allowed[index]:
+            if right in seen:
+                continue
+            seen.add(right)
+            if right not in matched_right or augment(matched_right[right], seen):
+                matched_right[right] = index
+                return True
+        return False
+
+    for index in range(size):
+        augment(index, set())
+    return sorted((index, right) for right, index in matched_right.items())
+
+
 def _localize(
     pairs: list[tuple[int, int]],
     truth_items: list[Mapping[str, Any]],
@@ -275,9 +330,9 @@ def _localize(
     分组键是 `_item_key`（类型 + 规范化原文），组内还要求结构化字段兼容
     （数量/公差/螺纹…），否则 `4-Ø10` 数量 2 的框会被数量 4 的框冒领。
 
-    组内分三步：先最大化「IoU 达标」的配对数（避免贪心拆散嵌套框），再配
-    「有框但位置不达标」的，最后才是缺框。缺框条目单列 `untracked`，不进入
-    定位成功率的分母。
+    组内按「覆盖优先、达标其次」求配对：每条已匹配的真值都必须有归属，
+    有框的算 `evaluated`（`IoU ≥ 阈值` 另记 `located`），缺框的算 `untracked`，
+    两者之和恒等于已匹配条目数——分母不会因为配不上而缩水。
     """
 
     stats = {"evaluated": 0, "located": 0, "untracked": 0}
@@ -293,6 +348,7 @@ def _localize(
 
     for key in sorted(groups):
         truth_group, pred_group = groups[key]
+        size = len(truth_group)
         truth_boxes = [
             _unit_box(truth_items[index].get("box"), truth_space, truth_size[0], truth_size[1])
             for index in truth_group
@@ -301,55 +357,37 @@ def _localize(
             _unit_box(pred_items[index].get("box"), pred_space, pred_size[0], pred_size[1])
             for index in pred_group
         ]
-        compatible = [
-            (left, right)
-            for left, truth_index in enumerate(truth_group)
-            for right, pred_index in enumerate(pred_group)
-            if not _item_conflict(truth_items[truth_index], pred_items[pred_index])
-        ]
-        ious = {
-            (left, right): _iou(truth_boxes[left], pred_boxes[right])
-            for left, right in compatible
-            if truth_boxes[left] is not None and pred_boxes[right] is not None
-        }
-
-        used_truth: set[int] = set()
-        used_pred: set[int] = set()
-
-        def take(matched: list[tuple[int, int]], *, located: bool) -> None:
-            for left, right in matched:
-                if left in used_truth or right in used_pred:
+        allowed: list[list[int]] = [[] for _ in range(size)]
+        good: set[tuple[int, int]] = set()
+        for left, truth_index in enumerate(truth_group):
+            for right, pred_index in enumerate(pred_group):
+                if _item_conflict(truth_items[truth_index], pred_items[pred_index]):
                     continue
-                used_truth.add(left)
-                used_pred.add(right)
-                truth_index = truth_group[left]
-                item_type = str(truth_items[truth_index].get("type") or "unknown")
-                bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
+                allowed[left].append(right)
                 if truth_boxes[left] is None or pred_boxes[right] is None:
-                    stats["untracked"] += 1
                     continue
-                stats["evaluated"] += 1
-                bucket["evaluated"] += 1
-                if located:
-                    stats["located"] += 1
-                    bucket["located"] += 1
+                if _iou(truth_boxes[left], pred_boxes[right]) >= threshold:
+                    good.add((left, right))
 
-        good = [(left, right) for (left, right), iou in ious.items() if iou >= threshold]
-        take(_max_matching(good, len(truth_group)), located=True)
-
-        boxed = [
-            (left, right)
-            for left, right in compatible
-            if left not in used_truth and right not in used_pred and (left, right) in ious
-        ]
-        take(_max_matching(boxed, len(truth_group)), located=False)
-
-        rest = [
-            (left, right)
-            for left, right in compatible
-            if left not in used_truth and right not in used_pred
-        ]
-        take(_max_matching(rest, len(truth_group)), located=False)
+        matched = _best_assignment(allowed, good, size)
+        covered_truth = set()
+        for left, right in matched:
+            covered_truth.add(left)
+            truth_index = truth_group[left]
+            item_type = str(truth_items[truth_index].get("type") or "unknown")
+            bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
+            if truth_boxes[left] is None or pred_boxes[right] is None:
+                stats["untracked"] += 1
+                continue
+            stats["evaluated"] += 1
+            bucket["evaluated"] += 1
+            if (left, right) in good:
+                stats["located"] += 1
+                bucket["located"] += 1
+        # 配不上的真值也不能从分母里消失：它无法核对位置，记 untracked。
+        for left in range(size):
+            if left not in covered_truth:
+                stats["untracked"] += 1
     return stats, by_type
 
 
