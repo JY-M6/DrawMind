@@ -18,7 +18,7 @@ from services.excel_exporter import export_excel
 from services.extractor import extract_structured
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
 from services.revisions import apply_patch, prepare_task, validate_patch
-from services.task_store import RevisionError, create_snapshot, load_snapshot, revise_snapshot
+from services.task_store import RevisionError, create_snapshot, list_drawings, load_snapshot, revise_snapshot
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -270,6 +270,19 @@ def recognize():
 def _validate_task_id(task_id):
     if not re.fullmatch(r"[0-9a-f]{32}", task_id):
         raise RevisionError("INVALID_TASK_ID", "任务编号必须为32位小写十六进制文本。")
+
+
+@app.get("/api/drawings")
+def get_drawings():
+    pagination = {}
+    for key, default, maximum in (("page", "1", 2**31 - 1), ("page_size", "20", 100)):
+        value = request.args.get(key, default)
+        if (len(value) > 10 or not value.isascii() or not value.isdecimal()
+                or not 1 <= int(value) <= maximum):
+            raise RevisionError("INVALID_PAGINATION", "page须为正整数，page_size须为1至100的整数。")
+        pagination[key] = int(value)
+    filters = {key: request.args.get(key, "").strip() for key in ("drawing_number", "name", "material")}
+    return jsonify(list_drawings(_output_folder(), filters, **pagination))
 
 
 @app.get("/api/tasks/<task_id>")
