@@ -684,6 +684,46 @@ def test_structured_field_omitted_is_still_compatible(tmp_path):
     assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
 
 
+def test_structured_field_submitted_but_empty_is_an_error(tmp_path):
+    """预测提交了结构化字段却是空的，说明这次解析没解析出来，按整条错误处理。
+
+    与「未提交该字段」必须区分：解析产物里这些键始终存在（没解析出来时值为
+    null）。把 null 当成「没提交」，会让漏解析字段的预测被当成识别正确。
+    """
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "120±0.05",
+         "tolerance": {"upper": 0.05, "lower": -0.05}},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "120±0.05", "tolerance": None},
+        ],
+    }])
+
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 0
+
+
+def test_nested_structured_key_missing_is_an_error(tmp_path):
+    """嵌套字段里真值要求的键预测没给，整条判错。
+
+    真值要求公差带 6H，预测给了 thread 但没有 tolerance_class —— 不能算 TP。
+    """
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "thread", "raw_text": "M8×1.25-6H",
+         "thread": {"nominal_diameter": 8.0, "pitch": 1.25, "tolerance_class": "6H"}},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "thread", "raw_text": "M8×1.25-6H",
+             "thread": {"nominal_diameter": 8.0, "pitch": 1.25}},
+        ],
+    }])
+
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 0
+
+
 # ---------- 定位：同键内最大化达标配对，而不是先拿最高 IoU ----------
 
 def test_nested_same_key_boxes_use_maximum_matching(tmp_path):
