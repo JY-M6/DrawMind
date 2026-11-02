@@ -26,12 +26,15 @@ QUANTITY_PREFIX_RE = re.compile(
 
 THREAD_RE = re.compile(
     r"(?<![A-Za-z])M\s*(?P<diameter>\d+(?:\.\d+)?)"
-    r"(?:\s*×\s*(?P<pitch>\d+(?:\.\d+)?))?"
-    r"(?:\s*-\s*(?P<tolerance_class>\d{1,2}[A-Za-z]{1,2}))?",
+    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+)?))?"
+    r"(?P<suffix>(?:\s*(?:LH|RH))?"
+    r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
+    r"(?:\s*(?:LH|RH))?)",
 )
 
 ROUGHNESS_RE = re.compile(
-    r"(?<![A-Za-z])R(?P<kind>[az])\s*(?P<value>\d+(?:\.\d+)?)", re.IGNORECASE
+    r"(?<![A-Za-z])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:\.\d+)?)",
+    re.IGNORECASE,
 )
 
 CHAMFER_RE = re.compile(r"(?<![A-Za-z0-9])C\s*(?P<value>\d+(?:\.\d+)?)(?![A-Za-z0-9])")
@@ -44,19 +47,26 @@ ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+)?)\s*°")
 
 LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+)?)(?![\d.])")
 
+# 管螺纹：G1/2、Rc1/2、NPT 1/2。只保留原文与系列，不推算螺距。
+PIPE_THREAD_RE = re.compile(
+    r"(?<![A-Za-z])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:\.\d+)?(?:/\d+)?)"
+    r"\s*(?P<class>[A-Za-z]?)(?![A-Za-z0-9])"
+)
+
 # 主体之后紧跟的第二种数值，如 Ø32×120 的 120。
 EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:\.\d+)?)")
 
 SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:\.\d+)?)")
 
 DEVIATION_TOLERANCE_RE = re.compile(
-    r"\s*(?P<upper>[+\-]?\d+(?:\.\d+)?)\s*/\s*(?P<lower>[+\-]?\d+(?:\.\d+)?)"
+    r"\s*\(?\s*(?P<upper>[+\-]?\d+(?:\.\d+)?)\s*(?:/|\s)\s*"
+    r"(?P<lower>[+\-]?\d+(?:\.\d+)?)\s*\)?"
 )
 
 # 配合代号只接受形位公差带常用字母，且排除 M（螺纹）与 R/C 开头的粗糙度、倒角写法。
 FIT_CODE_RE = re.compile(
-    r"\s*(?P<fit>(?![MRrCc])(?:[A-Z]{1,2}|[a-z]{1,2})\d{1,2}"
-    r"(?:\s*/\s*(?![MRrCc])(?:[A-Z]{1,2}|[a-z]{1,2})\d{1,2})?)(?![A-Za-z0-9])"
+    r"\s*(?P<fit>(?![MRr]|IT)(?:[A-Z]{1,2}|[a-z]{1,2})\d{1,2}"
+    r"(?:\s*/\s*(?![MRr])(?:[A-Z]{1,2}|[a-z]{1,2})\d{1,2})?)(?![A-Za-z0-9])"
 )
 
 UNIT_RE = re.compile(r"\s*(?P<unit>mm|MM|毫米)")
@@ -69,6 +79,7 @@ INCOMPLETE_TAIL_HINT_RE = re.compile(
 # 按优先级排列的强符号模式；同一区间只归一个类型。
 _SYMBOL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("thread", THREAD_RE),
+    ("pipe_thread", PIPE_THREAD_RE),
     ("roughness", ROUGHNESS_RE),
     ("chamfer", CHAMFER_RE),
     ("diameter", DIAMETER_RE),
@@ -184,6 +195,14 @@ def _build_item(
 
     tolerance, end = _parse_tolerance(line, end)
     fit_code, end = _parse_fit_code(line, end)
+    if tolerance is None:
+        # 配合代号后的括号偏差，如 H7(+0.025/0)。
+        tolerance, end = _parse_tolerance(line, end)
+    tolerance_grade = None
+    grade = re.match(r"\s*(?P<grade>IT\d{1,2})(?![A-Za-z0-9])", line[end:])
+    if grade:
+        tolerance_grade = grade.group("grade")
+        end += grade.end()
     unit, end = _parse_unit(line, end)
 
     # 公差符号后没有数值时保留残缺原文，交给校核提示，禁止补猜。
@@ -207,6 +226,7 @@ def _build_item(
         "extra_values": extra_values,
         "unit": unit,
         "tolerance": tolerance,
+        "tolerance_grade": tolerance_grade,
         "incomplete_tail": incomplete_tail,
         "thread": None,
         "fit_code": fit_code,
@@ -219,18 +239,32 @@ def _build_item(
         else "needs_review",
     }
 
-    if item_type == "thread":
+    if item_type == "pipe_thread":
+        item["type"] = "thread"
+        item["value_text"] = match.group("size")
+        item["thread"] = {
+            "series": match.group("series"),
+            "size": match.group("size"),
+            "tolerance_class": match.group("class") or None,
+            "kind": "pipe",
+        }
+    elif item_type == "thread":
+        suffix = str(match.group("suffix") or "")
+        class_match = re.search(
+            r"\d{1,2}[A-Za-z]{1,2}(?:\s*[/-]?\s*\d{1,2}[A-Za-z]{1,2})?", suffix
+        )
         item["value"] = _to_float(match.group("diameter"))
         item["value_text"] = match.group("diameter")
         item["thread"] = {
             "nominal_diameter": _to_float(match.group("diameter")),
             "pitch": _to_float(match.group("pitch")),
-            "tolerance_class": match.group("tolerance_class"),
+            "tolerance_class": class_match.group(0).strip() if class_match else None,
+            "hand": "LH" if "LH" in suffix.upper() else None,
         }
     elif item_type == "roughness":
         item["value"] = _to_float(match.group("value"))
         item["value_text"] = match.group("value")
-        item["roughness"] = {"kind": f"R{match.group('kind').lower()}"}
+        item["roughness"] = {"kind": f"r{match.group('kind').lower()}"}
     else:
         item["value"] = _to_float(match.group("value"))
         item["value_text"] = match.group("value")
@@ -281,24 +315,29 @@ def parse_engineering_items(
             item["item_id"] = f"E{len(items) + 1:02d}"
             items.append(item)
 
-        # 裸数字必须有工程上下文：尺寸标签、公差、角度或乘号表达。
-        has_context = bool(DIMENSION_LABEL_RE.search(line)) or any(
-            symbol in line for symbol in ("±", "×", "°")
-        )
-        if has_context:
-            for match in LINEAR_RE.finditer(line):
-                if any(match.start() < end and start < match.end() for start, end in occupied):
-                    continue
-                item, start, end = _build_item(
-                    item_type="linear",
-                    match=match,
-                    line=line,
-                    line_index=line_index,
-                    line_meta=meta,
-                )
-                occupied.append((start, end))
-                item["item_id"] = f"E{len(items) + 1:02d}"
-                items.append(item)
+        # 裸数字必须有局部工程上下文：尺寸标签，或紧邻 ±/×/°/公差符号；
+        # 不能因为行内别处有 × 就把螺纹后的 “6H” 数字也当尺寸。
+        label_line = bool(DIMENSION_LABEL_RE.search(line))
+        for match in LINEAR_RE.finditer(line):
+            before = line[: match.start()].rstrip()
+            after = line[match.end() :].lstrip()
+            local = before.endswith(("±", "×", "°", "+", "-", "/", "Ø")) or after.startswith(
+                ("±", "×", "°", "+", "-", "/")
+            )
+            if not label_line and not local:
+                continue
+            if any(match.start() < end and start < match.end() for start, end in occupied):
+                continue
+            item, start, end = _build_item(
+                item_type="linear",
+                match=match,
+                line=line,
+                line_index=line_index,
+                line_meta=meta,
+            )
+            occupied.append((start, end))
+            item["item_id"] = f"E{len(items) + 1:02d}"
+            items.append(item)
 
     return items
 

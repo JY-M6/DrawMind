@@ -19,6 +19,9 @@ BROKEN_PNG = base64.b64decode(
 图片缓冲 = io.BytesIO()
 Image.new("RGB", (8, 8), "white").save(图片缓冲, format="PNG")
 SAMPLE_PNG = 图片缓冲.getvalue()
+云图片缓冲 = io.BytesIO()
+Image.new("RGB", (15, 15), "white").save(云图片缓冲, format="PNG")
+CLOUD_PNG = 云图片缓冲.getvalue()
 
 
 @pytest.fixture(autouse=True)
@@ -172,7 +175,7 @@ def test_failed_task_saved_without_sensitive_exception(stage, monkeypatch, caplo
             monkeypatch.setattr(app_module, "extract_structured", 失败)
     client = app.test_client()
     response = client.post(
-        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+        "/api/recognize", data={"file": (io.BytesIO(CLOUD_PNG), "sample.png")}
     )
     assert response.status_code == 502
     payload = response.get_json()
@@ -190,7 +193,7 @@ def test_failed_task_saved_without_sensitive_exception(stage, monkeypatch, caplo
 def test_missing_cloud_config_does_not_fall_back_to_demo(monkeypatch):
     monkeypatch.setitem(app.config, "HUAWEI_MODE", "sdk")
     response = app.test_client().post(
-        "/api/recognize", data={"file": (io.BytesIO(SAMPLE_PNG), "sample.png")}
+        "/api/recognize", data={"file": (io.BytesIO(CLOUD_PNG), "sample.png")}
     )
     assert response.status_code == 502
     assert response.get_json()["status"] == "failed"
@@ -363,3 +366,34 @@ def test_demo_coordinates_do_not_produce_regions():
     assert meta["basis"] == "not_applicable"
     assert meta["degraded"] is True
     assert all(block["region_id"] is None for block in payload["blocks"])
+
+
+def test_demo_coordinate_space_is_consistent_and_pairing_skipped():
+    response = app.test_client().post(
+        "/api/recognize",
+        data={
+            "file": (io.BytesIO(SAMPLE_PNG), "sample.png"),
+            "demo_text": "尺寸：Ø50\n+0.02",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["provider"] == "demo"
+    assert payload["task"]["coordinate_space"] == "demo_placeholder"
+    assert payload["result"]["region_meta"]["coordinate_space"] == "demo_placeholder"
+    # 占位坐标不能配出跨块公差。
+    assert payload["result"]["tolerance_pairs"]["pairs"] == []
+    assert payload["result"]["tolerance_pairs"]["degraded"] is True
+
+
+def test_prepared_missing_fields_carry_region_id():
+    from services.extractor import build_blocks, parse_document
+    from services.revisions import prepare_task
+
+    result = parse_document(build_blocks(["零件号：X", "材料：45钢"]), filename="x.png")
+    payload = prepare_task(
+        {"job_id": "job-1", "status": "done", "result": result, "provider": "demo"}
+    )
+
+    assert all("region_id" in field for field in payload["result"]["fields"])

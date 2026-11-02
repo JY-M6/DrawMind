@@ -1,6 +1,7 @@
 # 现有API与联调边界
 
 2026年11月1日T06修订：识别接口把上传图真实宽高传入结构化解析，区域判定改用原图坐标系；响应新增`result.region_meta`（判定依据与退化标记），`result.regions[]`增加`name`，`blocks[]`增加`region_id`。缺少原图尺寸时区域明确标记退化，演示坐标不划分区域。见[T06记录](tasks/T06.md)。
+2026年11月1日云输入检查见[T02补充记录](tasks/T02.md)：SDK类模式要求边长15至30000、总像素不超过1.6亿，Base64按本地保守10000000字节上限检查。不合规返回400/CLOUD_IMAGE_INVALID，在保存图片和构建OCR客户端前结束，不创建任务。Demo保持小图兼容，Pillow原有安全保护不放宽。
 
 2026年11月1日[T12同版Excel](tasks/T12.md)：网页下载绑定当前result_version；接口按所选完整快照生成十张工作表，保留原三表，新增任务、字段复核、问题、证据、工程条目、历史与人工区域明细。各表标注任务与版本，缺失置信度不补分。C逐项对照尚待验收。
 
@@ -46,7 +47,7 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构与规则版本，当前 `2026.10-b0.1`，未冻结 |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.11-b0.2`（T09 起），均未冻结 |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |
