@@ -969,3 +969,113 @@ def test_structured_field_not_submitted_is_not_compared(tmp_path):
     assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
 
 
+
+
+# ---------- 区域级条目指标：按真值/预测区域分桶 ----------
+
+def _region_report(report):
+    return (report.get("items") or {}).get("regions") or {}
+
+
+def test_region_level_items_bucket_by_truth_and_prediction(tmp_path):
+    """TP/FN 按真值区域，FP 按预测区域；各桶之和等于条目微平均。"""
+
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+        {"type": "thread", "raw_text": "M8", "region": "drawing_area"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+            {"type": "thread", "raw_text": "M8", "region": "drawing_area"},
+            {"type": "diameter", "raw_text": "Ø99", "region": "drawing_area"},
+        ],
+    }])
+
+    report = score(seal_path, preds)
+    regions = _region_report(report)
+
+    assert (regions["title_block"]["tp"], regions["title_block"]["fp"],
+            regions["title_block"]["fn"]) == (1, 0, 0)
+    assert (regions["drawing_area"]["tp"], regions["drawing_area"]["fp"],
+            regions["drawing_area"]["fn"]) == (1, 1, 0)
+    micro = report["items"]["micro"]
+    assert sum(entry["tp"] + entry["fp"] + entry["fn"] for entry in regions.values()) == (
+        micro["tp"] + micro["fp"] + micro["fn"]
+    )
+
+
+def test_region_tp_uses_truth_region_not_prediction(tmp_path):
+    """预测把区域标错也不能改写「这条真值属于哪」——否则错位预测会挤进正确区域。"""
+
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "Ø10", "region": "drawing_area"},
+        ],
+    }])
+
+    regions = _region_report(score(seal_path, preds))
+
+    assert regions["title_block"]["tp"] == 1
+    assert "drawing_area" not in regions
+
+
+def test_region_level_excludes_degraded_basis_into_unknown_bucket(tmp_path):
+    """区域判定退化的样本整体进「区域未判定」，不冒充真实区域，也不从总数消失。"""
+
+    seal_path, _ = _seal(tmp_path, [_sample(
+        fields=[],
+        region_basis="keyword_only",
+        engineering_items=[
+            {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+        ],
+    )])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø10", "region": "title_block"}],
+    }])
+
+    report = score(seal_path, preds)
+    regions = _region_report(report)
+
+    assert set(regions) == {"区域未判定"}
+    assert regions["区域未判定"]["tp"] == 1
+    micro = report["items"]["micro"]
+    assert regions["区域未判定"]["tp"] == micro["tp"]
+
+
+def test_region_metrics_are_absent_without_region_truth(tmp_path):
+    """真值与预测都没标区域时不输出区域维度，不硬造「未标注」表。"""
+
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø10"}],
+    }])
+
+    report = score(seal_path, preds)
+
+    assert report["items"]["regions"] is None
+    assert "区域级条目指标" not in render_markdown(report)
+
+
+def test_region_metrics_render_in_markdown(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "region": "drawing_area"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø10", "region": "drawing_area"}],
+    }])
+
+    text = render_markdown(score(seal_path, preds))
+
+    assert "区域级条目指标" in text
+    assert "视图区" in text

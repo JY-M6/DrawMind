@@ -32,6 +32,13 @@ SCHEMA_VERSION = "dataset-seal/1"
 SPLITS = ("dev", "validation", "test")
 KINDS = ("synthetic", "real")
 
+# 条目所在版面区域（可选真值）：区域级评测按它分桶。
+# 不写就进「未标注」，不从坐标反推——反推出来的区域不能当真值用。
+ITEM_REGIONS = ("title_block", "technical_notes", "drawing_area")
+# 区域判定依据；只有 image_canvas 的样本计入区域级指标，其余单列「区域未判定」。
+REGION_BASIS_IMAGE = "image_canvas"
+REGION_BASIS_VALUES = ("image_canvas", "keyword_only", "not_applicable")
+
 # 证据框坐标空间：pixel 为原图像素（left, top, right, bottom），normalized 为 0—1 归一化。
 # 像素框必须随样本给出原图宽高，否则无法和归一化预测比较，定位指标会算不准。
 BOX_SPACES = ("pixel", "normalized")
@@ -444,6 +451,13 @@ def _normalize_items(
         if not item_type:
             problems.append(f"{sample_id}：engineering_items[{index}] 缺少 type")
             continue
+        region = str(entry.get("region") or "").strip()
+        if region and region not in ITEM_REGIONS:
+            problems.append(
+                f"{sample_id}：engineering_items[{index}] 的 region={region!r} "
+                f"不在 {ITEM_REGIONS}"
+            )
+            region = ""
         box, box_problems = _normalize_box(
             entry.get("box"),
             sample_id,
@@ -465,6 +479,7 @@ def _normalize_items(
         item: dict[str, Any] = {
             "type": item_type,
             "raw_text": str(raw_text).strip(),
+            "region": region or None,
             "quantity": entry.get("quantity"),
             "tolerance": entry.get("tolerance"),
             "thread": entry.get("thread"),
@@ -567,6 +582,13 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
     if box_space not in BOX_SPACES:
         problems.append(f"{sample_id}：box_space={box_space!r} 不在 {BOX_SPACES}")
 
+    region_basis = str(entry.get("region_basis") or REGION_BASIS_IMAGE).strip().lower()
+    if region_basis not in REGION_BASIS_VALUES:
+        problems.append(
+            f"{sample_id}：region_basis={region_basis!r} 不在 {REGION_BASIS_VALUES}"
+        )
+        region_basis = REGION_BASIS_IMAGE
+
     image_width = entry.get("image_width")
     image_height = entry.get("image_height")
     for name, value in (("image_width", image_width), ("image_height", image_height)):
@@ -604,6 +626,7 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
         # 人工确认「与这些样本不是同一张图」后，可跳过感知近重复拦截；决定写进封存件备查。
         "distinct_from": distinct_from,
         "box_space": box_space,
+        "region_basis": region_basis,
         "image_width": image_width if isinstance(image_width, int) else None,
         "image_height": image_height if isinstance(image_height, int) else None,
         "fields": fields,

@@ -755,3 +755,32 @@ def test_boolean_in_nested_thread_value_is_rejected(tmp_path):
     assert "布尔值" in str(error.value)
 
 
+
+
+# ---------- 区域真值：可选标注，写错必须拒绝 ----------
+
+def test_item_region_is_preserved_in_seal(tmp_path):
+    _, seal = _build(tmp_path, [_sample("s1", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "region": "drawing_area"},
+    ])])
+
+    assert seal["samples"][0]["engineering_items"][0]["region"] == "drawing_area"
+    # 不写区域时保持 None，不从坐标反推。
+    assert seal["samples"][0]["region_basis"] == "image_canvas"
+
+
+def test_unknown_item_region_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [_sample("s1", engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10", "region": "view_north"},
+        ])])
+
+    assert "region=" in str(error.value)
+    assert "不在" in str(error.value)
+
+
+def test_unknown_region_basis_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [_sample("s1", region_basis="guessed")])
+
+    assert "region_basis" in str(error.value)

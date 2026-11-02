@@ -127,6 +127,13 @@ def _report_type(item: Mapping[str, Any]) -> str:
     return str(item.get("type") or item.get("hint") or "unknown").strip() or "unknown"
 
 
+def _item_region(item: Mapping[str, Any]) -> str:
+    """条目所在版面区域；没标注或不认识的值进「未标注」，不猜位置。"""
+
+    region = str(item.get("region") or "").strip()
+    return region if region in ITEM_REGIONS else REGION_UNLABELED
+
+
 def _counts(truth: Counter, predicted: Counter) -> tuple[int, int, int]:
     """多集匹配：重复预测只抵一次，多出来的算 FP。"""
 
@@ -322,6 +329,24 @@ LOCALIZATION_THRESHOLD = 0.5
 STRATA = ("template", "part_family", "clarity")
 DIMENSION_LABELS = {"template": "模板", "part_family": "零件家族", "clarity": "清晰度"}
 UNLABELED = "未标注"
+
+# 区域级条目指标：按条目所在版面区域分桶。
+# TP/FN 用真值的 region，FP 用预测的 region——预测区域不同不能改写「这条真值属于哪」，
+# 否则错位的预测会把自己算进正确区域的成绩里。
+ITEM_REGIONS = ("title_block", "technical_notes", "drawing_area")
+REGION_UNLABELED = "未标注"
+# 区域判定退化（缺原图尺寸、演示占位坐标）的样本整体进这个桶：
+# 不能把退化区域当成真实区域去凑分母，但也不能让它们从总数里消失。
+REGION_UNKNOWN_BASIS = "区域未判定"
+REGION_BASIS_IMAGE = "image_canvas"
+REGION_BASIS_VALUES = ("image_canvas", "keyword_only", "not_applicable")
+REGION_LABELS = {
+    "title_block": "标题栏",
+    "technical_notes": "技术要求区",
+    "drawing_area": "视图区",
+    REGION_UNLABELED: "未标注",
+    REGION_UNKNOWN_BASIS: "区域未判定",
+}
 
 
 def _unit_box(
@@ -712,6 +737,9 @@ def score(
     localization_total = {"evaluated": 0, "located": 0, "untracked": 0}
     localization_by_type: dict[str, dict[str, int]] = {}
     strata: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in STRATA}
+    # 区域级条目桶：TP/FN 按真值区域，FP 按预测区域；退化样本整体进「区域未判定」。
+    region_totals: dict[str, dict[str, int]] = {}
+    region_annotated = False
 
     for sample in samples:
         sample_id = str(sample.get("sample_id"))
@@ -785,6 +813,29 @@ def score(
                 continue
             item_type = _report_type(item)
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["fp"] += 1
+
+        # 区域级条目指标：只有 image_canvas 的样本按真实区域分桶；
+        # 区域判定退化的样本整体进「区域未判定」，不冒充任何真实区域，
+        # 也不从总数里消失——所有桶的 TP+FP+FN 之和必须等于条目微平均。
+        region_basis = str(sample.get("region_basis") or REGION_BASIS_IMAGE).strip()
+        region_is_canvas = region_basis == REGION_BASIS_IMAGE
+        for item in truth_items + pred_items:
+            if _item_region(item) in ITEM_REGIONS:
+                region_annotated = True
+                break
+
+        def _region_bucket(item: Mapping[str, Any]) -> dict[str, int]:
+            label = _item_region(item) if region_is_canvas else REGION_UNKNOWN_BASIS
+            return region_totals.setdefault(label, {"tp": 0, "fp": 0, "fn": 0})
+
+        for truth_index, pred_index in item_pairs:
+            _region_bucket(truth_items[truth_index])["tp"] += 1
+        for truth_index, item in enumerate(truth_items):
+            if truth_index not in matched_truth:
+                _region_bucket(item)["fn"] += 1
+        for pred_index, item in enumerate(pred_items):
+            if pred_index not in matched_pred:
+                _region_bucket(item)["fp"] += 1
 
         _add(field_micro, field_tp, field_fp, field_fn)
         _add(item_micro, item_tp, item_fp, item_fn)
@@ -921,6 +972,14 @@ def score(
             "micro": _metrics(**item_micro),
             "macro_f1": round(sum(macro_values) / len(macro_values), 4) if macro_values else None,
             "localization": localization,
+            "regions": (
+                {
+                    label: _metrics(**counts)
+                    for label, counts in sorted(region_totals.items())
+                }
+                if region_annotated
+                else None
+            ),
         },
         "strata": strata_report,
         "both_empty_samples": both_empty,
@@ -1044,6 +1103,21 @@ def render_markdown(report: Mapping[str, Any]) -> str:
 
     lines.append("## 分层")
     lines.append("")
+    region_entries = (report.get("items") or {}).get("regions") or {}
+    if region_entries:
+        lines.append("### 区域级条目指标")
+        lines.append("")
+        lines.append("TP/FN 按真值区域归桶，FP 按预测区域归桶；退化区域单列。")
+        lines.append("")
+        lines.append("| 区域 | TP | FP | FN | 精确率 | 召回率 | F1 |")
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+        for label, entry in region_entries.items():
+            lines.append(
+                f"| {REGION_LABELS.get(label, label)} | {entry['tp']} | {entry['fp']} | "
+                f"{entry['fn']} | {_fmt(entry['precision'])} | {_fmt(entry['recall'])} | "
+                f"{_fmt(entry['f1'])} |"
+            )
+        lines.append("")
     for dimension in STRATA:
         entries = report.get("strata", {}).get(dimension) or {}
         if not entries:
