@@ -187,7 +187,17 @@ def recognize():
                 json.dumps(raw_response, ensure_ascii=False, indent=2), encoding="utf-8"
             )
         stage = "结构化解析"
-        result = extract_structured(blocks, filename=file.filename)
+        # 区域划分依赖原图真实宽高：这里传上去，不能退化成用文字包围盒当画布。
+        # 演示坐标是占位值、不对应上传图，显式标记后区域结果不参与复核。
+        coordinate_space = (
+            "demo_placeholder" if provider.name == "demo" else "original_pixels"
+        )
+        result = extract_structured(
+            blocks,
+            filename=file.filename,
+            image_meta={"image_width": image_width, "image_height": image_height},
+            coordinate_space=coordinate_space,
+        )
         result.update(
             {
                 "job_id": job_id,
@@ -213,6 +223,17 @@ def recognize():
         _json_path(job_id).write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         return jsonify(failure), 502
 
+    # 文字块也要带 region_id：C 的检查器按块显示所属区域，不能只给字段和条目。
+    block_region = {}
+    for region in result.get("regions", []):
+        for block_id in region.get("block_ids", []):
+            block_region.setdefault(block_id, region["region_id"])
+    block_payload = []
+    for block in blocks:
+        item = block.to_dict()
+        item["region_id"] = block_region.get(item.get("block_id"))
+        block_payload.append(item)
+
     payload = {
         "job_id": job_id,
         "task": {
@@ -226,7 +247,7 @@ def recognize():
         },
         "provider": provider.name,
         "result": result,
-        "blocks": [block.to_dict() for block in blocks],
+        "blocks": block_payload,
     }
     payload = prepare_task(payload)
     create_snapshot(_output_folder(), payload)

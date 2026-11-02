@@ -1,5 +1,7 @@
 # 现有API与联调边界
 
+2026年11月1日T06修订：识别接口把上传图真实宽高传入结构化解析，区域判定改用原图坐标系；响应新增`result.region_meta`（判定依据与退化标记），`result.regions[]`增加`name`，`blocks[]`增加`region_id`。缺少原图尺寸时区域明确标记退化，演示坐标不划分区域。见[T06记录](tasks/T06.md)。
+
 2026年11月1日[T12同版Excel](tasks/T12.md)：网页下载绑定当前result_version；接口按所选完整快照生成十张工作表，保留原三表，新增任务、字段复核、问题、证据、工程条目、历史与人工区域明细。各表标注任务与版本，缺失置信度不补分。C逐项对照尚待验收。
 
 2026年10月30日T10后端基础见[T10记录](tasks/T10.md)：新增当前/历史任务读取、基础字段复核PATCH及SQLite不可变版本。成功结果同时提供顶层fields/issues/completeness/engineering_items，保留旧result。修订载荷采用C的PR #11格式，草案中的base_result_version/changes不是当前实现。真实浏览器与B/C整体验收仍待完成。
@@ -49,9 +51,15 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |
 | `completeness` | `applicable_fields`、`recognized_fields`、`numerator`、`denominator`、`ratio` |
+| `regions` | 区域划分：`region_id`、`type`（title_block/technical_notes/drawing_area）、`name`（页面显示名）、`bbox`、`block_ids`、`method`、`confidence` |
+| `region_meta` | 区域判定依据：`basis`（image_canvas/keyword_only/not_applicable）、`degraded`、`degraded_reason`、`image_width`、`image_height`、`coordinate_space` |
+| `tolerance_pairs` | 跨块公差记录：`pairs`、`unpaired`、`conflicts`、`dangling_item_ids` |
 
-`source_block_ids` 当前取响应 `blocks` 数组下标生成的 `block-序号`；A 在 T05 补真实块 ID 后由 B 升级版本。
-`severity` 取值为 `failed`、`needs_review`、`info`。低置信度阈值 0.9 尚未标定，报告时须注明。
+`source_block_ids` 优先取 `blocks[].block_id`，缺失时按 `b{序号:03d}` 兜底（A 的 T05 已产出真实块 ID）。
+`fields` 与 `engineering_items` 都带 `region_id`；跨块公差的条目会包含两个以上来源块。
+`blocks[].region_id` 与它们同源，供页面检查器按块显示所属区域；`region_meta.degraded` 为真时
+区域仅作展示，不进入区域级校核与评测分层。演示模式（`basis=not_applicable`）不划分区域。
+`severity` 取值为 `failed`、`needs_review`、`info`。低置信度阈值 0.9 与跨块公差距离阈值均未标定，报告时须注明。
 
 ## 状态码
 

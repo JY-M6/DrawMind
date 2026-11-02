@@ -30,6 +30,8 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `engineering_items` | 工程条目列表，含类型、原文、数量、数值、公差、螺纹、配合代号、单位、来源 |
 | `issues` | 校核问题列表，规则 ID 见下文 |
 | `completeness` | 适用必要字段、已识别字段、分子分母与比值 |
+| `regions` | 版面区域：`title_block` / `technical_notes` / `drawing_area`，含 bbox、block_ids、定位方法 |
+| `tolerance_pairs` | 跨块公差配对记录：`pairs`、`unpaired`、`conflicts`、`dangling_item_ids` |
 | `dimensions` / `materials` / `part_numbers` | 兼容旧消费方的扁平视图，不再作为评测口径 |
 
 ## 基础字段
@@ -54,9 +56,14 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
   "source_block_ids": ["b023", "b024"],
   "ocr_confidence": 0.98,
   "value_origin": "ocr_adjacent_block",
-  "review_status": "needs_review"
+  "review_status": "needs_review",
+  "region_id": "R2"
 }
 ```
+
+- `region_id` 指向 `regions[]`；字段与条目都带，用于区域级校核和评测分层。
+- 标题栏内同排唯一值的分块关联视为可确定关联（`review_status=unreviewed`）；
+  其它区域的分块关联仍为 `needs_review`。
 
 - `type_label` 是中文展示名（图号、零件号、名称、材料、比例），页面直接消费，不在前端二次映射。
 - `value_origin`：`ocr`（同块命中）、`ocr_adjacent_block`（标签与值分块，同行右侧或下一行同列）、
@@ -86,7 +93,8 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
   "source_block_ids": ["b006"],
   "ocr_confidence": 0.97,
   "value_origin": "ocr",
-  "review_status": "unreviewed"
+  "review_status": "unreviewed",
+  "region_id": "R1"
 }
 ```
 
@@ -108,9 +116,52 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `Φ50 +0.02/-0.01` | `deviation` | 0.02 | -0.01 |
 | `Φ50 -0.01/+0.02` | `deviation` | -0.01 | 0.02，同时报 `value_suspected` |
 
-- 只支持同一文本块内的公差；跨块公差暂不配对，避免错配（见支持边界）。
 - 公差符号后缺值时保留残缺原文并报 `incomplete_expression`，不补猜数值。
 - 公差在 `raw_text` 中完整保留，`raw_text` 是评测与证据展示的基准。
+
+### 跨块公差
+
+尺寸与偏差分处两块时（例如 `Ø50` 与 `+0.02`、`-0.01` 各自成块），只有同时满足以下条件才配对：
+
+1. 公差块只含公差，不含尺寸主体；
+2. 同一区域，且满足「同行横向间隙 ≤200px」或「下一行 ≤50px、同列 ≤120px」；
+3. 候选唯一，且与次优候选的分差 ≥40px（否则记 `ambiguous`）。
+
+配对后 `tolerance.relation=cross_block`，`source_block_ids` 包含两块以上，`review_status=needs_review`，
+`raw_text` 追加公差原文；公差块自身误生成的 `linear` 条目会被移除，不重复计入 `dimensions`。
+已有公差时不再覆盖，报 `tolerance_conflict`；无法配对报 `tolerance_unpaired`。
+所有距离阈值均为暂定值，未用验证集标定。
+
+### 版面区域
+
+| 区域 | 定位方式 | 说明 |
+| --- | --- | --- |
+| `title_block` | 右下角先验（x≥0.45W、y≥0.60H）+ 至少 2 组标题栏标签 | 只收同排标签与值，不跨行扩展 |
+| `technical_notes` | `技术要求/技术条件/说明` 关键词锚点 + 行距 ≤60px、左列 ≤120px 的连续块 | 遇标题栏标签行停止，避免吞并 |
+| `drawing_area` | 其余有坐标的块 | 属于兜底分区 |
+
+每个区域带 `region_id`、`type`、`name`（`标题栏` / `技术要求区` / `视图区`，供页面直接渲染）、
+`bbox`、`block_ids`、`method`、`confidence`。
+
+**判定依据（`result.region_meta`）**
+
+| 字段 | 取值 | 说明 |
+| --- | --- | --- |
+| `basis` | `image_canvas` / `keyword_only` / `not_applicable` | 只有 `image_canvas` 表示拿到了上传图真实宽高 |
+| `degraded` | 布尔 | 为真时区域结果不能作为复核依据 |
+| `degraded_reason` | 字符串或 `null` | 退化原因 |
+| `image_width` / `image_height` | 数值或 `null` | 判定所用的画布尺寸 |
+
+- 右下角先验依赖原图比例，**没有真实宽高时不做**（`basis=keyword_only`）。禁止用 OCR
+  文本包围盒冒充原图边界：文字只覆盖有内容的部分，会让区域随识别范围漂移。
+- 演示模式的坐标是占位值、不对应上传图（`basis=not_applicable`），此时不划分区域，
+  `regions` 为空、`blocks[].region_id` 为 `null`，页面显示“—”。
+- 冻结口径：`result.region_meta.basis != "image_canvas"` 时，字段与条目的 `region_id`
+  只用于展示，不得计入区域级校核或评测分层。
+
+坐标全为 0（例如被清零的越界块）不参与区域判定；完全没有坐标时 `regions` 为空，
+字段扫描退化为块内与邻近块关联。区域只做“信息分区”，不承诺恢复几何拓扑。
+`blocks[].region_id` 与 `fields[]` / `engineering_items[]` 的 `region_id` 同源，供检查器按块显示所属区域。
 
 ### 配合代号与单位
 
@@ -139,6 +190,8 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `fit_code_invalid` | 配合代号位置代号不在 GB/T 1800.1 基本偏差集合，或等级超出 IT01—IT18 | needs_review | 核对代号，I/L/O/Q/W 在标准中不使用 |
 | `tolerance_zero` | 对称公差为 `±0` | needs_review | 确认漏识别或分隔符误识 |
 | `gdt_unparsed` | 原文含形位公差/基准符号（⌖ ⏥ ⌓ ⌔ ⟂ ∥ ⌭ ◎ ∠） | info | 本项未解析，需人工核对，不计入已校核范围 |
+| `tolerance_unpaired` | 公差块无唯一尺寸候选 | needs_review | 人工确认归属，禁止自动配对 |
+| `tolerance_conflict` | 尺寸已有公差又出现新公差块 | needs_review | 并列候选，人工确认 |
 
 - 严重度取值：`failed`（处理失败）、`needs_review`（需人工复核）、`info`（一般提示）。
 - 只有已实现规则参与判定；“无 issues” 只表示这些规则未发现问题，不代表图纸满足全部标准或设计正确。
@@ -154,10 +207,11 @@ OCR 置信度是服务分数，不是系统准确率，不能与完整度混用�
 
 ## 支持边界（当前未实现）
 
-1. 跨块公差配对与上下偏差分处两块：保留候选，暂不自动关联。
+1. 跨块公差：仅支持同区域、唯一近距离候选；候选不唯一、跨区域或距离过远时不配对，交人工确认。
 2. 形位公差、基准符号、尺寸线几何关系、孔轴属性推断：只保留可读原文，不做完整性承诺。
 3. 独立裸数字（无尺寸标签、无 ±/×/° 上下文）：不提取，避免把图号、比例、日期当尺寸。
-4. 区域划分（标题栏、技术要求区）：T06 依赖 A 的 T05 标准块，当前字段扫描只看块内与邻近块。
+4. 区域划分：已支持右下标题栏与关键词技术要求的启发式定位；标题栏不在右下、或没有关键词的
+   非标准版式会退化，需要 C 的 T11 手工指定区域。
 5. 技术要求句子级拆解、自然语言辅助：未实现，`remarks` 仍为原文条目。
 6. 多候选排序与自动择一：不实现；多候选一律并列待复核。
 
