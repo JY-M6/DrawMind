@@ -143,8 +143,12 @@ def convert(
             if box:
                 entry["box"] = box
                 stats["boxed"] += 1
+            # 结构化字段按「键是否存在」原样转发，不按值是否为空筛掉。
+            # 解析产物里这些键始终存在（没解析出来时值为 null）：值 null 表示
+            # 「这次解析没解析出来」，是整条错误；键缺失表示「未提交该字段」。
+            # 两者含义不同，筛掉 null 会把解析失败伪装成未提交，绕过评分口径。
             for key in ("quantity", "value", "tolerance", "thread", "fit_code", "unit"):
-                if item.get(key) is not None:
+                if key in item:
                     entry[key] = item[key]
             items.append(entry)
             stats["items"] += 1
