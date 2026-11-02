@@ -50,7 +50,8 @@ Precision=TP/(TP+FP)，Recall=TP/(TP+FN)，F1=2PR/(P+R)。零分母记不适用�
 | 证据定位 | `tools/score.py --iou 0.5` | 只对已匹配条目算框 IoU，且只在同一匹配键、结构化兼容的条目内配框；缺框单列 `untracked`，不混进成功率 |
 | 分层指标 | `tools/score.py` | 按模板/零件家族/清晰度分别输出，空值标「未标注」；区域级条目指标输出在 `items.regions` |
 | 版本对照 | `tools/compare_reports.py` | 拒绝不同封存摘要/split/样本集/OCR 输入指纹；按错误数、字段/条目 F1、定位成功率多指标判定改善/退化/分歧/未验证 |
-| 真实输出转预测 | `tools/cloud_output_to_predictions.py` | 把 `outputs/{job_id}.json`（真实识别结果）转成评分预测：按 `source_block_ids` 回查文字块补 `box`，对云端原响应算 SHA-256 作 `input_sha256` |
+| 真实输出转预测 | `tools/cloud_output_to_predictions.py` | 把 `outputs/{job_id}.json`（真实识别结果）转成评分预测：按 `source_block_ids` 回查文字块补 `box`，对云端原响应算 SHA-256 作 `input_sha256`，并带上来预测来源 `mode`（live/replay/demo，缺失或非法记「未标记」） |
+| 预测来源 | `tools/score.py` | 报告输出 `predictions.modes`、`predictions.mixed`；含非实时预测时声明里明确「不能作为真实云识别成绩」，markdown 的「预测来源」行标注来源混合 |
 | Cadsy 接入 | `tools/cadsy_to_seal.py` | 把 `examples/cadsy_to_truth.py` 的输出转成封存数据集，保留原值与框 |
 
 口径实现见 [T14](tasks/T14.md)，封存规则见 [T08](tasks/T08.md)。

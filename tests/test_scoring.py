@@ -1215,3 +1215,78 @@ def test_region_basis_is_case_insensitive(tmp_path):
 
     assert "title_block" in regions
     assert "区域未判定" not in regions
+
+
+# ---------- 预测来源标记：live / replay / demo / 未标记 ----------
+
+def test_predictions_without_mode_are_marked_unmarked(tmp_path):
+    """旧预测文件没有 mode 字段时记「未标记」，不能默认成实时。
+
+    默认成 live 会把演示或回放结果算成真实云成绩——这正是路线图 B2
+    要求「合成、回放和真实预测分别标记」的原因。
+    """
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø10"}],
+    }])
+
+    report = score(seal_path, preds)
+
+    assert report["predictions"]["modes"] == {"未标记": 1}
+    assert report["predictions"]["live_only"] is False
+    assert "非实时" in report["disclaimer"]
+
+
+def test_live_predictions_do_not_trigger_mode_warning(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "mode": "live", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø10"}],
+    }])
+
+    report = score(seal_path, preds)
+
+    assert report["predictions"]["modes"] == {"live": 1}
+    assert report["predictions"]["live_only"] is True
+    assert "非实时" not in report["disclaimer"]
+
+
+def test_mixed_prediction_modes_are_flagged(tmp_path):
+    """混合来源必须显式标出：一个数里既有实时又有演示，不能互相印证。"""
+    seal_path, _ = _seal(tmp_path, [
+        _sample("s1", fields=[], engineering_items=[{"type": "diameter", "raw_text": "Ø10"}]),
+        _sample("s2", fields=[], engineering_items=[{"type": "diameter", "raw_text": "Ø20"}]),
+    ])
+    preds = _predictions(tmp_path, [
+        {"sample_id": "s1", "mode": "live", "fields": [],
+         "engineering_items": [{"type": "diameter", "raw_text": "Ø10"}]},
+        {"sample_id": "s2", "mode": "demo", "fields": [],
+         "engineering_items": [{"type": "diameter", "raw_text": "Ø20"}]},
+    ])
+
+    report = score(seal_path, preds)
+
+    assert report["predictions"]["modes"] == {"demo": 1, "live": 1}
+    assert report["predictions"]["mixed"] is True
+    assert "demo" in report["disclaimer"]
+    assert "来源混合" in render_markdown(report)
+
+
+def test_unknown_mode_value_is_not_treated_as_live(tmp_path):
+    """拼错的 mode（如 'Live '、'online'）不能滑进实时口径。"""
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "mode": "online", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø10"}],
+    }])
+
+    report = score(seal_path, preds)
+
+    assert report["predictions"]["modes"] == {"未标记": 1}

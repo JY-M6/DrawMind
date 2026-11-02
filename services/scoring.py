@@ -346,6 +346,11 @@ REGION_UNLABELED = "未标注"
 REGION_UNKNOWN_BASIS = "区域未判定"
 REGION_BASIS_IMAGE = "image_canvas"
 REGION_BASIS_VALUES = ("image_canvas", "keyword_only", "not_applicable")
+
+# 预测来源标记：line=实时云识别，replay=回放既有云响应，demo=演示/固定响应。
+# 三者的分数含义完全不同——混在一起报一个数，等于把演示成绩当真实效果。
+PREDICTION_MODES = ("live", "replay", "demo")
+PREDICTION_MODE_UNKNOWN = "未标记"
 REGION_LABELS = {
     "title_block": "标题栏",
     "technical_notes": "技术要求区",
@@ -665,6 +670,16 @@ def read_predictions(path: Path) -> dict[str, dict[str, Any]]:
     return predictions
 
 
+def _prediction_mode(prediction: Mapping[str, Any]) -> str:
+    """预测来源：live / replay / demo / 未标记。
+
+    旧预测文件没有这个字段，不能当成 live——那会把演示成绩算成真实云成绩。
+    """
+
+    value = str(prediction.get("mode") or "").strip().lower()
+    return value if value in PREDICTION_MODES else PREDICTION_MODE_UNKNOWN
+
+
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -729,6 +744,13 @@ def score(
             _validate_pixel_boxes_against_sample(sample, prediction, box_problems)
     if box_problems:
         raise ScoringError(box_problems)
+
+    # 只统计本次评分范围内的样本，避免把不相干的预测来源算进报告。
+    prediction_modes: Counter[str] = Counter()
+    for sample in samples:
+        prediction = predictions.get(str(sample.get("sample_id")))
+        if prediction is not None:
+            prediction_modes[_prediction_mode(prediction)] += 1
 
     field_totals: dict[str, dict[str, int]] = {}
     item_totals: dict[str, dict[str, int]] = {}
@@ -971,6 +993,12 @@ def score(
             "schema_versions": sorted(schema_versions),
         },
         "synthetic": kinds == {"synthetic"},
+        "predictions": {
+            "modes": dict(sorted(prediction_modes.items())),
+            # 混合来源不能互相印证：一个数里既有实时云结果又有回放/演示，语义不成立。
+            "mixed": len(prediction_modes) > 1,
+            "live_only": set(prediction_modes) == {"live"},
+        },
         "fields": {
             "by_type": fields_by_type,
             "micro": _metrics(**field_micro),
@@ -1003,6 +1031,18 @@ def _render(key: tuple[str, str]) -> str:
 
 
 def _disclaimer(report: Mapping[str, Any]) -> str:
+    """报告口径声明：数据性质 + 预测来源，两者都影响这个分数能不能当成绩用。"""
+
+    text = _disclaimer_base(report)
+    modes = (report.get("predictions") or {}).get("modes") or {}
+    non_live = {name: count for name, count in modes.items() if name != "live"}
+    if non_live:
+        detail = "、".join(f"{name} {count}" for name, count in sorted(non_live.items()))
+        text = f"预测来源含非实时数据（{detail}），不能作为真实云识别成绩。{text}"
+    return text
+
+
+def _disclaimer_base(report: Mapping[str, Any]) -> str:
     if report.get("synthetic"):
         return (
             "本报告基于合成数据，只能验证评分流程与规则行为，不能作为真实识别准确率。"
@@ -1035,6 +1075,12 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines.append(f"| 数据类型 | {'、'.join(seal.get('kind') or [])} |")
     lines.append(f"| 范围 | split={scope.get('split')}，样本 {scope.get('samples')} |")
     lines.append(f"| 预测覆盖 | {scope.get('predicted')}/{scope.get('samples')}（缺预测 {scope.get('missing_predictions')}） |")
+    modes = (report.get("predictions") or {}).get("modes") or {}
+    if modes:
+        detail = "、".join(f"{name} {count}" for name, count in modes.items())
+        if (report.get("predictions") or {}).get("mixed"):
+            detail += "（**来源混合**，不能互相印证）"
+        lines.append(f"| 预测来源 | {detail} |")
     lines.append(f"| 代码提交 | `{report.get('code', {}).get('commit')}` |")
     lines.append(f"| 规则版本 | {'、'.join(report.get('code', {}).get('rule_versions') or ['未提供'])} |")
     lines.append("")

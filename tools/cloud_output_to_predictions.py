@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from services.dataset_seal import ITEM_REGIONS, SealError, load_seal, verify_seal  # noqa: E402
+from services.scoring import PREDICTION_MODES, PREDICTION_MODE_UNKNOWN  # noqa: E402
 
 
 def _looks_like_uuid(name: str) -> bool:
@@ -278,8 +279,13 @@ def convert(
         if input_sha256:
             stats["fingerprinted"] += 1
 
+        # 带上来预测来源：实时云识别 / 回放既有响应 / 演示固定响应。
+        # 不写这个字段，评分时无法区分「真实云结果」和「演示结果」，
+        # 一个数里混着两种来源，语义不成立。
+        mode = str(task.get("mode") or "").strip().lower()
         record: dict[str, Any] = {
             "sample_id": sample_id,
+            "mode": mode if mode in PREDICTION_MODES else PREDICTION_MODE_UNKNOWN,
             "rule_version": task.get("rule_version") or result.get("rule_version"),
             "schema_version": result.get("schema_version"),
             "box_space": "pixel",
