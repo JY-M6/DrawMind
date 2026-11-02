@@ -552,6 +552,19 @@ def test_cropped_variant_across_groups_is_rejected(tmp_path):
     assert "墨迹相似度" in str(error.value)
 
 
+def test_rotated_scan_variant_across_groups_is_rejected(tmp_path):
+    base = _drawing(0)
+    rotated = base.transpose(Image.Transpose.ROTATE_90)  # 整页被转 90°，常见于扫描/手机翻拍
+    with pytest.raises(SealError) as error:
+        _build_with_contents(
+            tmp_path,
+            [_sample("s1", group="g1"), _sample("s2", group="g2")],
+            {"s1": _png_bytes(base), "s2": _png_bytes(rotated)},
+        )
+
+    assert "墨迹相似度" in str(error.value)
+
+
 def test_variants_in_same_group_are_allowed(tmp_path):
     base = _drawing(0)
     variant = base.resize((120, 80), Image.Resampling.LANCZOS)

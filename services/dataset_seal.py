@@ -154,11 +154,20 @@ def _perceptual(image: Image.Image) -> dict[str, Any]:
     gray = image.convert("L")
     masks = {name: _ink_mask(gray, box) for name, box in _REGION_BOXES}
     usable = {name: _informative(mask) for name, mask in masks.items()}
+    full = masks.get("full", frozenset())
+    # 整页扫描/翻拍常被转 90/180/270 度。非方图旋转后宽高互换，不能直接转掩码，
+    # 必须对旋转后的图重新缩放，否则长宽比被压扁，掩码对不上。
+    variants = [full]
+    rotated = gray
+    for _ in range(3):
+        rotated = rotated.transpose(Image.Transpose.ROTATE_90)
+        variants.append(_ink_mask(rotated, (0.0, 0.0, 1.0, 1.0)))
     return {
         "version": PERCEPTUAL_VERSION,
         "width": image.size[0],
         "height": image.size[1],
-        "full": masks.get("full", frozenset()),
+        "full": full,
+        "full_variants": tuple(variants),
         "regions": masks,
         "usable": usable,
     }
@@ -207,8 +216,14 @@ def perceptual_similarity(first: dict[str, Any], second: dict[str, Any]) -> tupl
 
     if not (first.get("usable", {}).get("full") and second.get("usable", {}).get("full")):
         return 0.0, ""
-    best_score = _ink_similarity(first["full"], second["full"])
-    best_label = "full" if best_score else ""
+    best_score = 0.0
+    best_label = ""
+    second_variants = second.get("full_variants") or (second["full"],)
+    for index, variant in enumerate(second_variants):
+        score = _ink_similarity(first["full"], variant)
+        if score > best_score:
+            best_score = score
+            best_label = "full" if index == 0 else f"full/旋转{index * 90}°"
 
     first_width, first_height = int(first.get("width") or 0), int(first.get("height") or 0)
     second_width, second_height = int(second.get("width") or 0), int(second.get("height") or 0)
