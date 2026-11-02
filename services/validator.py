@@ -21,7 +21,8 @@ from services.mechanical_checks import mechanical_findings
 #   视图区放行裸数字尺寸；图号件号里的数字段不再当尺寸。
 # - 2026.11-b0.5：梯形螺纹 Tr 单列 series/kind；分布标记保留其数值；
 #   形位公差帧（⌀0.05 A）不再产出直径条目；角度公差保留尾部单位符号。
-RULE_VERSION = "2026.11-b0.5"
+# - 2026.11-b0.6：数字支持 ISO 小数逗号（22,5）；数量前缀接受 X/x/* 写法（2X R5）。
+RULE_VERSION = "2026.11-b0.6"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

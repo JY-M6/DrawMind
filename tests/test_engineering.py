@@ -413,3 +413,56 @@ def test_engagement_letter_is_not_stolen_from_length_label():
     assert thread["thread"]["engagement"] is None
     assert thread["raw_text"] == "M8-6H"
 
+
+
+def test_decimal_comma_is_parsed_as_decimal_point():
+    """ISO 图纸常用小数逗号（22,5），不能截成 22。
+
+    raw_text 保留图上原样（逗号），数值按小数点解析；
+    评分比对时再由 normalize_value 统一，真值写逗号、预测写点也能匹配。
+    """
+
+    radius = _items(_run("R1,5"), "radius")[0]
+    assert radius["value"] == 1.5
+    assert radius["raw_text"] == "R1,5"
+
+    chamfer = _items(_run("C0,5"), "chamfer")[0]
+    assert chamfer["value"] == 0.5
+
+    diameter = _items(_run("⌀4,5"), "diameter")[0]
+    assert diameter["value"] == 4.5
+    assert diameter["raw_text"] == "Ø4,5"
+
+    thread = _items(_run("M8×1,25-6H"), "thread")[0]
+    assert thread["thread"]["pitch"] == 1.25
+    assert thread["thread"]["tolerance_class"] == "6H"
+
+    tolerance = _items(_run("⌀3 ±0,05 ↧10"), "diameter")[0]
+    assert tolerance["tolerance"]["upper"] == 0.05
+    assert tolerance["raw_text"] == "Ø3 ±0,05 ↧10"
+
+
+def test_decimal_comma_bare_number_in_drawing_area():
+    result = parse_engineering_items(["22,5"], [{"allow_bare_number": True}])
+
+    assert result[0]["type"] == "linear"
+    assert result[0]["value"] == 22.5
+    assert result[0]["raw_text"] == "22,5"
+
+
+def test_quantity_prefix_accepts_letter_x():
+    """`2X R5`、`4X C0.5` 的 X 是数量乘号，不能把数量丢掉。"""
+
+    radius = _items(_run("2X R5"), "radius")[0]
+    assert radius["quantity"] == 2
+    assert radius["raw_text"] == "2X R5"
+
+    chamfer = _items(_run("4X C0.5"), "chamfer")[0]
+    assert chamfer["quantity"] == 4
+    assert chamfer["raw_text"] == "4X C0.5"
+
+    thread = _items(_run("2X M8"), "thread")[0]
+    assert thread["quantity"] == 2
+
+    # 没有数量语义的普通尺寸不能被误加数量。
+    assert _items(_run("16×4"), "thread") == []
