@@ -136,3 +136,17 @@ def test_gdt_symbols_are_reported_as_unparsed():
 
 def test_plain_drawing_has_no_gdt_issue():
     assert "gdt_unparsed" not in _rules("Ø10", "材料：45钢", "Ra3.2")
+
+
+# ---------- 规则版本：规则变了必须递增，结构版本不动 ----------
+
+def test_rule_version_is_stamped_on_result_and_issues():
+    from services.extractor import SCHEMA_VERSION
+    from services.validator import RULE_VERSION
+
+    result = parse_document(build_blocks(["M10×3", "Ra150"]), filename="version.png")
+
+    assert result["schema_version"] == SCHEMA_VERSION == "2026.10-b0.1"
+    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.2"
+    assert result["issues"]
+    assert {issue["rule_version"] for issue in result["issues"]} == {RULE_VERSION}
