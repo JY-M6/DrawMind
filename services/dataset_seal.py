@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
@@ -65,6 +64,184 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 16), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+# 感知指纹：字节摘要挡不住「换编码、缩放、调亮度、裁一刀」，而这类变体一旦跨 split
+# 就会让测试集被同一张图污染。
+#
+# 做法：把图（或固定比例的裁切区域）缩到 12×12 灰度，按该区域自身的明暗中值二值化成
+# 「墨迹掩码」，再用交并比比较。比 dHash 更细，且对缩放、换编码、整体亮度/对比度
+# 变化不敏感；对纯白/纯色区域直接判为「无信息」，不参与比较——否则两张空白图会
+# 因为都没有内容而互相匹配。
+#
+# 边界：这是「疑似同一张图」的启发式，不是图像取证。任意框选、大角度旋转、重绘
+# 都可能绕过；命中后要求人工确认分组，而不是自动改写分组。
+PERCEPTUAL_VERSION = "ink12/1"
+INK_GRID = 12
+INK_BITS = INK_GRID * INK_GRID
+# 墨迹交并比 ≥ 0.92 视为疑似近重复。阈值偏严：宁可只拦明显变体，不把相似模板判成重复。
+NEAR_DUPLICATE_SIMILARITY = 0.92
+# 区域至少 4% 是墨迹、且内部（去掉一圈边框）至少 2% 是墨迹，才算「有内容可比」。
+MIN_INK_FRACTION = 0.04
+MIN_INTERIOR_FRACTION = 0.02
+
+# 裁切检测的区域：全图 + 四边 40%/25% 裁切 + 中间 40%/20% 裁切 + 四角 40% 裁切。
+# 覆盖常见「去掉标题栏/留白」的裁切比例；任意框选仍需人工确认。
+_REGION_BOXES: tuple[tuple[str, tuple[float, float, float, float]], ...] = (
+    ("full", (0.0, 0.0, 1.0, 1.0)),
+    ("left40", (0.0, 0.0, 0.6, 1.0)),
+    ("right40", (0.4, 0.0, 1.0, 1.0)),
+    ("top40", (0.0, 0.0, 1.0, 0.6)),
+    ("bottom40", (0.0, 0.4, 1.0, 1.0)),
+    ("left25", (0.0, 0.0, 0.75, 1.0)),
+    ("right25", (0.25, 0.0, 1.0, 1.0)),
+    ("top25", (0.0, 0.0, 1.0, 0.75)),
+    ("bottom25", (0.0, 0.25, 1.0, 1.0)),
+    ("center40", (0.2, 0.2, 0.8, 0.8)),
+    ("center20", (0.1, 0.1, 0.9, 0.9)),
+    ("topleft40", (0.0, 0.0, 0.6, 0.6)),
+    ("topright40", (0.4, 0.0, 1.0, 0.6)),
+    ("bottomleft40", (0.0, 0.4, 0.6, 1.0)),
+    ("bottomright40", (0.4, 0.4, 1.0, 1.0)),
+)
+
+
+def _ink_mask(
+    gray: Image.Image,
+    box: tuple[float, float, float, float],
+) -> frozenset[int]:
+    """把区域缩到 12×12，按自身明暗中值二值化，返回墨迹像素下标集合。"""
+
+    width, height = gray.size
+    left, top, right, bottom = box
+    crop = (
+        int(round(left * width)),
+        int(round(top * height)),
+        int(round(right * width)),
+        int(round(bottom * height)),
+    )
+    if crop[2] - crop[0] < 2 or crop[3] - crop[1] < 2:
+        return frozenset()
+    sample = gray.crop(crop).resize((INK_GRID, INK_GRID), Image.Resampling.LANCZOS)
+    pixels = sample.tobytes()
+    low, high = min(pixels), max(pixels)
+    if high - low < 8:
+        # 纯色/几乎无对比度：没有可比较的结构。
+        return frozenset()
+    threshold = (low + high) / 2
+    return frozenset(index for index, value in enumerate(pixels) if value < threshold)
+
+
+def _informative(mask: frozenset[int]) -> bool:
+    if len(mask) < INK_BITS * MIN_INK_FRACTION:
+        return False
+    interior = sum(
+        1
+        for index in mask
+        if 0 < index % INK_GRID < INK_GRID - 1 and 0 < index // INK_GRID < INK_GRID - 1
+    )
+    return interior >= INK_BITS * MIN_INTERIOR_FRACTION
+
+
+def _ink_similarity(first: frozenset[int], second: frozenset[int]) -> float:
+    union = len(first | second)
+    return 0.0 if union == 0 else len(first & second) / union
+
+
+def _perceptual(image: Image.Image) -> dict[str, Any]:
+    """构建期用的指纹：区域掩码留在内存里，只有全图掩码写进封存件。"""
+
+    gray = image.convert("L")
+    masks = {name: _ink_mask(gray, box) for name, box in _REGION_BOXES}
+    usable = {name: _informative(mask) for name, mask in masks.items()}
+    return {
+        "version": PERCEPTUAL_VERSION,
+        "width": image.size[0],
+        "height": image.size[1],
+        "full": masks.get("full", frozenset()),
+        "regions": masks,
+        "usable": usable,
+    }
+
+
+def _pack_mask(mask: frozenset[int]) -> str:
+    value = 0
+    for index in mask:
+        value |= 1 << index
+    return f"{value:0{INK_BITS // 4}x}"
+
+
+def perceptual_record(fingerprint: dict[str, Any]) -> dict[str, str]:
+    """写进封存件的精简指纹：只保留全图墨迹掩码，便于事后核对，不替代完整检查。"""
+
+    return {"version": PERCEPTUAL_VERSION, "full": _pack_mask(fingerprint["full"])}
+
+
+_REGION_BY_NAME = dict(_REGION_BOXES)
+
+
+def _aspect(width: float, height: float, box: tuple[float, float, float, float]) -> float:
+    left, top, right, bottom = box
+    region_width = max(1e-6, width * (right - left))
+    region_height = max(1e-6, height * (bottom - top))
+    return region_width / region_height
+
+
+def _aspect_matches(first: float, second: float) -> bool:
+    """裁切变体的宽高比必须和对应区域接近；标题栏这类固定区域靠这条排除。"""
+
+    return 0.8 <= first / second <= 1.25
+
+
+def perceptual_similarity(first: dict[str, Any], second: dict[str, Any]) -> tuple[float, str]:
+    """返回 (最高墨迹交并比, 命中的比较方式)。
+
+    只比两种组合：
+
+    1. 全图 × 全图——缩放、换编码、调亮度/对比度；
+    2. 小图全图 × 大图局部——裁切变体；要求面积差足够大、宽高比与区域一致。
+
+    不做「左 40% × 左 40%」这类同区域比较：两张不同图纸的标题栏往往一模一样，
+    那样比会把整批图纸判成互为近重复。
+    """
+
+    if not (first.get("usable", {}).get("full") and second.get("usable", {}).get("full")):
+        return 0.0, ""
+    best_score = _ink_similarity(first["full"], second["full"])
+    best_label = "full" if best_score else ""
+
+    first_width, first_height = int(first.get("width") or 0), int(first.get("height") or 0)
+    second_width, second_height = int(second.get("width") or 0), int(second.get("height") or 0)
+    if not (first_width and first_height and second_width and second_height):
+        return best_score, best_label
+    first_area = first_width * first_height
+    second_area = second_width * second_height
+    second_aspect = second_width / second_height
+    first_aspect = first_width / first_height
+
+    if second_area <= 0.85 * first_area:
+        for name, mask in (first.get("regions") or {}).items():
+            if name == "full" or not first["usable"].get(name):
+                continue
+            if not _aspect_matches(second_aspect, _aspect(first_width, first_height, _REGION_BY_NAME[name])):
+                continue
+            if not second["usable"].get("full"):
+                continue
+            score = _ink_similarity(mask, second["full"])
+            if score > best_score:
+                best_score, best_label = score, f"{name}×全图"
+    if first_area <= 0.85 * second_area:
+        for name, mask in (second.get("regions") or {}).items():
+            if name == "full" or not second["usable"].get(name):
+                continue
+            if not _aspect_matches(first_aspect, _aspect(second_width, second_height, _REGION_BY_NAME[name])):
+                continue
+            if not first["usable"].get("full"):
+                continue
+            score = _ink_similarity(first["full"], mask)
+            if score > best_score:
+                best_score, best_label = score, f"全图×{name}"
+    return best_score, best_label
 
 
 def canonical_json(payload: Any) -> str:
@@ -269,6 +446,18 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
     if not isinstance(label_version, int) or isinstance(label_version, bool) or label_version < 1:
         problems.append(f"{sample_id}：label_version 必须是 ≥1 的整数")
 
+    raw_distinct = entry.get("distinct_from")
+    if raw_distinct is None:
+        distinct_from: list[str] = []
+    elif not isinstance(raw_distinct, list):
+        problems.append(f"{sample_id}：distinct_from 必须是样本 ID 列表")
+        distinct_from = []
+    else:
+        distinct_from = sorted({str(item).strip() for item in raw_distinct if str(item).strip()})
+        if sample_id in distinct_from:
+            problems.append(f"{sample_id}：distinct_from 不能引用自己")
+            distinct_from = [item for item in distinct_from if item != sample_id]
+
     box_space = str(entry.get("box_space") or "pixel").strip().lower()
     if box_space not in BOX_SPACES:
         problems.append(f"{sample_id}：box_space={box_space!r} 不在 {BOX_SPACES}")
@@ -307,6 +496,8 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
         "part_family": str(entry.get("part_family") or "").strip(),
         "clarity": str(entry.get("clarity") or "").strip(),
         "sensitive": bool(entry.get("sensitive", False)),
+        # 人工确认「与这些样本不是同一张图」后，可跳过感知近重复拦截；决定写进封存件备查。
+        "distinct_from": distinct_from,
         "box_space": box_space,
         "image_width": image_width if isinstance(image_width, int) else None,
         "image_height": image_height if isinstance(image_height, int) else None,
@@ -417,6 +608,7 @@ def build_seal(
     group_splits: dict[str, set[str]] = {}
     image_owners: dict[str, str] = {}
     pixel_owners: dict[str, str] = {}
+    perceptual_by_sample: dict[str, dict[str, Any]] = {}
     files: list[dict[str, Any]] = []
 
     for sample in samples:
@@ -451,12 +643,26 @@ def build_seal(
         try:
             with Image.open(image_path) as image_file:
                 actual_width, actual_height = image_file.size
+                try:
+                    orientation = int(image_file.getexif().get(274, 1) or 1)
+                except (TypeError, ValueError):
+                    orientation = 1
                 pixel_digest = hashlib.sha256(
                     image_file.convert("RGB").tobytes()
                 ).hexdigest()
+                fingerprint = _perceptual(image_file)
         except Exception as error:  # noqa: BLE001 - 任何解码失败都不能进入评测
             problems.append(f"{sample_id}：图片无法解码 {image}：{error}")
             continue
+        has_boxes = any(
+            item.get("box") is not None for item in sample.get("engineering_items") or []
+        )
+        if orientation != 1 and has_boxes:
+            problems.append(
+                f"{sample_id}：图片带 EXIF 方向标记（Orientation={orientation}），"
+                "证据框是按显示方向还是原始像素画的无法判定；"
+                "请按显示方向重新导出并移除方向标记后再封存"
+            )
         declared = (sample.get("image_width"), sample.get("image_height"))
         if declared[0] is not None and declared != (actual_width, actual_height):
             problems.append(
@@ -479,15 +685,53 @@ def build_seal(
                 "pixel_sha256": pixel_digest,
                 "width": actual_width,
                 "height": actual_height,
+                "orientation": orientation,
+                "perceptual": perceptual_record(fingerprint),
                 "bytes": size,
             }
         )
+        perceptual_by_sample[sample_id] = fingerprint
 
     for group, splits in sorted(group_splits.items()):
         if len(splits) > 1:
             problems.append(
                 f"分组 {group} 同时出现在 {sorted(splits)}：同组样本必须留在同一 split，否则测试集被泄漏"
             )
+
+    # 感知近重复：字节摘要与像素摘要都挡不住缩放、换编码、调亮度、裁切。
+    # 同组变体是允许的（T08 要求它们同组），只有跨 group 才构成泄漏。
+    sample_by_id = {sample["sample_id"]: sample for sample in samples}
+    known_ids = set(sample_by_id)
+    for sample in samples:
+        unknown = [item for item in sample["distinct_from"] if item not in known_ids]
+        if unknown:
+            problems.append(
+                f"{sample['sample_id']}：distinct_from 引用了不存在的样本 {unknown}"
+            )
+
+    perceptual_ids = sorted(perceptual_by_sample)
+    for position, first_id in enumerate(perceptual_ids):
+        first_sample = sample_by_id[first_id]
+        for second_id in perceptual_ids[position + 1 :]:
+            second_sample = sample_by_id[second_id]
+            if first_sample["group"] == second_sample["group"]:
+                continue
+            if (
+                second_id in first_sample["distinct_from"]
+                or first_id in second_sample["distinct_from"]
+            ):
+                continue
+            score, label = perceptual_similarity(
+                perceptual_by_sample[first_id], perceptual_by_sample[second_id]
+            )
+            if score >= NEAR_DUPLICATE_SIMILARITY:
+                problems.append(
+                    f"{first_id} 与 {second_id}：墨迹相似度 {score:.3f}/1（{label}），"
+                    "疑似同一张图的缩放/裁切/增强变体，但分组 "
+                    f"{first_sample['group']!r} 与 {second_sample['group']!r} 不同；"
+                    "同源变体必须同组，否则测试集会被近重复样本污染。"
+                    "若人工确认不是同一张图，请在样本里用 distinct_from 声明。"
+                )
 
     kinds = {sample["kind"] for sample in samples if sample["kind"]}
     if len(kinds) > 1:
@@ -610,6 +854,28 @@ def verify_seal(seal: dict[str, Any], root: Path | None = None) -> list[str]:
             problems.append(
                 f"{entry.get('sample_id')}：样本声明尺寸 {declared} 与 files 记录 {actual} 不一致"
             )
+        orientation = entry.get("orientation")
+        if orientation is not None and orientation not in range(1, 9):
+            problems.append(
+                f"{entry.get('sample_id')}：files 里的 EXIF 方向 {orientation!r} 不在 1—8"
+            )
+        perceptual = entry.get("perceptual")
+        if perceptual is not None:
+            if not isinstance(perceptual, dict) or perceptual.get("version") != PERCEPTUAL_VERSION:
+                problems.append(
+                    f"{entry.get('sample_id')}：感知指纹版本不是 {PERCEPTUAL_VERSION}"
+                )
+            else:
+                packed = perceptual.get("full")
+                if (
+                    not isinstance(packed, str)
+                    or len(packed) != INK_BITS // 4
+                    or any(character not in "0123456789abcdef" for character in packed)
+                ):
+                    problems.append(
+                        f"{entry.get('sample_id')}：全图感知指纹不是 "
+                        f"{INK_BITS // 4} 位十六进制"
+                    )
 
     splits = sorted({str(sample.get("split")) for sample in samples if sample.get("split")})
     if sorted(str(item) for item in (seal.get("splits") or [])) != splits:

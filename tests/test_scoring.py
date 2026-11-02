@@ -569,6 +569,59 @@ def test_localization_duplicate_keys_pair_one_to_one(tmp_path):
     assert location["located"] == 1
 
 
+def test_localization_does_not_swap_boxes_between_matched_items(tmp_path):
+    # 维护者复现：两条条目的文本都匹配，但预测把两个框互换了位置。
+    # 按条目一一对应后 IoU 都为 0，不能因为「同在一个配对集合里」互相顶替成 2/2。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "thread", "raw_text": "M8", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [400, 400, 500, 440]},
+        {"type": "thread", "raw_text": "M8", "box": [100, 100, 200, 140]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 0
+    assert location["rate"] == 0.0
+
+
+def test_localization_does_not_swap_boxes_same_type_different_text(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "Ø20", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø20", "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [400, 400, 500, 440]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 0
+
+
+def test_localization_respects_structured_compatibility_inside_key(tmp_path):
+    # 原文相同但数量不同：两条都匹配上了，但框只能和同数量的条目比。
+    # 若只按「类型+原文」分组、不核对结构化字段，会把接口错位算成 2/2。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 2, "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 4, "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 4, "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 2, "box": [400, 400, 500, 440]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 0
+
+
 # ---------- 结构化字段：原文抄对、解析错不能算 TP ----------
 
 def test_structured_field_mismatch_breaks_item_match(tmp_path):

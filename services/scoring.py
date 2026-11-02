@@ -259,6 +259,7 @@ def _iou(
 
 
 def _localize(
+    pairs: list[tuple[int, int]],
     truth_items: list[Mapping[str, Any]],
     pred_items: list[Mapping[str, Any]],
     *,
@@ -268,73 +269,87 @@ def _localize(
     pred_size: tuple[int | None, int | None],
     threshold: float,
 ) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
-    """对已匹配的条目配框，先最大化「IoU 达标」的配对数，再补齐剩余配对。
+    """对**已经匹配上的条目**配框，只在同一匹配键内、且结构化兼容的条目之间比位置。
 
-    不能简单按 IoU 从高到低贪心：两条同值标注的框重叠时，先拿走最高 IoU 的一对，
-    可能把另一对本来能达标的组合拆散。这里先在达标边上求最大匹配，再把剩下的
-    条目按 IoU 补齐；缺框的条目单列 untracked，不混进定位成功率的分母。
+    两条文本都匹配、但框互换时，不能因为「同在一个配对集合里」互相顶替：
+    分组键是 `_item_key`（类型 + 规范化原文），组内还要求结构化字段兼容
+    （数量/公差/螺纹…），否则 `4-Ø10` 数量 2 的框会被数量 4 的框冒领。
+
+    组内分三步：先最大化「IoU 达标」的配对数（避免贪心拆散嵌套框），再配
+    「有框但位置不达标」的，最后才是缺框。缺框条目单列 `untracked`，不进入
+    定位成功率的分母。
     """
 
     stats = {"evaluated": 0, "located": 0, "untracked": 0}
     by_type: dict[str, dict[str, int]] = {}
-    if not truth_items:
+    if not pairs:
         return stats, by_type
 
-    truth_boxes = [
-        _unit_box(item.get("box"), truth_space, truth_size[0], truth_size[1])
-        for item in truth_items
-    ]
-    pred_boxes = [
-        _unit_box(item.get("box"), pred_space, pred_size[0], pred_size[1])
-        for item in pred_items
-    ]
-    ious: dict[tuple[int, int], float] = {}
-    good_edges: list[tuple[int, int]] = []
-    for truth_index, truth_box in enumerate(truth_boxes):
-        for pred_index, pred_box in enumerate(pred_boxes):
-            if truth_box is None or pred_box is None:
-                continue
-            iou = _iou(truth_box, pred_box)
-            ious[(truth_index, pred_index)] = iou
-            if iou >= threshold:
-                good_edges.append((truth_index, pred_index))
+    groups: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
+    for truth_index, pred_index in pairs:
+        truth_group, pred_group = groups.setdefault(_item_key(truth_items[truth_index]), ([], []))
+        truth_group.append(truth_index)
+        pred_group.append(pred_index)
 
-    used_truth: set[int] = set()
-    used_pred: set[int] = set()
-    for truth_index, pred_index in _max_matching(good_edges, len(truth_items)):
-        used_truth.add(truth_index)
-        used_pred.add(pred_index)
-        stats["evaluated"] += 1
-        stats["located"] += 1
-        item_type = str(truth_items[truth_index].get("type") or "unknown")
-        bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
-        bucket["evaluated"] += 1
-        bucket["located"] += 1
+    for key in sorted(groups):
+        truth_group, pred_group = groups[key]
+        truth_boxes = [
+            _unit_box(truth_items[index].get("box"), truth_space, truth_size[0], truth_size[1])
+            for index in truth_group
+        ]
+        pred_boxes = [
+            _unit_box(pred_items[index].get("box"), pred_space, pred_size[0], pred_size[1])
+            for index in pred_group
+        ]
+        compatible = [
+            (left, right)
+            for left, truth_index in enumerate(truth_group)
+            for right, pred_index in enumerate(pred_group)
+            if not _item_conflict(truth_items[truth_index], pred_items[pred_index])
+        ]
+        ious = {
+            (left, right): _iou(truth_boxes[left], pred_boxes[right])
+            for left, right in compatible
+            if truth_boxes[left] is not None and pred_boxes[right] is not None
+        }
 
-    # 剩余条目：有框的优先两两配，实在只剩缺框的才记 untracked。
-    leftovers: list[tuple[float, int, int]] = []
-    for truth_index in range(len(truth_items)):
-        if truth_index in used_truth:
-            continue
-        for pred_index in range(len(pred_items)):
-            if pred_index in used_pred:
-                continue
-            iou = ious.get((truth_index, pred_index))
-            leftovers.append((-1.0 if iou is None else iou, truth_index, pred_index))
-    leftovers.sort(key=lambda row: (-row[0], row[1], row[2]))
+        used_truth: set[int] = set()
+        used_pred: set[int] = set()
 
-    for iou, truth_index, pred_index in leftovers:
-        if truth_index in used_truth or pred_index in used_pred:
-            continue
-        used_truth.add(truth_index)
-        used_pred.add(pred_index)
-        if iou < 0:
-            stats["untracked"] += 1
-            continue
-        stats["evaluated"] += 1
-        item_type = str(truth_items[truth_index].get("type") or "unknown")
-        bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
-        bucket["evaluated"] += 1
+        def take(matched: list[tuple[int, int]], *, located: bool) -> None:
+            for left, right in matched:
+                if left in used_truth or right in used_pred:
+                    continue
+                used_truth.add(left)
+                used_pred.add(right)
+                truth_index = truth_group[left]
+                item_type = str(truth_items[truth_index].get("type") or "unknown")
+                bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
+                if truth_boxes[left] is None or pred_boxes[right] is None:
+                    stats["untracked"] += 1
+                    continue
+                stats["evaluated"] += 1
+                bucket["evaluated"] += 1
+                if located:
+                    stats["located"] += 1
+                    bucket["located"] += 1
+
+        good = [(left, right) for (left, right), iou in ious.items() if iou >= threshold]
+        take(_max_matching(good, len(truth_group)), located=True)
+
+        boxed = [
+            (left, right)
+            for left, right in compatible
+            if left not in used_truth and right not in used_pred and (left, right) in ious
+        ]
+        take(_max_matching(boxed, len(truth_group)), located=False)
+
+        rest = [
+            (left, right)
+            for left, right in compatible
+            if left not in used_truth and right not in used_pred
+        ]
+        take(_max_matching(rest, len(truth_group)), located=False)
     return stats, by_type
 
 
@@ -569,8 +584,9 @@ def score(
         sample_localization = {"evaluated": 0, "located": 0, "untracked": 0}
         if prediction is not None and item_tp:
             sample_localization, sample_by_type = _localize(
-                [truth_items[truth_index] for truth_index, _ in item_pairs],
-                [pred_items[pred_index] for _, pred_index in item_pairs],
+                item_pairs,
+                truth_items,
+                pred_items,
                 truth_space=str(sample.get("box_space") or "pixel"),
                 truth_size=(sample.get("image_width"), sample.get("image_height")),
                 pred_space=str(prediction.get("box_space") or "pixel"),

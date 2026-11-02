@@ -54,6 +54,10 @@ python tools/cadsy_to_seal.py --truth data/cadsy/annotations.jsonl \
   不替输入编造许可或来源。
 - `--allow-partial` 才写 `status=incomplete` 的 `dataset.manifest.json`，并列出全部跳过样本与条目。
 - 封存时还会核对声明的图片宽高与真实文件，不一致直接拒绝。
+- 封存会计算 12×12 墨迹指纹：缩放、JPEG 重压、调亮度、常见比例裁切后的变体若落在不同
+  `group`，直接拒绝（相似度 ≥ 0.92）。Cadsy 的 asme/iso 已按零件同组，130 张可正常封存；
+  人工确认「不是同一张图」时用 `distinct_from` 豁免，决定写进封存件。
+- 带证据框的手机图若 EXIF Orientation 不为 1，封存拒绝：框按显示方向还是原始像素画无法判定。
 
 ### 数据完整性与失败口径（2026-11-01 修订）
 
