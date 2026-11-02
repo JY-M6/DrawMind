@@ -25,7 +25,9 @@ QUANTITY_PREFIX_RE = re.compile(
 )
 
 THREAD_RE = re.compile(
-    r"(?<![A-Za-z])M\s*(?P<diameter>\d+(?:\.\d+)?)"
+    # 前缀必填：普通公制螺纹写 M8×1.25，梯形螺纹按 GB/T 5796 写 Tr16×4。
+    # 前缀缺失时不能当螺纹，否则「16×4」这类普通尺寸会被误判成螺纹。
+    r"(?<![A-Za-z])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:\.\d+)?)"
     r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+)?))?"
     r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
@@ -42,6 +44,18 @@ ROUGHNESS_RE = re.compile(
 CHAMFER_RE = re.compile(r"(?<![A-Za-z0-9])C\s*(?P<value>\d+(?:\.\d+)?)(?![A-Za-z0-9])")
 
 DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+)?)")
+
+# 形位公差帧：⌀0.05 A、⌀0.05 |A|B、⌀0.05 A-B。
+# 形位公差值按 GB/T 1182 通常远小于 1 mm，且后面跟基准字母；
+# 只有「小数值 + 基准字母」同时成立才判为公差帧，避免把 ⌀10 A 这类真实尺寸误伤。
+# 判为公差帧时不产出尺寸条目——它是形位公差要求，不是零件的直径，
+# 产出一个直径 0.05 的条目属于凭空多出的假阳性。
+GDT_FRAME_RE = re.compile(
+    r"Ø\s*(?P<value>0\.\d+)"
+    r"\s*(?:\|[A-Za-z]\|?|\|\|)?\s*"
+    r"(?:(?P<datum1>[A-Za-z])(?:\s*[-|]\s*(?P<datum2>[A-Za-z]))?)"
+    r"(?![A-Za-z0-9])"
+)
 
 RADIUS_RE = re.compile(r"(?<![A-Za-z])R\s*(?P<value>\d+(?:\.\d+)?)")
 
@@ -63,11 +77,15 @@ EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:\.\d+)?)")
 #   ↧ 深度、⌵ 锥度、⌴ 沉孔、Ø 后续直径
 #   THRU 通孔、DEEP 深孔、EQUALLY/EQ/SP 分布、PCD 分布圆、SF 参考、A/F 形状公差
 #   H5 这类配合代号（无公差数值时也要带出）
+#
+# PCD/EQ/SP 这类分布标记后面可以跟一个数值（分布圆直径、等分数量、节距），
+# 截断它会让 raw_text 丢掉图上真实写出的值：raw_text 是评测的比对基准，
+# 「5×Ø8 PCD 100」被截成「5×Ø8 PCD」后，100 就不在基准里了。
 TRAILING_MARKER_RE = re.compile(
     r"\s*(?:"
     r"[↧⌵⌴]\s*\d+(?:\.\d+)?"              # 深度/锥度/沉孔
     r"|[ØΦφ⌀]\s*\d+(?:\.\d+)?"            # 后续直径（沉孔第二段）
-    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b"  # 通孔/深孔/分布标记
+    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+)?)?"  # 通孔/深孔/分布标记（可带数值）
     r"|[A-F]/[A-F]"                        # A/F 形状公差
     r"|(?<![A-Za-z0-9])[Hh]\d{1,2}(?![A-Za-z0-9])"  # 配合代号 H5/h6
     r")(?![A-Za-z0-9])",
@@ -242,6 +260,13 @@ def _build_item(
         end += grade.end()
     unit, end = _parse_unit(line, end)
 
+    # 角度公差的尾部单位符号要留下：「30°±0.5°」里的第二个 ° 写明了公差也是角度，
+    # 截掉后 raw_text 与图上原文不一致，评测基准也对不上。
+    if item_type == "angle":
+        degree = re.match(r"\s*(?P<symbol>°)", line[end:])
+        if degree:
+            end += degree.end()
+
     # 公差符号后没有数值时保留残缺原文，交给校核提示，禁止补猜。
     incomplete_tail = False
     if tolerance is None:
@@ -298,6 +323,7 @@ def _build_item(
         )
         item["value"] = _to_float(match.group("diameter"))
         item["value_text"] = match.group("diameter")
+        series = (match.group("series") or "M").upper()
         item["thread"] = {
             "nominal_diameter": _to_float(match.group("diameter")),
             "pitch": _to_float(match.group("pitch")),
@@ -305,6 +331,9 @@ def _build_item(
             "hand": "LH" if "LH" in suffix.upper() else None,
             # S/N/L：短/中等/长旋合长度；没有写就是 null，不替图纸补默认组别。
             "engagement": (match.group("engagement") or "").upper() or None,
+            # M 是公制普通螺纹；Tr 是 GB/T 5796 梯形螺纹，两者不能混。
+            "series": series,
+            "kind": "trapezoidal" if series == "TR" else "metric",
         }
     elif item_type == "roughness":
         item["value"] = _to_float(match.group("value"))
@@ -380,6 +409,15 @@ def parse_engineering_items(
         for _start, match, item_type in candidates:
             if any(match.start() < end and start < match.end() for start, end in occupied):
                 continue
+            # 形位公差帧（⌀0.05 A）不是零件尺寸：不产出条目。
+            # 机械校核会通过 gdt_unparsed 显式声明「未校核」，
+            # 凭空多出一个直径 0.05 的条目只会制造假阳性。
+            # 但要占住整段区间，否则裸数字路径会把帧里的 0.05 捡成线性尺寸。
+            if item_type == "diameter":
+                gdt = GDT_FRAME_RE.match(line, match.start())
+                if gdt:
+                    occupied.append((gdt.start(), gdt.end()))
+                    continue
             item, start, end = _build_item(
                 item_type=item_type,
                 match=match,

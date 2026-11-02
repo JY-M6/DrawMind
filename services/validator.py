@@ -19,7 +19,9 @@ from services.mechanical_checks import mechanical_findings
 # - 2026.11-b0.3：T09 补 Rmax/Rmr 范围与螺纹旋合长度 S/N/L 校核，thread 增 engagement；
 # - 2026.11-b0.4：⌀（U+2300）纳入直径符号归一；原文保留深度/通孔/沉孔/配合代号等尾缀；
 #   视图区放行裸数字尺寸；图号件号里的数字段不再当尺寸。
-RULE_VERSION = "2026.11-b0.4"
+# - 2026.11-b0.5：梯形螺纹 Tr 单列 series/kind；分布标记保留其数值；
+#   形位公差帧（⌀0.05 A）不再产出直径条目；角度公差保留尾部单位符号。
+RULE_VERSION = "2026.11-b0.5"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9
