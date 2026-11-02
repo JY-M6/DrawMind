@@ -520,7 +520,7 @@ def test_resized_reencoded_variant_across_groups_is_rejected(tmp_path):
             {"s1": _png_bytes(base), "s2": _jpeg_bytes(variant)},
         )
 
-    assert "墨迹相似度" in str(error.value)
+    assert "指纹相似度" in str(error.value)
     assert "同源变体必须同组" in str(error.value)
 
 
@@ -536,7 +536,7 @@ def test_brightness_variant_across_groups_is_rejected(tmp_path):
             {"s1": _png_bytes(base), "s2": _png_bytes(brighter)},
         )
 
-    assert "墨迹相似度" in str(error.value)
+    assert "指纹相似度" in str(error.value)
 
 
 def test_cropped_variant_across_groups_is_rejected(tmp_path):
@@ -549,7 +549,7 @@ def test_cropped_variant_across_groups_is_rejected(tmp_path):
             {"s1": _png_bytes(base), "s2": _png_bytes(cropped)},
         )
 
-    assert "墨迹相似度" in str(error.value)
+    assert "指纹相似度" in str(error.value)
 
 
 def test_rotated_scan_variant_across_groups_is_rejected(tmp_path):
@@ -562,7 +562,7 @@ def test_rotated_scan_variant_across_groups_is_rejected(tmp_path):
             {"s1": _png_bytes(base), "s2": _png_bytes(rotated)},
         )
 
-    assert "墨迹相似度" in str(error.value)
+    assert "指纹相似度" in str(error.value)
 
 
 def test_variants_in_same_group_are_allowed(tmp_path):
@@ -617,13 +617,15 @@ def test_distinct_from_unknown_id_is_rejected(tmp_path):
 
 
 def test_perceptual_fingerprint_is_recorded_and_verified(tmp_path):
-    root, seal = _build(tmp_path, [_sample("s1")])
+    # 纯色图没有可比结构，指纹为空串；用有内容的图验证记录格式。
+    root = _write_dataset(tmp_path, [_sample("s1")], contents={"s1": _png_bytes(_drawing(0))})
+    seal = build_seal(root, root / "dataset.jsonl", "fingerprint")
     path = write_seal(seal, tmp_path / "seal.json")
     loaded = load_seal(path)
 
     record = loaded["files"][0]["perceptual"]
-    assert record["version"] == "ink12/1"
-    assert len(record["full"]) == 36
+    assert record["version"] == "gray24-cosine/1"
+    assert len(record["full"]) == 64
     assert verify_seal(loaded) == []
 
 

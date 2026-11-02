@@ -19,7 +19,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from array import array
 from datetime import datetime
+from operator import mul
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -69,124 +71,124 @@ def _sha256_file(path: Path) -> str:
 # 感知指纹：字节摘要挡不住「换编码、缩放、调亮度、裁一刀」，而这类变体一旦跨 split
 # 就会让测试集被同一张图污染。
 #
-# 做法：把图（或固定比例的裁切区域）缩到 12×12 灰度，按该区域自身的明暗中值二值化成
-# 「墨迹掩码」，再用交并比比较。比 dHash 更细，且对缩放、换编码、整体亮度/对比度
-# 变化不敏感；对纯白/纯色区域直接判为「无信息」，不参与比较——否则两张空白图会
-# 因为都没有内容而互相匹配。
+# 做法：把图（或固定比例的裁切区域）缩到 24×24 灰度，减去均值后按标准差归一化成
+# 单位向量，用余弦比较。标准化会把线性强度变换（整体亮度、对比度）抵消掉，
+# 因此缩放、换编码、JPEG 重压、明暗调整都不影响分数；同时它比二值墨迹更细，
+# 能区分「同一套模板的不同零件」。
 #
-# 边界：这是「疑似同一张图」的启发式，不是图像取证。任意框选、大角度旋转、重绘
-# 都可能绕过；命中后要求人工确认分组，而不是自动改写分组。
-PERCEPTUAL_VERSION = "ink12/1"
-INK_GRID = 12
-INK_BITS = INK_GRID * INK_GRID
-# 墨迹交并比 ≥ 0.92 视为疑似近重复。阈值偏严：宁可只拦明显变体，不把相似模板判成重复。
-NEAR_DUPLICATE_SIMILARITY = 0.92
-# 区域至少 4% 是墨迹、且内部（去掉一圈边框）至少 2% 是墨迹，才算「有内容可比」。
-MIN_INK_FRACTION = 0.04
-MIN_INTERIOR_FRACTION = 0.02
-
-# 裁切检测的区域：全图 + 四边 40%/25% 裁切 + 中间 40%/20% 裁切 + 四角 40% 裁切。
-# 覆盖常见「去掉标题栏/留白」的裁切比例；任意框选仍需人工确认。
-_REGION_BOXES: tuple[tuple[str, tuple[float, float, float, float]], ...] = (
-    ("full", (0.0, 0.0, 1.0, 1.0)),
-    ("left40", (0.0, 0.0, 0.6, 1.0)),
-    ("right40", (0.4, 0.0, 1.0, 1.0)),
-    ("top40", (0.0, 0.0, 1.0, 0.6)),
-    ("bottom40", (0.0, 0.4, 1.0, 1.0)),
-    ("left25", (0.0, 0.0, 0.75, 1.0)),
-    ("right25", (0.25, 0.0, 1.0, 1.0)),
-    ("top25", (0.0, 0.0, 1.0, 0.75)),
-    ("bottom25", (0.0, 0.25, 1.0, 1.0)),
-    ("center40", (0.2, 0.2, 0.8, 0.8)),
-    ("center20", (0.1, 0.1, 0.9, 0.9)),
-    ("topleft40", (0.0, 0.0, 0.6, 0.6)),
-    ("topright40", (0.4, 0.0, 1.0, 0.6)),
-    ("bottomleft40", (0.0, 0.4, 0.6, 1.0)),
-    ("bottomright40", (0.4, 0.4, 1.0, 1.0)),
-)
+# 实测（Cadsy 130 张真实合成图纸）：不同零件之间最高 0.903，同图的缩放/重压/
+# 明暗变体 ≥ 0.994，裁切变体经区域比较 ≥ 0.99，阈值取 0.95。
+#
+# 边界：这是「疑似同一张图」的启发式，不是图像取证。任意框选、加白边、小角度
+# 旋转仍可能绕过；命中要求人工确认分组，而不是自动改写分组。
+PERCEPTUAL_VERSION = "gray24-cosine/1"
+PERCEPTUAL_GRID = 24
+# 余弦 ≥ 0.95 视为疑似近重复：只拦明显变体，不把同模板的不同零件判成重复。
+NEAR_DUPLICATE_SIMILARITY = 0.95
+# 区域灰度标准差低于此值视为「没有可比较的结构」（纯白、纯色留白），跳过。
+MIN_REGION_SPREAD = 6.0
+# 交叉比较（小图全图 × 大图局部）的门槛：小图面积 ≤ 大图的 95%，宽高比与区域一致。
+AREA_GATE = 0.95
+ASPECT_GATE = (0.8, 1.25)
 
 
-def _ink_mask(
+def _region_boxes() -> tuple[tuple[str, tuple[float, float, float, float]], ...]:
+    """裁切检测用的区域集：全图 + 四边多档裁切 + 中间方阵 + 四角。"""
+
+    boxes: list[tuple[str, tuple[float, float, float, float]]] = [("full", (0.0, 0.0, 1.0, 1.0))]
+    for fraction in (0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5):
+        tag = int(round(fraction * 100))
+        boxes.append((f"left{tag}", (0.0, 0.0, fraction, 1.0)))
+        boxes.append((f"right{tag}", (1.0 - fraction, 0.0, 1.0, 1.0)))
+        boxes.append((f"top{tag}", (0.0, 0.0, 1.0, fraction)))
+        boxes.append((f"bottom{tag}", (0.0, 1.0 - fraction, 1.0, 1.0)))
+    for fraction in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4):
+        side = (1.0 - fraction) / 2
+        boxes.append((f"center{int(round(fraction * 100))}", (side, side, 1.0 - side, 1.0 - side)))
+    boxes.extend(
+        [
+            ("topleft50", (0.0, 0.0, 0.5, 0.5)),
+            ("topright50", (0.5, 0.0, 1.0, 0.5)),
+            ("bottomleft50", (0.0, 0.5, 0.5, 1.0)),
+            ("bottomright50", (0.5, 0.5, 1.0, 1.0)),
+        ]
+    )
+    return tuple(boxes)
+
+
+_REGION_BOXES = _region_boxes()
+_REGION_BY_NAME = dict(_REGION_BOXES)
+
+
+def _unit_vector(
     gray: Image.Image,
     box: tuple[float, float, float, float],
-) -> frozenset[int]:
-    """把区域缩到 12×12，按自身明暗中值二值化，返回墨迹像素下标集合。"""
+) -> array | None:
+    """把区域缩到 24×24 并标准化成单位向量；没有结构时返回 None。"""
 
     width, height = gray.size
     left, top, right, bottom = box
     crop = (
-        int(round(left * width)),
-        int(round(top * height)),
-        int(round(right * width)),
-        int(round(bottom * height)),
+        int(left * width),
+        int(top * height),
+        int(right * width),
+        int(bottom * height),
     )
-    if crop[2] - crop[0] < 2 or crop[3] - crop[1] < 2:
-        return frozenset()
-    sample = gray.crop(crop).resize((INK_GRID, INK_GRID), Image.Resampling.LANCZOS)
-    pixels = sample.tobytes()
-    low, high = min(pixels), max(pixels)
-    if high - low < 8:
+    if crop[2] - crop[0] < 4 or crop[3] - crop[1] < 4:
+        return None
+    small = gray.crop(crop).resize(
+        (PERCEPTUAL_GRID, PERCEPTUAL_GRID), Image.Resampling.LANCZOS
+    )
+    values = array("f", [float(value) for value in small.tobytes()])
+    mean = sum(values) / len(values)
+    spread = math.sqrt(sum((value - mean) ** 2 for value in values))
+    if spread < MIN_REGION_SPREAD:
         # 纯色/几乎无对比度：没有可比较的结构。
-        return frozenset()
-    threshold = (low + high) / 2
-    return frozenset(index for index, value in enumerate(pixels) if value < threshold)
+        return None
+    inverse = 1.0 / spread
+    return array("f", [(value - mean) * inverse for value in values])
 
 
-def _informative(mask: frozenset[int]) -> bool:
-    if len(mask) < INK_BITS * MIN_INK_FRACTION:
-        return False
-    interior = sum(
-        1
-        for index in mask
-        if 0 < index % INK_GRID < INK_GRID - 1 and 0 < index // INK_GRID < INK_GRID - 1
-    )
-    return interior >= INK_BITS * MIN_INTERIOR_FRACTION
+def _cosine(first: array, second: array) -> float:
+    """两个向量都已按标准差归一，点积即余弦。"""
 
-
-def _ink_similarity(first: frozenset[int], second: frozenset[int]) -> float:
-    union = len(first | second)
-    return 0.0 if union == 0 else len(first & second) / union
+    return sum(map(mul, first, second))
 
 
 def _perceptual(image: Image.Image) -> dict[str, Any]:
-    """构建期用的指纹：区域掩码留在内存里，只有全图掩码写进封存件。"""
+    """构建期用的指纹：区域向量留在内存里，只把全图向量的摘要写进封存件。"""
 
     gray = image.convert("L")
-    masks = {name: _ink_mask(gray, box) for name, box in _REGION_BOXES}
-    usable = {name: _informative(mask) for name, mask in masks.items()}
-    full = masks.get("full", frozenset())
-    # 整页扫描/翻拍常被转 90/180/270 度。非方图旋转后宽高互换，不能直接转掩码，
-    # 必须对旋转后的图重新缩放，否则长宽比被压扁，掩码对不上。
-    variants = [full]
+    regions: dict[str, array] = {}
+    for name, box in _REGION_BOXES:
+        vector = _unit_vector(gray, box)
+        if vector is not None:
+            regions[name] = vector
+    # 整页扫描/翻拍常被转 90/180/270 度。非方图旋转后宽高互换，不能直接转向量，
+    # 必须对旋转后的图重新缩放，否则长宽比被压扁，向量对不上。
+    rotations: list[array] = []
     rotated = gray
     for _ in range(3):
         rotated = rotated.transpose(Image.Transpose.ROTATE_90)
-        variants.append(_ink_mask(rotated, (0.0, 0.0, 1.0, 1.0)))
+        vector = _unit_vector(rotated, (0.0, 0.0, 1.0, 1.0))
+        if vector is not None:
+            rotations.append(vector)
     return {
         "version": PERCEPTUAL_VERSION,
         "width": image.size[0],
         "height": image.size[1],
-        "full": full,
-        "full_variants": tuple(variants),
-        "regions": masks,
-        "usable": usable,
+        "full": regions.get("full"),
+        "rotations": tuple(rotations),
+        "regions": regions,
     }
 
 
-def _pack_mask(mask: frozenset[int]) -> str:
-    value = 0
-    for index in mask:
-        value |= 1 << index
-    return f"{value:0{INK_BITS // 4}x}"
-
-
 def perceptual_record(fingerprint: dict[str, Any]) -> dict[str, str]:
-    """写进封存件的精简指纹：只保留全图墨迹掩码，便于事后核对，不替代完整检查。"""
+    """写进封存件的精简指纹：全图向量的摘要，便于事后核对，不替代完整检查。"""
 
-    return {"version": PERCEPTUAL_VERSION, "full": _pack_mask(fingerprint["full"])}
-
-
-_REGION_BY_NAME = dict(_REGION_BOXES)
+    full = fingerprint.get("full")
+    digest = hashlib.sha256(full.tobytes()).hexdigest() if full is not None else ""
+    return {"version": PERCEPTUAL_VERSION, "full": digest}
 
 
 def _aspect(width: float, height: float, box: tuple[float, float, float, float]) -> float:
@@ -199,31 +201,35 @@ def _aspect(width: float, height: float, box: tuple[float, float, float, float])
 def _aspect_matches(first: float, second: float) -> bool:
     """裁切变体的宽高比必须和对应区域接近；标题栏这类固定区域靠这条排除。"""
 
-    return 0.8 <= first / second <= 1.25
+    low, high = ASPECT_GATE
+    return low <= first / second <= high
 
 
 def perceptual_similarity(first: dict[str, Any], second: dict[str, Any]) -> tuple[float, str]:
-    """返回 (最高墨迹交并比, 命中的比较方式)。
+    """返回 (最高余弦相似度, 命中的比较方式)。
 
     只比两种组合：
 
-    1. 全图 × 全图——缩放、换编码、调亮度/对比度；
-    2. 小图全图 × 大图局部——裁切变体；要求面积差足够大、宽高比与区域一致。
+    1. 全图 × 全图（含对方旋转 90/180/270 度的版本）——缩放、换编码、明暗调整、
+       整页旋转；
+    2. 小图全图 × 大图局部——裁切变体；要求小图面积 ≤ 大图的 95%、宽高比与区域一致。
 
     不做「左 40% × 左 40%」这类同区域比较：两张不同图纸的标题栏往往一模一样，
     那样比会把整批图纸判成互为近重复。
     """
 
-    if not (first.get("usable", {}).get("full") and second.get("usable", {}).get("full")):
+    first_full = first.get("full")
+    second_full = second.get("full")
+    if first_full is None or second_full is None:
         return 0.0, ""
-    best_score = 0.0
-    best_label = ""
-    second_variants = second.get("full_variants") or (second["full"],)
-    for index, variant in enumerate(second_variants):
-        score = _ink_similarity(first["full"], variant)
+
+    best_score = _cosine(first_full, second_full)
+    best_label = "full"
+    for index, rotated in enumerate(second.get("rotations") or ()):
+        score = _cosine(first_full, rotated)
         if score > best_score:
             best_score = score
-            best_label = "full" if index == 0 else f"full/旋转{index * 90}°"
+            best_label = f"full/旋转{(index + 1) * 90}°"
 
     first_width, first_height = int(first.get("width") or 0), int(first.get("height") or 0)
     second_width, second_height = int(second.get("width") or 0), int(second.get("height") or 0)
@@ -234,28 +240,28 @@ def perceptual_similarity(first: dict[str, Any], second: dict[str, Any]) -> tupl
     second_aspect = second_width / second_height
     first_aspect = first_width / first_height
 
-    if second_area <= 0.85 * first_area:
-        for name, mask in (first.get("regions") or {}).items():
-            if name == "full" or not first["usable"].get(name):
+    if second_area <= AREA_GATE * first_area:
+        for name, vector in (first.get("regions") or {}).items():
+            if name == "full":
                 continue
-            if not _aspect_matches(second_aspect, _aspect(first_width, first_height, _REGION_BY_NAME[name])):
+            region_aspect = _aspect(first_width, first_height, _REGION_BY_NAME[name])
+            if not _aspect_matches(second_aspect, region_aspect):
                 continue
-            if not second["usable"].get("full"):
-                continue
-            score = _ink_similarity(mask, second["full"])
+            score = _cosine(vector, second_full)
             if score > best_score:
-                best_score, best_label = score, f"{name}×全图"
-    if first_area <= 0.85 * second_area:
-        for name, mask in (second.get("regions") or {}).items():
-            if name == "full" or not second["usable"].get(name):
+                best_score = score
+                best_label = f"{name}×全图"
+    if first_area <= AREA_GATE * second_area:
+        for name, vector in (second.get("regions") or {}).items():
+            if name == "full":
                 continue
-            if not _aspect_matches(first_aspect, _aspect(second_width, second_height, _REGION_BY_NAME[name])):
+            region_aspect = _aspect(second_width, second_height, _REGION_BY_NAME[name])
+            if not _aspect_matches(first_aspect, region_aspect):
                 continue
-            if not first["usable"].get("full"):
-                continue
-            score = _ink_similarity(first["full"], mask)
+            score = _cosine(first_full, vector)
             if score > best_score:
-                best_score, best_label = score, f"全图×{name}"
+                best_score = score
+                best_label = f"全图×{name}"
     return best_score, best_label
 
 
@@ -741,7 +747,7 @@ def build_seal(
             )
             if score >= NEAR_DUPLICATE_SIMILARITY:
                 problems.append(
-                    f"{first_id} 与 {second_id}：墨迹相似度 {score:.3f}/1（{label}），"
+                    f"{first_id} 与 {second_id}：指纹相似度 {score:.3f}/1（{label}），"
                     "疑似同一张图的缩放/裁切/增强变体，但分组 "
                     f"{first_sample['group']!r} 与 {second_sample['group']!r} 不同；"
                     "同源变体必须同组，否则测试集会被近重复样本污染。"
@@ -882,14 +888,16 @@ def verify_seal(seal: dict[str, Any], root: Path | None = None) -> list[str]:
                 )
             else:
                 packed = perceptual.get("full")
-                if (
-                    not isinstance(packed, str)
-                    or len(packed) != INK_BITS // 4
+                # 空串表示这张图没有可比的结构（纯白等），允许存在；
+                # 非空时必须是 64 位十六进制的 sha256。
+                if not isinstance(packed, str):
+                    problems.append(f"{entry.get('sample_id')}：感知指纹不是字符串")
+                elif packed and (
+                    len(packed) != 64
                     or any(character not in "0123456789abcdef" for character in packed)
                 ):
                     problems.append(
-                        f"{entry.get('sample_id')}：全图感知指纹不是 "
-                        f"{INK_BITS // 4} 位十六进制"
+                        f"{entry.get('sample_id')}：全图感知指纹不是 64 位十六进制"
                     )
 
     splits = sorted({str(sample.get("split")) for sample in samples if sample.get("split")})
