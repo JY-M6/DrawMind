@@ -54,8 +54,9 @@ def _field_key(field: Mapping[str, Any]) -> tuple[str, str]:
     return (str(field.get("type") or ""), normalize_value(field.get("value")))
 
 
-def _item_key(item: Mapping[str, Any]) -> tuple[str, str]:
-    item_type = str(item.get("type") or item.get("hint") or "unknown")
+def _item_text(item: Mapping[str, Any]) -> str:
+    """条目的规范化原文：缺 raw_text 时退回结构化表达。"""
+
     text = item.get("raw_text")
     if not str(text or "").strip():
         # 真值或预测缺 raw_text 时退回到结构化表达，避免把两条不同条目都算成空串。
@@ -68,7 +69,62 @@ def _item_key(item: Mapping[str, Any]) -> tuple[str, str]:
             )
             if part not in (None, "")
         )
-    return (item_type, normalize_value(text))
+    return normalize_value(text)
+
+
+def _item_key(item: Mapping[str, Any]) -> tuple[str, str]:
+    return (_item_family(item), _item_text(item))
+
+
+# 真值与预测的类型词表不同：真值按「标注语义」给（unclassified/tolerance/radius…），
+# 预测按「解析产物」给（linear/diameter/thread…）。同一个工程条目在两边会落在不同词表上，
+# 直接按 type 相等分组会把「文本一字不差」的条目判成不匹配——评测数字会直接归零。
+#
+# 这里把两边都折到「语义族」再比对：
+#   dimension 尺寸类（线性/直径/半径/角度/倒角）
+#   tolerance 公差类、thread 螺纹类、roughness 粗糙度类、fit_code 配合代号、gdt 形位公差
+#   any 未分类（真值侧的兜底 hint）——通配族，与任何族都可匹配
+#
+# 折族不是丢掉类型：不同族的条目仍然互不匹配，跨类型换框的保护能力保留。
+# 未分类之所以是通配而不是 dimension：它表示「标注时没判定类型」，
+# 不能反过来断言这条是尺寸——否则螺纹真值会被尺寸预测冒领。
+ITEM_TYPE_FAMILIES: dict[str, str] = {
+    # 真值侧词表（标注语义）
+    "unclassified": "any",
+    "unknown": "any",
+    "dimension": "dimension",
+    "callout": "dimension",
+    "linear": "dimension",
+    "diameter": "dimension",
+    "radius": "dimension",
+    "angle": "dimension",
+    "chamfer": "dimension",
+    "thickness": "dimension",
+    "tolerance": "tolerance",
+    "deviation": "tolerance",
+    "symmetric": "tolerance",
+    "thread": "thread",
+    "pipe_thread": "thread",
+    "roughness": "roughness",
+    "fit_code": "fit_code",
+    "gdt": "gdt",
+}
+
+# 通配族：与任何族都能匹配，用于「未分类」的真值条目。
+ANY_FAMILY = "any"
+
+
+def _item_family(item: Mapping[str, Any]) -> str:
+    """把条目类型折到语义族；未知类型保留原值，不静默并入尺寸类。"""
+
+    raw_type = str(item.get("type") or item.get("hint") or "unknown").strip()
+    return ITEM_TYPE_FAMILIES.get(raw_type.lower(), raw_type.lower() or "unknown")
+
+
+def _report_type(item: Mapping[str, Any]) -> str:
+    """逐类报告用的类型名：保留原始 type，不折族，便于定位是哪一类出错。"""
+
+    return str(item.get("type") or item.get("hint") or "unknown").strip() or "unknown"
 
 
 def _counts(truth: Counter, predicted: Counter) -> tuple[int, int, int]:
@@ -103,9 +159,23 @@ def _canonical_value(value: Any) -> Any:
 
 
 def _values_compatible(first: Any, second: Any) -> bool:
+    """比较真值与预测的结构化值：预测必须满足真值提出的要求。
+
+    嵌套字典按**真值的键**逐项检查，而不是只比双方共有的键：
+    只比共有键会把「真值要求 6H、预测没给」当成一致——契约 §6 明确
+    「精度代号任一错误即整条错误」，漏字段同样是错。
+    预测多出的键不判错：真值可能没标这部分。
+    """
+
     if isinstance(first, Mapping) and isinstance(second, Mapping):
-        common = set(first) & set(second)
-        return all(_values_compatible(first[key], second[key]) for key in common)
+        for key, truth_value in first.items():
+            if truth_value in (None, ""):
+                continue
+            if key not in second:
+                return False
+            if not _values_compatible(truth_value, second[key]):
+                return False
+        return True
     return _canonical_value(first) == _canonical_value(second)
 
 
@@ -147,14 +217,19 @@ def _match_items(
     truth_items: list[Mapping[str, Any]],
     pred_items: list[Mapping[str, Any]],
 ) -> list[tuple[int, int]]:
-    """按「类型 + 规范化原文」分组，再在组内做结构化兼容的最大匹配。"""
+    """按「规范化原文」分组，组内按类型族与结构化字段做最大匹配。
 
-    truth_groups: dict[tuple[str, str], list[int]] = {}
-    pred_groups: dict[tuple[str, str], list[int]] = {}
+    分组只用原文：两边的类型词表不同（真值按标注语义、预测按解析产物），
+    按 type 分组会把文本一字不差的条目判成不匹配。类型族在组内作为兼容条件：
+    不同族不能配对；真值侧的「未分类」是通配族，可与任一族配对。
+    """
+
+    truth_groups: dict[str, list[int]] = {}
+    pred_groups: dict[str, list[int]] = {}
     for index, item in enumerate(truth_items):
-        truth_groups.setdefault(_item_key(item), []).append(index)
+        truth_groups.setdefault(_item_text(item), []).append(index)
     for index, item in enumerate(pred_items):
-        pred_groups.setdefault(_item_key(item), []).append(index)
+        pred_groups.setdefault(_item_text(item), []).append(index)
 
     pairs: list[tuple[int, int]] = []
     for key in sorted(set(truth_groups) & set(pred_groups)):
@@ -164,11 +239,24 @@ def _match_items(
             (left, right)
             for left, truth_index in enumerate(truth_group)
             for right, pred_index in enumerate(pred_group)
-            if not _item_conflict(truth_items[truth_index], pred_items[pred_index])
+            if _families_compatible(truth_items[truth_index], pred_items[pred_index])
+            and not _item_conflict(truth_items[truth_index], pred_items[pred_index])
         ]
         for left, right in _max_matching(edges, len(truth_group)):
             pairs.append((truth_group[left], pred_group[right]))
     return sorted(pairs)
+
+
+def _families_compatible(
+    truth: Mapping[str, Any], pred: Mapping[str, Any]
+) -> bool:
+    """类型族是否允许配对：同族可以；真值侧的「未分类」通配。"""
+
+    truth_family = _item_family(truth)
+    pred_family = _item_family(pred)
+    if ANY_FAMILY in (truth_family, pred_family):
+        return True
+    return truth_family == pred_family
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -327,7 +415,7 @@ def _localize(
     """对**已经匹配上的条目**配框，只在同一匹配键内、且结构化兼容的条目之间比位置。
 
     两条文本都匹配、但框互换时，不能因为「同在一个配对集合里」互相顶替：
-    分组键是 `_item_key`（类型 + 规范化原文），组内还要求结构化字段兼容
+    分组键是规范化原文，组内还要求类型族与结构化字段兼容
     （数量/公差/螺纹…），否则 `4-Ø10` 数量 2 的框会被数量 4 的框冒领。
 
     组内按「覆盖优先、达标其次」求配对：每条已匹配的真值都必须有归属，
@@ -340,9 +428,11 @@ def _localize(
     if not pairs:
         return stats, by_type
 
-    groups: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
+    groups: dict[str, tuple[list[int], list[int]]] = {}
     for truth_index, pred_index in pairs:
-        truth_group, pred_group = groups.setdefault(_item_key(truth_items[truth_index]), ([], []))
+        truth_group, pred_group = groups.setdefault(
+            _item_text(truth_items[truth_index]), ([], [])
+        )
         truth_group.append(truth_index)
         pred_group.append(pred_index)
 
@@ -361,6 +451,10 @@ def _localize(
         good: set[tuple[int, int]] = set()
         for left, truth_index in enumerate(truth_group):
             for right, pred_index in enumerate(pred_group):
+                if not _families_compatible(
+                    truth_items[truth_index], pred_items[pred_index]
+                ):
+                    continue
                 if _item_conflict(truth_items[truth_index], pred_items[pred_index]):
                     continue
                 allowed[left].append(right)
@@ -646,18 +740,20 @@ def score(
             field_totals[key[0]]["fp"] -= matched
             field_totals[key[0]]["tp"] += matched
 
+        # 逐类统计按**原始 type** 分组（报告要能看出是哪一类错），
+        # 匹配分组按语义族（见 _item_family）——两套词表不同，各司其职。
         for truth_index, pred_index in item_pairs:
-            item_type = _item_key(truth_items[truth_index])[0]
+            item_type = _report_type(truth_items[truth_index])
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["tp"] += 1
         for truth_index, item in enumerate(truth_items):
             if truth_index in matched_truth:
                 continue
-            item_type = _item_key(item)[0]
+            item_type = _report_type(item)
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["fn"] += 1
         for pred_index, item in enumerate(pred_items):
             if pred_index in matched_pred:
                 continue
-            item_type = _item_key(item)[0]
+            item_type = _report_type(item)
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["fp"] += 1
 
         _add(field_micro, field_tp, field_fp, field_fn)

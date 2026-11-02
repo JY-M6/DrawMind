@@ -10,7 +10,9 @@ import re
 import unicodedata
 
 # 直径符号的常见 OCR 变体，统一归一到 Ø。
-DIAMETER_SYMBOLS = ("Φ", "φ", "∅", "ø", "Ø", "%%c", "%%C")
+# ⌀（U+2300 DIAMETER SIGN）是 CAD/机械制图的常用写法，与 Ø（U+00D8）同义但不同码位；
+# 漏掉它会让「⌀3」既不被识别为直径，符号也会在 raw_text 里丢失。
+DIAMETER_SYMBOLS = ("Φ", "φ", "∅", "ø", "Ø", "⌀", "Ɑ", "%%c", "%%C")
 
 # 全角减号、短横等归一为半角减号，便于公差拆分。
 _DASH_VARIANTS = ("－", "–", "—", "−")

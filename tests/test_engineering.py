@@ -272,6 +272,61 @@ def test_roughness_kind_matches_contract_lowercase():
     assert _items(_run("Rmax6.3"), "roughness")[0]["roughness"]["kind"] == "rmax"
 
 
+def test_common_gdt_symbols_are_reported():
+    result = _run("⌖0.02 A", "⊥0.05 B", "◎0.03 C", "○0.01")
+
+    matched = _issues(result, "gdt_unparsed")
+    assert len(matched) == 1
+    assert "4 处" in matched[0]["message"]
+    assert "⊥" in matched[0]["message"]
+
+
+# ---------- 直径符号与原文保真（2026-11-02） ----------
+
+
+def test_diameter_sign_u2300_is_normalized():
+    """⌀（U+2300）与 Ø（U+00D8）同义：漏掉会让符号在原文里丢失。"""
+
+    items = _items(_run("⌀3 ±0.05"), "diameter")
+    assert items[0]["raw_text"] == "Ø3 ±0.05"
+
+    items = _items(_run("⌀3"), "diameter")
+    assert items[0]["raw_text"] == "Ø3"
+
+
+def test_trailing_markers_stay_in_raw_text():
+    """深度、通孔、沉孔、配合代号是图上真实内容，raw_text 不能截断。"""
+
+    assert _items(_run("⌀3 ±0.05 ↧10"), "diameter")[0]["raw_text"] == "Ø3 ±0.05 ↧10"
+    assert _items(_run("⌀3 THRU"), "diameter")[0]["raw_text"] == "Ø3 THRU"
+    assert _items(_run("Ø50 H7/h6"), "diameter")[0]["raw_text"] == "Ø50 H7/h6"
+    assert _items(_run("⌀4 ↧6 ⌴⌀6.5 ↧4"), "diameter")[0]["raw_text"] == "Ø4 ↧6"
+
+
+def test_identifier_numbers_are_not_treated_as_dimensions():
+    """图号/件号里的数字段不是尺寸。"""
+
+    assert _items(_run("DWG-001"), "linear") == []
+    assert _items(_run("JX-2024-001"), "linear") == []
+    assert _items(_run("图号:DWG-001"), "linear") == []
+
+
+def test_deviation_written_with_hyphen_is_not_blocked():
+    """“10-0.05” 这样的偏差写法仍要能拆出尺寸。"""
+
+    items = _items(_run("10-0.05"), "linear")
+    assert items and items[0]["raw_text"] == "10"
+
+
+def test_bare_number_needs_context_or_explicit_allowance():
+    """裸数字默认不当尺寸；显式放行（视图区）才产出。"""
+
+    assert _items(_run("25"), "linear") == []
+
+    items = parse_engineering_items(
+        ["25"], [{"block_ids": ["b001"], "allow_bare_number": True}]
+    )
+    assert items[0]["raw_text"] == "25"
 def test_thread_engagement_group_is_parsed():
     cases = {
         "M10-6H-S": ("6H", "S", None),
@@ -299,11 +354,3 @@ def test_engagement_letter_is_not_stolen_from_length_label():
     assert thread["thread"]["engagement"] is None
     assert thread["raw_text"] == "M8-6H"
 
-
-def test_common_gdt_symbols_are_reported():
-    result = _run("⌖0.02 A", "⊥0.05 B", "◎0.03 C", "○0.01")
-
-    matched = _issues(result, "gdt_unparsed")
-    assert len(matched) == 1
-    assert "4 处" in matched[0]["message"]
-    assert "⊥" in matched[0]["message"]

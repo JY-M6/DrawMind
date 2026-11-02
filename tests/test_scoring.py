@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from services.dataset_seal import build_seal, write_seal
-from services.scoring import ScoringError, render_markdown, score
+from services.scoring import ScoringError, _item_conflict, render_markdown, score
 
 
 def _sample(sample_id="s1", **overrides):
@@ -795,3 +795,91 @@ def test_symbol_normalization_does_not_collapse_different_values(tmp_path):
     items = score(seal_path, preds)["items"]["micro"]
 
     assert (items["tp"], items["fp"], items["fn"]) == (0, 1, 1)
+
+
+# ---------- 两套类型词表：真值按标注语义，预测按解析产物（2026-11-02） ----------
+
+
+def test_truth_and_prediction_type_vocabularies_still_match(tmp_path):
+    """真值用 unclassified、预测用 linear/diameter 时，文本一致仍要算 TP。"""
+
+    sample = _sample(
+        engineering_items=[
+            {"type": "unclassified", "raw_text": "25"},
+            {"type": "diameter", "raw_text": "⌀80"},
+        ]
+    )
+    seal_path, _ = _seal(tmp_path, [sample])
+    preds = _predictions(
+        tmp_path,
+        [
+            _perfect(
+                engineering_items=[
+                    {"type": "linear", "raw_text": "25"},
+                    {"type": "diameter", "raw_text": "Ø80"},
+                ]
+            )
+        ],
+    )
+
+    report = score(seal_path, preds)
+
+    assert report["items"]["micro"]["tp"] == 2
+    assert report["items"]["micro"]["fp"] == 0
+    assert report["items"]["micro"]["fn"] == 0
+
+
+def test_different_type_families_still_do_not_match(tmp_path):
+    """折族不是丢掉类型：真值已判定类型时，不同族不能配对。"""
+
+    sample = _sample(
+        engineering_items=[{"type": "thread", "raw_text": "M8×1.25-6H"}]
+    )
+    seal_path, _ = _seal(tmp_path, [sample])
+    preds = _predictions(
+        tmp_path, [_perfect(engineering_items=[{"type": "linear", "raw_text": "M8×1.25-6H"}])]
+    )
+
+    report = score(seal_path, preds)
+
+    assert report["items"]["micro"]["tp"] == 0
+    assert report["items"]["micro"]["fp"] == 1
+    assert report["items"]["micro"]["fn"] == 1
+
+
+def test_unclassified_truth_is_wildcard_not_a_claim_of_dimension(tmp_path):
+    """真值「未分类」表示没判定类型，不能反过来断言这条是尺寸。"""
+
+    sample = _sample(
+        engineering_items=[{"type": "unclassified", "raw_text": "M8×1.25-6H"}]
+    )
+    seal_path, _ = _seal(tmp_path, [sample])
+    preds = _predictions(
+        tmp_path, [_perfect(engineering_items=[{"type": "thread", "raw_text": "M8×1.25-6H"}])]
+    )
+
+    report = score(seal_path, preds)
+
+    assert report["items"]["micro"]["tp"] == 1
+
+
+def test_missing_structured_field_counts_as_whole_item_error():
+    """契约 §6：精度代号 6H 丢了就是整条错误，不能因为“共有键相同”放过。"""
+
+    truth = {"type": "thread", "raw_text": "M8×1.25", "thread": {"pitch": 1.25, "tolerance_class": "6H"}}
+    pred = {"type": "thread", "raw_text": "M8×1.25", "thread": {"pitch": 1.25}}
+
+    assert _item_conflict(truth, pred) is True
+
+
+def test_extra_prediction_fields_do_not_count_as_error():
+    """真值没标的部分，预测多给不判错。"""
+
+    truth = {"type": "thread", "raw_text": "M8×1.25", "thread": {"pitch": 1.25}}
+    pred = {
+        "type": "thread",
+        "raw_text": "M8×1.25",
+        "thread": {"pitch": 1.25, "tolerance_class": "6H"},
+    }
+
+    assert _item_conflict(truth, pred) is False

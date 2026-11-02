@@ -42,10 +42,11 @@ Precision=TP/(TP+FP)，Recall=TP/(TP+FN)，F1=2PR/(P+R)。零分母记不适用�
 | --- | --- | --- |
 | 分组 | `tools/seal_dataset.py plan` | 按 `group` 切分，同组不跨 split，种子固定可复现 |
 | 封存 | `tools/seal_dataset.py build/verify` | 清单、SHA256、像素摘要、许可、分组、真值、证据框；拒绝泄漏、重复图、许可未核实、合成真实混用、坐标不可换算、声明尺寸与真实图片不符、跨 group 的近重复变体、带证据框的 EXIF 方向图 |
-| 评分 | `tools/score.py` | 字段与条目的 TP/FP/FN、逐类与微宏 F1、逐样本报告、代码与规则版本冻结；条目除原文外还核对数量/公差/螺纹等结构化字段 |
+| 评分 | `tools/score.py` | 字段与条目的 TP/FP/FN、逐类与微宏 F1、逐样本报告、代码与规则版本冻结；条目除原文外还核对数量/公差/螺纹等结构化字段；真值与预测的 type 按**语义族**归一后再比对（两套词表不同，按 type 精确相等会让文本一字不差也匹配不上） |
 | 证据定位 | `tools/score.py --iou 0.5` | 只对已匹配条目算框 IoU，且只在同一匹配键、结构化兼容的条目内配框；缺框单列 `untracked`，不混进成功率 |
 | 分层指标 | `tools/score.py` | 按模板/零件家族/清晰度分别输出，空值标「未标注」 |
 | 版本对照 | `tools/compare_reports.py` | 拒绝不同封存摘要/split/样本集/OCR 输入指纹；按错误数、字段/条目 F1、定位成功率多指标判定改善/退化/分歧/未验证 |
+| 真实输出转预测 | `tools/cloud_output_to_predictions.py` | 把 `outputs/{job_id}.json`（真实识别结果）转成评分预测：按 `source_block_ids` 回查文字块补 `box`，对云端原响应算 SHA-256 作 `input_sha256` |
 | Cadsy 接入 | `tools/cadsy_to_seal.py` | 把 `examples/cadsy_to_truth.py` 的输出转成封存数据集，保留原值与框 |
 
 口径实现见 [T14](tasks/T14.md)，封存规则见 [T08](tasks/T08.md)。
