@@ -272,6 +272,34 @@ def test_roughness_kind_matches_contract_lowercase():
     assert _items(_run("Rmax6.3"), "roughness")[0]["roughness"]["kind"] == "rmax"
 
 
+def test_thread_engagement_group_is_parsed():
+    cases = {
+        "M10-6H-S": ("6H", "S", None),
+        "M10×1.5-6H-S": ("6H", "S", None),
+        "M8-6H-L": ("6H", "L", None),
+        "M12-6g-N-LH": ("6g", "N", "LH"),
+        "M10-6H-LH": ("6H", None, "LH"),
+    }
+    for text, (tolerance_class, engagement, hand) in cases.items():
+        result = _run(text)
+        thread = _items(result, "thread")[0]
+
+        assert thread["raw_text"] == text, text
+        assert thread["thread"]["tolerance_class"] == tolerance_class, text
+        assert thread["thread"]["engagement"] == engagement, text
+        assert thread["thread"]["hand"] == hand, text
+        assert _items(result, "linear") == [], text
+        assert result["dimensions"] == [text], text
+
+
+def test_engagement_letter_is_not_stolen_from_length_label():
+    # “L=20” 是长度标注，不能被当成旋合长度 L。
+    thread = _items(_run("M8-6H L=20"), "thread")[0]
+
+    assert thread["thread"]["engagement"] is None
+    assert thread["raw_text"] == "M8-6H"
+
+
 def test_common_gdt_symbols_are_reported():
     result = _run("⌖0.02 A", "⊥0.05 B", "◎0.03 C", "○0.01")
 

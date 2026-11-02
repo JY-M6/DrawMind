@@ -15,8 +15,9 @@ from services.mechanical_checks import mechanical_findings
 
 # 规则版本随规则或阈值变更递增（docs/contracts/fields.md）。历史：
 # - 2026.10-b0.1：字段完整性、置信度、来源与上偏差颠倒等基础规则；
-# - 2026.11-b0.2：T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed，结构未变。
-RULE_VERSION = "2026.11-b0.2"
+# - 2026.11-b0.2：T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed，结构未变；
+# - 2026.11-b0.3：T09 补 Rmax/Rmr 范围与螺纹旋合长度 S/N/L 校核，thread 增 engagement。
+RULE_VERSION = "2026.11-b0.3"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

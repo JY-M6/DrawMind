@@ -27,9 +27,11 @@ QUANTITY_PREFIX_RE = re.compile(
 THREAD_RE = re.compile(
     r"(?<![A-Za-z])M\s*(?P<diameter>\d+(?:\.\d+)?)"
     r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+)?))?"
-    r"(?P<suffix>(?:\s*(?:LH|RH))?"
+    r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
-    r"(?:\s*(?:LH|RH))?)",
+    # 旋合长度组别 S/N/L 写在公差带之后（GB/T 197），例如 M10-6H-S。
+    r"(?:[-/\s]*(?P<engagement>[SNL])(?![A-Za-z0-9=:：]))?"
+    r"(?:[-/\s]*(?:LH|RH))?)",
 )
 
 ROUGHNESS_RE = re.compile(
@@ -260,6 +262,8 @@ def _build_item(
             "pitch": _to_float(match.group("pitch")),
             "tolerance_class": class_match.group(0).strip() if class_match else None,
             "hand": "LH" if "LH" in suffix.upper() else None,
+            # S/N/L：短/中等/长旋合长度；没有写就是 null，不替图纸补默认组别。
+            "engagement": (match.group("engagement") or "").upper() or None,
         }
     elif item_type == "roughness":
         item["value"] = _to_float(match.group("value"))

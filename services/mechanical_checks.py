@@ -21,6 +21,7 @@ from services.standards import (
     FIT_LETTERS,
     GDT_SYMBOLS,
     PREFERRED_RA,
+    ROUGHNESS_PARAMETERS,
     ROUGHNESS_RANGE,
     THREAD_CLASS_GRADES,
     THREAD_CLASS_LETTERS,
@@ -114,6 +115,34 @@ def _check_thread(item: Mapping[str, Any], findings: list[dict[str, Any]]) -> No
                 )
         # 表里没有的直径不判定：细牙螺距可远小于直径的 5%，拍脑袋的下界会误报大规格螺纹。
 
+    engagement = thread.get("engagement")
+    tolerance_class = thread.get("tolerance_class")
+    if engagement:
+        group = str(engagement).strip().upper()
+        if group not in {"S", "N", "L"}:
+            findings.append(
+                _finding(
+                    rule_id="thread_class_suspected",
+                    severity=NEEDS_REVIEW,
+                    message=f"螺纹 {raw_text} 的旋合长度代号 {engagement} 不是 S/N/L。",
+                    suggested_action="核对是否为短/中等/长旋合长度代号（GB/T 197）。",
+                    item=item,
+                )
+            )
+        elif not tolerance_class:
+            findings.append(
+                _finding(
+                    rule_id="thread_class_suspected",
+                    severity=NEEDS_REVIEW,
+                    message=(
+                        f"螺纹 {raw_text} 带旋合长度代号 {group}，但缺少公差带；"
+                        "旋合长度代号应写在公差带之后。"
+                    ),
+                    suggested_action="按“公差带+旋合长度”（如 6H-S）核对原图，不要补猜公差带。",
+                    item=item,
+                )
+            )
+
     tolerance_class = thread.get("tolerance_class")
     if tolerance_class:
         matched = THREAD_CLASS_RE.match(str(tolerance_class))
@@ -162,7 +191,7 @@ def _check_roughness(item: Mapping[str, Any], findings: list[dict[str, Any]]) ->
     if not kind or value is None:
         return
 
-    key = kind[:2].capitalize() if len(kind) >= 2 else kind
+    key = ROUGHNESS_PARAMETERS.get(kind.lower(), kind)
     raw_text = str(item.get("raw_text", "")).strip()
     low, high = ROUGHNESS_RANGE.get(key, (0.0, float("inf")))
     if value <= low or value > high:
