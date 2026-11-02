@@ -1,6 +1,6 @@
 # 字段与解析契约（B 提供，待 A/C 会签）
 
-状态：草案，未冻结。`schema_version` 与 `rule_version` 均为 `2026.10-b0.1`。
+状态：草案，未冻结。`schema_version` 为 `2026.10-b0.1`（结果结构未变）；`rule_version` 为 `2026.11-b0.2`（T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed 后递增）。
 本文件由 B 维护字段口径、来源约定和校核规则，A 在 T04 会签接口样例，C 会签展示与证据消费。
 会签前可按本文件联调，但不能作为冻结评测口径。
 
@@ -25,7 +25,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 
 | 键 | 说明 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本与规则版本，规则调整必须同时升级 `rule_version` |
+| `schema_version` / `rule_version` | 结构版本与规则版本；规则或阈值调整必须升级 `rule_version`，结构变化才动 `schema_version` |
 | `fields` | 基础字段列表，含类型、值、原文、来源块、置信度、来源方式、复核状态 |
 | `engineering_items` | 工程条目列表，含类型、原文、数量、数值、公差、螺纹、配合代号、单位、来源 |
 | `issues` | 校核问题列表，规则 ID 见下文 |
