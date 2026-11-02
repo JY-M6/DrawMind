@@ -38,6 +38,84 @@ def _error_total(row: Mapping[str, Any]) -> int:
     )
 
 
+def _sample_f1(row: Mapping[str, Any]) -> float | None:
+    fields = row.get("fields") or {}
+    items = row.get("items") or {}
+    tp = int(fields.get("tp") or 0) + int(items.get("tp") or 0)
+    fp = int(fields.get("fp") or 0) + int(items.get("fp") or 0)
+    fn = int(fields.get("fn") or 0) + int(items.get("fn") or 0)
+    denominator = 2 * tp + fp + fn
+    return None if denominator == 0 else round(2 * tp / denominator, 4)
+
+
+def _valid_digest(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value.lower())
+    )
+
+
+def _verdict(
+    baseline: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    *,
+    input_verified: bool,
+) -> tuple[str, list[str]]:
+    """多指标判定：错误数相同但 F1/定位下降，不能叫「持平」。"""
+
+    metrics = (
+        ("错误数", _error_total_all(candidate), _error_total_all(baseline), False),
+        (
+            "字段 F1",
+            (candidate.get("fields") or {}).get("micro", {}).get("f1"),
+            (baseline.get("fields") or {}).get("micro", {}).get("f1"),
+            True,
+        ),
+        (
+            "条目 F1",
+            (candidate.get("items") or {}).get("micro", {}).get("f1"),
+            (baseline.get("items") or {}).get("micro", {}).get("f1"),
+            True,
+        ),
+        (
+            "定位成功率",
+            (candidate.get("items") or {}).get("localization", {}).get("rate"),
+            (baseline.get("items") or {}).get("localization", {}).get("rate"),
+            True,
+        ),
+    )
+
+    improved: list[str] = []
+    worsened: list[str] = []
+    for name, candidate_value, baseline_value, higher_is_better in metrics:
+        if candidate_value is None or baseline_value is None:
+            continue
+        delta = float(candidate_value) - float(baseline_value)
+        if abs(delta) <= 1e-9:
+            continue
+        direction = 1 if higher_is_better else -1
+        text = f"{name} {delta:+.4f}".rstrip("0").rstrip(".")
+        if delta * direction > 0:
+            improved.append(text)
+        else:
+            worsened.append(text)
+
+    if not input_verified:
+        return "未验证", ["缺少 OCR 原响应指纹，不能给出改善/退化结论"]
+    if improved and worsened:
+        return "分歧", improved + worsened
+    if worsened:
+        return "退化", worsened
+    if improved:
+        return "改善", improved
+    return "持平", ["各项指标均无变化"]
+
+
+def _error_total_all(report: Mapping[str, Any]) -> int:
+    return sum(_error_total(row) for row in report.get("samples") or [])
+
+
 def _delta(baseline: Any, candidate: Any) -> float | None:
     if isinstance(baseline, bool) or isinstance(candidate, bool):
         return None
@@ -90,7 +168,15 @@ def compare_reports(
 
     baseline_seal = baseline.get("seal") or {}
     candidate_seal = candidate.get("seal") or {}
-    if baseline_seal.get("digest") != candidate_seal.get("digest"):
+    if not _valid_digest(baseline_seal.get("digest")) or not _valid_digest(
+        candidate_seal.get("digest")
+    ):
+        problems.append(
+            "封存摘要缺失或不是 64 位十六进制：{} vs {}".format(
+                baseline_seal.get("digest"), candidate_seal.get("digest")
+            )
+        )
+    elif baseline_seal.get("digest") != candidate_seal.get("digest"):
         problems.append(
             "封存摘要不同：基线 {}，对照 {}；真值或图片已变，两份报告不可比".format(
                 baseline_seal.get("digest"), candidate_seal.get("digest")
@@ -162,16 +248,30 @@ def compare_reports(
     for sample_id in sorted(baseline_rows):
         before = baseline_rows[sample_id]
         after = candidate_rows[sample_id]
+        before_f1 = _sample_f1(before)
+        after_f1 = _sample_f1(after)
         entry = {
             "sample_id": sample_id,
             "before_errors": _error_total(before),
             "after_errors": _error_total(after),
+            "before_f1": before_f1,
+            "after_f1": after_f1,
             "before_status": before.get("status"),
             "after_status": after.get("status"),
         }
-        if entry["after_errors"] < entry["before_errors"]:
+        if before_f1 is None and after_f1 is None:
+            sample_changes["unchanged"].append(entry)
+        elif before_f1 is None or after_f1 is None:
+            # 一侧没有可计分真值/预测：以错误数判断，避免把“无数据”当满分。
+            if entry["after_errors"] < entry["before_errors"]:
+                sample_changes["fixed"].append(entry)
+            elif entry["after_errors"] > entry["before_errors"]:
+                sample_changes["broken"].append(entry)
+            else:
+                sample_changes["unchanged"].append(entry)
+        elif after_f1 > before_f1 + 1e-9:
             sample_changes["fixed"].append(entry)
-        elif entry["after_errors"] > entry["before_errors"]:
+        elif after_f1 < before_f1 - 1e-9:
             sample_changes["broken"].append(entry)
         else:
             sample_changes["unchanged"].append(entry)
@@ -180,21 +280,18 @@ def compare_reports(
     fields_candidate = candidate.get("fields") or {}
     items_baseline = baseline.get("items") or {}
     items_candidate = candidate.get("items") or {}
-    baseline_errors = sum(_error_total(row) for row in baseline_rows.values())
-    candidate_errors = sum(_error_total(row) for row in candidate_rows.values())
-
-    if candidate_errors < baseline_errors:
-        verdict = "改善"
-    elif candidate_errors > baseline_errors:
-        verdict = "退化"
-    else:
-        verdict = "持平"
+    baseline_errors = _error_total_all(baseline)
+    candidate_errors = _error_total_all(candidate)
+    input_verified = missing_fingerprints == 0
+    verdict, verdict_reasons = _verdict(baseline, candidate, input_verified=input_verified)
 
     return {
         "schema_version": COMPARISON_SCHEMA,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "comparable": True,
         "verdict": verdict,
+        "verdict_reasons": verdict_reasons,
+        "input_verified": input_verified,
         "errors": {
             "baseline": baseline_errors,
             "candidate": candidate_errors,
@@ -256,6 +353,10 @@ def render_markdown(comparison: Mapping[str, Any]) -> str:
                  f"错误数 {comparison['errors']['baseline']} → "
                  f"{comparison['errors']['candidate']}"
                  f"（{_fmt(comparison['errors']['delta'])}）。")
+    if comparison.get("verdict_reasons"):
+        lines.append(f"> 依据：{'；'.join(comparison['verdict_reasons'])}。")
+    if comparison.get("input_verified") is False:
+        lines.append("> **未验证输入同源**：缺少 `input_sha256`，本表不能作为版本结论使用。")
     lines.append("")
     lines.append("| 项 | 基线 | 对照 |")
     lines.append("| --- | --- | --- |")

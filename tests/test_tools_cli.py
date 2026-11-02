@@ -3,10 +3,16 @@
 库函数单测覆盖不到 argparse 名称、默认值与退出码，这里用子进程跑真实命令。
 """
 
+import io
+import io
 import json
 import subprocess
 import sys
 from pathlib import Path
+
+from PIL import Image
+
+from PIL import Image
 
 REPO = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
@@ -28,7 +34,9 @@ def _raw_dataset(tmp_path, count=3):
     lines = []
     for index in range(count):
         sample_id = f"c{index}"
-        (root / "images" / f"{sample_id}.png").write_bytes(f"png-{sample_id}".encode())
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (index * 30 % 200, 80, 120)).save(buffer, format="PNG")
+        (root / "images" / f"{sample_id}.png").write_bytes(buffer.getvalue())
         lines.append(
             json.dumps(
                 {

@@ -5,9 +5,12 @@
 """
 
 import copy
+import io
 import json
 
 import pytest
+
+from PIL import Image
 
 from services.dataset_seal import build_seal, write_seal
 from services.report_compare import CompareError, compare_reports, render_markdown
@@ -46,7 +49,10 @@ def _seal(tmp_path, samples):
     for sample in samples:
         image = root / sample["image"]
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(sample["sample_id"].encode())
+        buffer = io.BytesIO()
+        seed = sum(ord(character) for character in sample["sample_id"])
+        Image.new("RGB", (4, 4), (seed % 200, 80, 120)).save(buffer, format="PNG")
+        image.write_bytes(buffer.getvalue())
         lines.append(json.dumps(sample, ensure_ascii=False))
     (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     seal = build_seal(root, root / "dataset.jsonl", "compare-set")
@@ -66,6 +72,7 @@ def _prediction(sample_id="s1", material="SUS304", **overrides):
     entry = {
         "sample_id": sample_id,
         "rule_version": "2026.10-b0.1",
+        "input_sha256": "a" * 64,
         "fields": [
             {"type": "material", "value": material},
             {"type": "drawing_number", "value": "DWG-2024-001"},
@@ -158,9 +165,14 @@ def test_compare_rejects_changed_ocr_fingerprint(tmp_path):
 
 def test_compare_warns_when_fingerprint_missing(tmp_path):
     baseline, candidate = _reports(tmp_path)
+    for report in (baseline, candidate):
+        for row in report["samples"]:
+            row["input_sha256"] = None
 
     comparison = compare_reports(baseline, candidate)
 
+    assert comparison["input_verified"] is False
+    assert comparison["verdict"] == "未验证"
     assert any("未提供 input_sha256" in warning for warning in comparison["warnings"])
 
 
@@ -185,3 +197,53 @@ def test_compare_markdown_lists_regressions(tmp_path):
     assert "**退化**" in markdown
     assert "| s1 |" in markdown
     assert "## 逐样本" in markdown
+
+
+def test_compare_rejects_missing_digest(tmp_path):
+    baseline, candidate = _reports(tmp_path)
+    baseline["seal"].pop("digest")
+
+    with pytest.raises(CompareError) as error:
+        compare_reports(baseline, candidate)
+
+    assert "封存摘要缺失" in str(error.value)
+
+
+def test_same_error_count_but_lower_f1_is_regression(tmp_path):
+    # 基线多一个 FP、对照多一个 FN，错误总数相同，但 F1 从 0.8 掉到 0.6667。
+    seal_path = _seal(tmp_path, [_sample()])
+    baseline = score(
+        seal_path,
+        _predictions(tmp_path, [_prediction(fields=[
+            {"type": "material", "value": "SUS304"},
+            {"type": "drawing_number", "value": "DWG-2024-001"},
+            {"type": "title", "value": "多余的标题"},
+        ])], "base.jsonl"),
+        code_commit="base",
+    )
+    candidate = score(
+        seal_path,
+        _predictions(tmp_path, [_prediction(fields=[
+            {"type": "material", "value": "SUS304"},
+        ])], "new.jsonl"),
+        code_commit="new",
+    )
+
+    comparison = compare_reports(baseline, candidate)
+
+    assert comparison["errors"]["delta"] == 0
+    assert comparison["fields"]["micro"]["delta"]["f1"] == -0.1333
+    assert comparison["verdict"] == "退化"
+    assert comparison["samples"]["broken"][0]["sample_id"] == "s1"
+
+
+def test_localization_collapse_is_regression_even_without_item_errors(tmp_path):
+    baseline, candidate = _reports(tmp_path, "SUS304", "SUS304")
+    baseline["items"].setdefault("localization", {})["rate"] = 1.0
+    candidate["items"].setdefault("localization", {})["rate"] = 0.0
+
+    comparison = compare_reports(baseline, candidate)
+
+    assert comparison["errors"]["delta"] == 0
+    assert comparison["verdict"] == "退化"
+    assert any("定位成功率" in reason for reason in comparison["verdict_reasons"])

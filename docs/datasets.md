@@ -42,6 +42,19 @@
 | `engineering_items` | 尺寸与引注原文 + 粗分类提示 + 框 |
 | `unsupported` | 形位公差框、基准、投影符号，当前不解析 |
 
+### 接入封存（T14）
+
+```text
+python tools/cadsy_to_seal.py --truth data/cadsy/annotations.jsonl \
+    --root data/cadsy --out data/cadsy/dataset.jsonl
+```
+
+- 只改口径（`fields` 字典→列表、`development`→`dev`、补 `group`），字段值、`raw_text`、`box` 原样保留。
+- 缺图片、缺条目、缺 `license/source/synthetic` 都会计数并默认退出码 `2`、不写文件；
+  不替输入编造许可或来源。
+- `--allow-partial` 才写 `status=incomplete` 的 `dataset.manifest.json`，并列出全部跳过样本与条目。
+- 封存时还会核对声明的图片宽高与真实文件，不一致直接拒绝。
+
 ### 数据完整性与失败口径（2026-11-01 修订）
 
 下载中断或目录不完整时，过去会**静默**跳过缺文件的样本，`samples=0` 也正常返回，

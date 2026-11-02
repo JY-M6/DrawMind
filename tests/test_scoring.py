@@ -5,9 +5,11 @@
 uncertain 两边都不计、缺预测按漏检处理。
 """
 
+import io
 import json
 
 import pytest
+from PIL import Image
 
 from services.dataset_seal import build_seal, write_seal
 from services.scoring import ScoringError, render_markdown, score
@@ -43,7 +45,14 @@ def _seal(tmp_path, samples):
     for sample in samples:
         image = root / sample["image"]
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(sample["sample_id"].encode())
+        buffer = io.BytesIO()
+        seed = sum(ord(character) for character in sample["sample_id"])
+        Image.new(
+            "RGB",
+            (sample.get("image_width") or 4, sample.get("image_height") or 4),
+            (seed % 200, 80, 120),
+        ).save(buffer, format="PNG")
+        image.write_bytes(buffer.getvalue())
         lines.append(json.dumps(sample, ensure_ascii=False))
     (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     seal = build_seal(root, root / "dataset.jsonl", "score-set")
@@ -455,14 +464,6 @@ def test_invalid_prediction_image_size_fails(tmp_path):
     assert "image_width" in str(error.value)
 
 
-def test_invalid_prediction_image_size_fails(tmp_path):
-    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
-    preds = _predictions(tmp_path, [_boxed_prediction(image_width="1000")])
-
-    with pytest.raises(ScoringError) as error:
-        score(seal_path, preds)
-
-    assert "image_width" in str(error.value)
 # ---------- F1 口径：全漏检与纯误报都是 0 分，不能从宏平均里消失 ----------
 
 def test_metrics_zero_scores_are_zero_not_null():
@@ -566,3 +567,112 @@ def test_localization_duplicate_keys_pair_one_to_one(tmp_path):
 
     assert location["evaluated"] == 2
     assert location["located"] == 1
+
+
+# ---------- 结构化字段：原文抄对、解析错不能算 TP ----------
+
+def test_structured_field_mismatch_breaks_item_match(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "120±0.05",
+         "tolerance": {"upper": 0.05, "lower": -0.05}},
+        {"type": "thread", "raw_text": "M8×1.25-6H", "thread": {"pitch": 1.25}},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1",
+        "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "120±0.05",
+             "tolerance": {"upper": 0.5, "lower": -0.5}},
+            {"type": "thread", "raw_text": "M8×1.25-6H", "thread": {"pitch": 1.0}},
+        ],
+    }])
+
+    report = score(seal_path, preds)
+    items = report["items"]["micro"]
+
+    assert (items["tp"], items["fp"], items["fn"]) == (0, 2, 2)
+    assert report["samples"][0]["status"] == "partial"
+
+
+def test_structured_field_omitted_is_still_compatible(tmp_path):
+    # 预测只交 raw_text 时无法核对结构化解析，仍按原文判对，避免惩罚合法预测格式。
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "120±0.05",
+         "tolerance": {"upper": 0.05, "lower": -0.05}},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "120±0.05"}],
+    }])
+
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
+
+
+# ---------- 定位：同键内最大化达标配对，而不是先拿最高 IoU ----------
+
+def test_nested_same_key_boxes_use_maximum_matching(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 200, 1000]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 350, 1000]},
+    ], image_width=1000, image_height=1000)])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 350, 1000]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 450, 1000]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 2
+
+
+# ---------- 免责声明与双空：按实际评的范围判断 ----------
+
+def test_disclaimer_uses_actual_scope_not_whole_seal(tmp_path):
+    seal_path, _ = _seal(tmp_path, [
+        _sample("dev1", split="dev"),
+        _sample("test1", split="test"),
+    ])
+    preds = _predictions(tmp_path, [_perfect("dev1")])
+
+    report = score(seal_path, preds, split="dev")
+
+    assert "只评开发" in report["disclaimer"]
+    assert "test split 未被使用" in report["disclaimer"]
+
+
+def test_disclaimer_flags_mixed_splits(tmp_path):
+    seal_path, _ = _seal(tmp_path, [
+        _sample("dev1", split="dev"),
+        _sample("test1", split="test"),
+    ])
+    preds = _predictions(tmp_path, [_perfect("dev1"), _perfect("test1")])
+
+    report = score(seal_path, preds)
+
+    assert "混在一起" in report["disclaimer"]
+
+
+def test_absent_only_sample_is_not_both_empty(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[
+        {"type": "material", "value": "", "status": "absent"},
+    ], engineering_items=[])])
+    preds = _predictions(tmp_path, [{"sample_id": "s1", "fields": [], "engineering_items": []}])
+
+    report = score(seal_path, preds)
+
+    assert report["both_empty_samples"] == 0
+    assert report["fields"]["excluded"] == {"absent": 1}
+
+
+def test_pixel_box_mislabeled_as_normalized_fails(tmp_path):
+    # 整批预测把像素坐标标成 normalized，不能静默变成 untracked / 不适用。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(box_space="normalized", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "box": [100, 100, 200, 160]},
+    ])])
+
+    with pytest.raises(ScoringError) as error:
+        score(seal_path, preds)
+
+    assert "像素坐标请声明" in str(error.value)

@@ -4,12 +4,15 @@
 同一张图被计两次、合成与真实混在一起。
 """
 
+import io
 import json
 
 import pytest
+from PIL import Image
 
 from services.dataset_seal import (
     SealError,
+    _digest,
     assign_splits,
     build_seal,
     load_seal,
@@ -41,6 +44,13 @@ def _sample(sample_id="s1", **overrides):
     return sample
 
 
+
+def _png(width=4, height=4, color="white"):
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _write_dataset(tmp_path, samples, contents=None):
     root = tmp_path / "data"
     root.mkdir(exist_ok=True)
@@ -48,8 +58,11 @@ def _write_dataset(tmp_path, samples, contents=None):
     for sample in samples:
         image = root / sample["image"]
         image.parent.mkdir(parents=True, exist_ok=True)
-        content = (contents or {}).get(sample["sample_id"], sample["sample_id"].encode())
-        image.write_bytes(content)
+        width = sample.get("image_width") or 4
+        height = sample.get("image_height") or 4
+        seed = sum(ord(character) for character in sample["sample_id"])
+        default = _png(width, height, (seed % 200, 80, 120))
+        image.write_bytes((contents or {}).get(sample["sample_id"], default))
         lines.append(json.dumps(sample, ensure_ascii=False))
     (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return root
@@ -102,7 +115,7 @@ def test_group_cannot_span_splits(tmp_path):
 
 
 def test_same_image_content_is_rejected(tmp_path):
-    content = b"identical-bytes"
+    content = _png(4, 4, "white")
     root = _write_dataset(
         tmp_path,
         [_sample("s1"), _sample("s2")],
@@ -184,7 +197,7 @@ def test_verify_detects_changed_image(tmp_path):
 
     assert verify_seal(loaded) == []
 
-    (root / "images" / "s1.png").write_bytes(b"tampered")
+    (root / "images" / "s1.png").write_bytes(_png(4, 4, "black"))
     problems = verify_seal(loaded)
     assert any("图片内容与封存摘要不一致" in problem for problem in problems)
 
@@ -351,3 +364,92 @@ def test_reversed_box_is_rejected(tmp_path):
         )
 
     assert "left<right" in str(error.value)
+
+
+# ---------- 图片尺寸/坐标/结构：封存件不能自称可信 ----------
+
+def test_declared_image_size_must_match_actual(tmp_path):
+    root = _write_dataset(
+        tmp_path,
+        [_sample("s1", box_space="pixel", image_width=1000, image_height=800,
+                 engineering_items=[
+                     {"type": "diameter", "raw_text": "Ø10", "box": [10, 10, 60, 40]},
+                 ])],
+        contents={"s1": _png(4, 4)},
+    )
+    with pytest.raises(SealError) as error:
+        build_seal(root, root / "dataset.jsonl", "dims")
+
+    assert "与真实" in str(error.value)
+
+
+def test_non_finite_box_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="pixel", image_width=4, image_height=4,
+                     engineering_items=[
+                         {"type": "diameter", "raw_text": "Ø10",
+                          "box": [0, 0, float("inf"), 4]},
+                     ])],
+        )
+
+    assert "Infinity" in str(error.value)
+
+
+def test_pixel_box_outside_canvas_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [_sample("s1", box_space="pixel", image_width=4, image_height=4,
+                     engineering_items=[
+                         {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 9, 4]},
+                     ])],
+        )
+
+    assert "超出画布" in str(error.value)
+
+
+def test_reencoded_same_pixels_is_rejected(tmp_path):
+    root = tmp_path / "data"
+    (root / "images").mkdir(parents=True)
+    normal = tmp_path / "normal.png"
+    optimized = tmp_path / "optimized.png"
+    Image.new("RGB", (16, 16), "white").save(normal, format="PNG")
+    Image.new("RGB", (16, 16), "white").save(optimized, format="PNG", optimize=True)
+    assert normal.read_bytes() != optimized.read_bytes()
+    (root / "images" / "s1.png").write_bytes(normal.read_bytes())
+    (root / "images" / "s2.png").write_bytes(optimized.read_bytes())
+    lines = [
+        json.dumps(_sample("s1"), ensure_ascii=False),
+        json.dumps(_sample("s2"), ensure_ascii=False),
+    ]
+    (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(SealError) as error:
+        build_seal(root, root / "dataset.jsonl", "dup")
+
+    assert "像素内容与" in str(error.value)
+
+
+def test_group_is_casefolded_before_leak_check(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(
+            tmp_path,
+            [
+                _sample("s1", group="Template-A/shaft-1", split="dev"),
+                _sample("s2", group="template-a/shaft-1/", split="test"),
+            ],
+        )
+
+    assert "同组样本必须留在同一 split" in str(error.value)
+
+
+def test_verify_rejects_missing_files_section(tmp_path):
+    _, seal = _build(tmp_path, [_sample("s1")])
+    broken = {key: value for key, value in seal.items() if key not in ("files", "digest")}
+    broken["digest"] = _digest(broken)
+
+    problems = verify_seal(broken)
+
+    assert any("缺少字段" in problem for problem in problems)

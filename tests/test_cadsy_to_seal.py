@@ -4,10 +4,13 @@ Cadsy 的 `fields` 是字典、`split=development`、没有 group，直接喂给
 这里验证转换后的数据集能被封存、评分，且证据框在 130 样本规模下仍可定位。
 """
 
+import io
 import json
 import subprocess
 import sys
 from pathlib import Path
+
+from PIL import Image
 
 from services.dataset_seal import build_seal
 from services.scoring import score
@@ -32,7 +35,11 @@ def _fixture(tmp_path):
     for style, offset in (("asme", 0.00), ("iso", 0.01)):
         image = root / "samples" / "part_0001" / f"{style}.png"
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(f"png-{style}".encode())
+        buffer = io.BytesIO()
+        Image.new("RGB", (1000, 700), "white" if style == "asme" else "black").save(
+            buffer, format="PNG"
+        )
+        image.write_bytes(buffer.getvalue())
         rows.append(
             {
                 "sample_id": f"part_0001_{style}",
@@ -90,13 +97,17 @@ def test_missing_image_is_reported_and_skipped(tmp_path):
     out = root / "dataset.jsonl"
 
     completed = _run(
-        "tools/cadsy_to_seal.py", "--truth", str(truth), "--root", str(root), "--out", str(out)
+        "tools/cadsy_to_seal.py", "--truth", str(truth), "--root", str(root),
+        "--out", str(out), "--allow-partial",
     )
 
     assert completed.returncode == 0, completed.stderr
     dataset = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert [row["sample_id"] for row in dataset] == ["part_0001_asme"]
     assert "part_0001_iso" in completed.stdout
+    manifest = json.loads((root / "dataset.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "incomplete"
+    assert manifest["skipped_samples"][0]["sample_id"] == "part_0001_iso"
 
 
 def test_converted_dataset_seals_and_localizes(tmp_path):
@@ -137,3 +148,53 @@ def test_converted_dataset_seals_and_localizes(tmp_path):
     assert report["items"]["micro"]["f1"] == 1.0
     assert report["items"]["localization"]["evaluated"] == 4
     assert report["items"]["localization"]["located"] == 4
+
+
+def test_partial_conversion_fails_without_allow(tmp_path):
+    root, truth = _fixture(tmp_path)
+    (root / "samples" / "part_0001" / "iso.png").unlink()
+    out = root / "dataset.jsonl"
+
+    completed = _run(
+        "tools/cadsy_to_seal.py", "--truth", str(truth), "--root", str(root), "--out", str(out)
+    )
+
+    assert completed.returncode == 2
+    assert not out.exists()
+    assert "默认不写任何文件" in completed.stderr
+
+
+def test_missing_license_is_not_fabricated(tmp_path):
+    root, truth = _fixture(tmp_path)
+    rows = [json.loads(line) for line in truth.read_text(encoding="utf-8").splitlines()]
+    rows[0].pop("license")
+    truth.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8")
+    out = root / "dataset.jsonl"
+
+    completed = _run(
+        "tools/cadsy_to_seal.py", "--truth", str(truth), "--root", str(root),
+        "--out", str(out), "--allow-partial",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "不替输入编造" in completed.stdout
+    manifest = json.loads((root / "dataset.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["skipped_samples"][0]["sample_id"] == "part_0001_asme"
+
+
+def test_dropped_items_are_counted(tmp_path):
+    root, truth = _fixture(tmp_path)
+    rows = [json.loads(line) for line in truth.read_text(encoding="utf-8").splitlines()]
+    rows[0]["engineering_items"].append({"hint": "diameter"})
+    truth.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8")
+    out = root / "dataset.jsonl"
+
+    completed = _run(
+        "tools/cadsy_to_seal.py", "--truth", str(truth), "--root", str(root),
+        "--out", str(out), "--allow-partial",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "缺少 raw_text" in completed.stdout
+    manifest = json.loads((root / "dataset.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["skipped_items"] == {"缺少 raw_text": 1}

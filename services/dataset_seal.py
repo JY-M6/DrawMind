@@ -18,9 +18,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
+
+from PIL import Image
 
 SCHEMA_VERSION = "dataset-seal/1"
 
@@ -132,12 +136,14 @@ def _normalize_box(
         return None, []
     if not isinstance(raw, (list, tuple)) or len(raw) != 4:
         return None, [f"{sample_id}：engineering_items[{index}] 的 box 必须是 4 个数"]
+    if any(isinstance(value, bool) for value in raw):
+        return None, [f"{sample_id}：engineering_items[{index}] 的 box 不能是布尔值"]
     try:
         left, top, right, bottom = (float(value) for value in raw)
     except (TypeError, ValueError):
         return None, [f"{sample_id}：engineering_items[{index}] 的 box 含非数值"]
-    if not all(value == value for value in (left, top, right, bottom)):  # NaN
-        return None, [f"{sample_id}：engineering_items[{index}] 的 box 含 NaN"]
+    if not all(math.isfinite(value) for value in (left, top, right, bottom)):
+        return None, [f"{sample_id}：engineering_items[{index}] 的 box 含 NaN/Infinity"]
     if right <= left or bottom <= top:
         return None, [
             f"{sample_id}：engineering_items[{index}] 的 box 必须是 left<right、top<bottom"
@@ -194,6 +200,17 @@ def _normalize_items(
             box_space=box_space,
         )
         problems.extend(box_problems)
+        if (
+            box is not None
+            and box_space == "pixel"
+            and image_width is not None
+            and image_height is not None
+            and (box[0] < 0 or box[1] < 0 or box[2] > image_width or box[3] > image_height)
+        ):
+            problems.append(
+                f"{sample_id}：engineering_items[{index}] 的像素框超出画布 "
+                f"{image_width}×{image_height}：{box}"
+            )
         item: dict[str, Any] = {
             "type": item_type,
             "raw_text": str(raw_text).strip(),
@@ -207,6 +224,13 @@ def _normalize_items(
         }
         items.append(item)
     return items, problems
+
+
+
+def _normalize_group(value: Any) -> str:
+    """分组键必须归一，否则大小写/尾斜杠会让同组检查空转。"""
+
+    return " ".join(str(value or "").split()).casefold().strip("/\\")
 
 
 def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]]:
@@ -229,7 +253,7 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
     if split not in SPLITS:
         problems.append(f"{sample_id}：split={split!r} 不在 {SPLITS}")
 
-    group = str(entry.get("group") or "").strip()
+    group = _normalize_group(entry.get("group"))
     if not group:
         problems.append(f"{sample_id}：缺少 group（同模板/同源零件必须同组，否则会泄漏）")
 
@@ -392,6 +416,7 @@ def build_seal(
     seen_ids: set[str] = set()
     group_splits: dict[str, set[str]] = {}
     image_owners: dict[str, str] = {}
+    pixel_owners: dict[str, str] = {}
     files: list[dict[str, Any]] = []
 
     for sample in samples:
@@ -420,10 +445,42 @@ def build_seal(
             problems.append(
                 f"{sample_id}：图片内容与 {owner} 完全相同（同一图片重复计入会放大指标）"
             )
+            continue
+        image_owners[digest] = sample_id
+
+        try:
+            with Image.open(image_path) as image_file:
+                actual_width, actual_height = image_file.size
+                pixel_digest = hashlib.sha256(
+                    image_file.convert("RGB").tobytes()
+                ).hexdigest()
+        except Exception as error:  # noqa: BLE001 - 任何解码失败都不能进入评测
+            problems.append(f"{sample_id}：图片无法解码 {image}：{error}")
+            continue
+        declared = (sample.get("image_width"), sample.get("image_height"))
+        if declared[0] is not None and declared != (actual_width, actual_height):
+            problems.append(
+                f"{sample_id}：声明的图片尺寸 {declared[0]}×{declared[1]} 与真实 "
+                f"{actual_width}×{actual_height} 不一致，证据框比例会整体错位"
+            )
+        pixel_owner = pixel_owners.get(pixel_digest)
+        if pixel_owner is not None:
+            problems.append(
+                f"{sample_id}：像素内容与 {pixel_owner} 相同（仅编码/元数据不同），"
+                "同一张图不能重复计入"
+            )
         else:
-            image_owners[digest] = sample_id
+            pixel_owners[pixel_digest] = sample_id
         files.append(
-            {"sample_id": sample_id, "image": image, "sha256": digest, "bytes": size}
+            {
+                "sample_id": sample_id,
+                "image": image,
+                "sha256": digest,
+                "pixel_sha256": pixel_digest,
+                "width": actual_width,
+                "height": actual_height,
+                "bytes": size,
+            }
         )
 
     for group, splits in sorted(group_splits.items()):
@@ -482,7 +539,10 @@ def _count_by(samples: list[dict[str, Any]], key: str) -> dict[str, int]:
 def write_seal(seal: dict[str, Any], path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(seal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(seal, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
     return path
 
 
@@ -497,23 +557,89 @@ def load_seal(path: Path) -> dict[str, Any]:
 
 
 def verify_seal(seal: dict[str, Any], root: Path | None = None) -> list[str]:
-    """校验封存件自身摘要与图片文件；返回问题列表，空表示通过。"""
+    """先校验结构，再校验摘要与图片；返回问题列表，空表示通过。"""
 
     problems: list[str] = []
+    required = (
+        "schema_version",
+        "name",
+        "created_at",
+        "base_dir",
+        "dataset",
+        "counts",
+        "splits",
+        "groups",
+        "files",
+        "samples",
+        "digest",
+    )
+    missing = [key for key in required if key not in seal]
+    if missing:
+        problems.append(f"封存件缺少字段：{missing}")
+    if not isinstance(seal.get("files"), list) or not isinstance(seal.get("samples"), list):
+        return problems + ["封存件的 files/samples 必须是列表"]
+
+    files = seal.get("files") or []
+    samples = seal.get("samples") or []
+    counts = seal.get("counts") or {}
+    if counts.get("total") != len(samples) or len(files) != len(samples):
+        problems.append(
+            f"封存件计数不一致：counts.total={counts.get('total')}，"
+            f"samples={len(samples)}，files={len(files)}"
+        )
+
+    sample_ids = [str(sample.get("sample_id")) for sample in samples]
+    file_ids = [str(entry.get("sample_id")) for entry in files]
+    if len(set(sample_ids)) != len(sample_ids):
+        problems.append("封存件里 sample_id 重复")
+    if set(sample_ids) != set(file_ids):
+        problems.append("封存件的 samples 与 files 样本集合不一致")
+
+    sample_by_image = {str(sample.get("image")): sample for sample in samples}
+    for entry in files:
+        if not entry.get("sha256") or len(str(entry["sha256"])) != 64:
+            problems.append(f"{entry.get('sample_id')}：files 里的 sha256 缺失或格式错误")
+        image = str(entry.get("image") or "")
+        sample = sample_by_image.get(image)
+        if sample is None:
+            problems.append(f"{entry.get('sample_id')}：files 里的图片 {image!r} 不在 samples 中")
+            continue
+        declared = (sample.get("image_width"), sample.get("image_height"))
+        actual = (entry.get("width"), entry.get("height"))
+        if None not in declared and None not in actual and declared != actual:
+            problems.append(
+                f"{entry.get('sample_id')}：样本声明尺寸 {declared} 与 files 记录 {actual} 不一致"
+            )
+
+    splits = sorted({str(sample.get("split")) for sample in samples if sample.get("split")})
+    if sorted(str(item) for item in (seal.get("splits") or [])) != splits:
+        problems.append(f"封存件 splits={seal.get('splits')} 与样本实际 {splits} 不一致")
+
     payload = {key: value for key, value in seal.items() if key != "digest"}
     if _digest(payload) != seal.get("digest"):
         problems.append("封存摘要不匹配：封存件内容被改动过")
 
     base = Path(root) if root is not None else Path(str(seal.get("base_dir") or ""))
-    for entry in seal.get("files", []):
+    for entry in files:
         image = entry.get("image")
-        if not image or not _safe_relative(image):
+        if not image or not _safe_relative(str(image)):
             problems.append(f"{entry.get('sample_id')}：封存件里的 image 路径非法 {image!r}")
             continue
-        image_path = base / image
+        image_path = base / str(image)
         if not image_path.is_file():
             problems.append(f"{entry.get('sample_id')}：图片缺失 {image}")
             continue
         if _sha256_file(image_path) != entry.get("sha256"):
             problems.append(f"{entry.get('sample_id')}：图片内容与封存摘要不一致 {image}")
+            continue
+        if entry.get("width") and entry.get("height"):
+            try:
+                with Image.open(image_path) as image_file:
+                    if image_file.size != (entry["width"], entry["height"]):
+                        problems.append(
+                            f"{entry.get('sample_id')}：图片实际尺寸 {image_file.size} "
+                            f"与封存记录 {(entry['width'], entry['height'])} 不一致"
+                        )
+            except Exception as error:  # noqa: BLE001
+                problems.append(f"{entry.get('sample_id')}：图片无法解码 {image}：{error}")
     return problems
