@@ -79,8 +79,13 @@ def test_rz_reasonable_value_is_accepted():
     assert "roughness_out_of_range" not in _rules("Rz6.3")
 
 
+def test_rz_first_series_upper_bound_is_accepted():
+    # GB/T 1031 Rz 第一系列上限 1600，不能再按 1000 误报。
+    assert "roughness_out_of_range" not in _rules("Rz1600")
+
+
 def test_rz_out_of_range_is_flagged():
-    assert "roughness_out_of_range" in _rules("Rz1200")
+    assert "roughness_out_of_range" in _rules("Rz1700")
 
 
 # ---------- 配合代号与公差 ----------
@@ -150,3 +155,25 @@ def test_rule_version_is_stamped_on_result_and_issues():
     assert result["rule_version"] == RULE_VERSION == "2026.11-b0.2"
     assert result["issues"]
     assert {issue["rule_version"] for issue in result["issues"]} == {RULE_VERSION}
+# ---------- 审计补充：常见写法不能误报 ----------
+
+def test_thread_length_like_spec_is_info_not_needs_review():
+    issues = [issue for issue in parse_document(
+        build_blocks(["M8×20"]), filename="t09.png"
+    )["issues"] if issue["rule_id"] == "thread_pitch_suspected"]
+
+    assert len(issues) == 1
+    assert issues[0]["severity"] == "info"
+    assert "疑似长度" in issues[0]["message"]
+
+
+def test_c_fit_code_is_not_invalid():
+    assert "fit_code_invalid" not in _rules("Ø50 C11", "Ø50 CD10", "Ø50 X7")
+
+
+def test_it_grade_is_not_a_fit_code_error():
+    assert "fit_code_invalid" not in _rules("Ø50 IT7")
+
+
+def test_combined_thread_class_is_accepted():
+    assert "thread_class_suspected" not in _rules("M8×1.25-6H/6g", "M8×1.25-4H5H")

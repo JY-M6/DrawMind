@@ -198,3 +198,84 @@ def test_item_without_source_is_marked_needs_review():
 
     assert items[0]["source_block_ids"] == []
     assert items[0]["review_status"] == "needs_review"
+
+
+# ---------- 对抗审计补充：真实图纸常见写法 ----------
+
+def test_linear_deviation_without_diameter_is_kept():
+    result = _run("50 +0.02/-0.01")
+    item = _items(result, "linear")[0]
+
+    assert item["value"] == 50.0
+    assert item["tolerance"]["kind"] == "deviation"
+    assert item["tolerance"]["upper"] == 0.02
+    assert item["tolerance"]["lower"] == -0.01
+    assert item["raw_text"] == "50 +0.02/-0.01"
+
+
+def test_stacked_deviation_without_slash_is_kept():
+    item = _items(_run("Ø50 +0.02 -0.01"), "diameter")[0]
+
+    assert item["tolerance"]["upper"] == 0.02
+    assert item["tolerance"]["lower"] == -0.01
+
+
+def test_deviation_inside_parentheses_is_kept():
+    item = _items(_run("Ø50 H7(+0.025/0)"), "diameter")[0]
+
+    assert item["fit_code"] == "H7"
+    assert item["tolerance"]["upper"] == 0.025
+    assert item["tolerance"]["lower"] == 0.0
+
+
+def test_c_fit_codes_are_not_chamfers():
+    for text, expected in (("Ø50 C11", "C11"), ("Ø50 CD10", "CD10"), ("Ø50 X7", "X7")):
+        result = _run(text)
+        item = _items(result, "diameter")[0]
+
+        assert item["fit_code"] == expected, text
+        assert _items(result, "chamfer") == [], text
+        assert item["raw_text"] == text
+
+
+def test_it_grade_is_not_a_fit_code():
+    result = _run("Ø50 IT7")
+    item = _items(result, "diameter")[0]
+
+    assert item["fit_code"] is None
+    assert item["tolerance_grade"] == "IT7"
+    assert _issues(result, "fit_code_invalid") == []
+
+
+def test_thread_suffix_variants_do_not_leave_extra_dimensions():
+    for text in ("M8×1.25 6H", "M8×1.25-6H/6g", "M8×1.25-4H5H", "M8×1.25LH-6g"):
+        result = _run(text)
+        thread = _items(result, "thread")[0]
+
+        assert thread["raw_text"] == text
+        assert _items(result, "linear") == [], text
+        assert result["dimensions"] == [text], text
+
+
+def test_pipe_threads_are_preserved_not_split():
+    result = _run("G1/2", "NPT 1/2", "Rc1/2")
+    threads = _items(result, "thread")
+
+    assert [thread["raw_text"] for thread in threads] == ["G1/2", "NPT 1/2", "Rc1/2"]
+    assert {thread["thread"]["kind"] for thread in threads} == {"pipe"}
+    assert _items(result, "linear") == []
+
+
+def test_roughness_kind_matches_contract_lowercase():
+    assert _items(_run("Ra3.2"), "roughness")[0]["roughness"]["kind"] == "ra"
+    assert _items(_run("Rz6.3"), "roughness")[0]["roughness"]["kind"] == "rz"
+    assert _items(_run("Rmax6.3"), "roughness")[0]["roughness"]["kind"] == "rmax"
+
+
+def test_common_gdt_symbols_are_reported():
+    result = _run("⌖0.02 A", "⊥0.05 B", "◎0.03 C", "○0.01")
+
+    matched = _issues(result, "gdt_unparsed")
+    assert len(matched) == 1
+    assert "4 处" in matched[0]["message"]
+    assert "⊥" in matched[0]["message"]

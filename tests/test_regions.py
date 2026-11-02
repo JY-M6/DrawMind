@@ -138,3 +138,34 @@ def test_demo_coordinates_are_not_region_evidence():
     assert report["meta"]["basis"] == REGION_BASIS_NOT_APPLICABLE
     assert report["meta"]["degraded"] is True
     assert "占位值" in report["meta"]["degraded_reason"]
+
+
+# ---------- 审计补充：标签与值同块、行高不一致 ----------
+
+def test_title_block_with_two_inline_label_value_blocks():
+    blocks = [
+        _block("零件号：JX-2024-001", 1000, 900, 200, 24, "b001"),
+        _block("材料：45钢", 1000, 950, 140, 24, "b002"),
+    ]
+
+    regions = analyze_regions(blocks, {"image_width": 1700, "image_height": 1200})["regions"]
+
+    assert [region["type"] for region in regions] == ["title_block"]
+    assert regions[0]["block_ids"] == ["b001", "b002"]
+
+
+def test_title_row_uses_vertical_overlap_not_top_only():
+    blocks = [
+        _block("零件号", 1000, 900, 80, 24, "b001"),
+        _block("JX-2024-001", 1120, 900, 160, 24, "b002"),
+        _block("材料", 1000, 950, 80, 24, "b003"),
+        _block("45钢", 1120, 950, 80, 24, "b004"),
+        # 数量标签更高，值与标签 top 差 25，但纵向明显重叠。
+        _block("数量", 1000, 1010, 44, 44, "b005"),
+        _block("2", 1298, 1035, 30, 20, "b006"),
+    ]
+
+    regions = analyze_regions(blocks, {"image_width": 1700, "image_height": 1200})["regions"]
+    title = next(region for region in regions if region["type"] == "title_block")
+
+    assert "b006" in title["block_ids"]

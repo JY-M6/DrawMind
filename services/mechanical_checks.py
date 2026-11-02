@@ -30,7 +30,10 @@ NEEDS_REVIEW = "needs_review"
 INFO = "info"
 
 # 螺纹公差带：等级 + 位置代号，例如 6H、6g。
-THREAD_CLASS_RE = re.compile(r"^(?P<grade>\d{1,2})(?P<letters>[A-Za-z]{1,2})$")
+THREAD_CLASS_RE = re.compile(
+    r"^(?P<grade>\d{1,2})(?P<letters>[A-Za-z]{1,2})"
+    r"(?:[/-]?\d{1,2}[A-Za-z]{1,2})?$"
+)
 # 配合代号单侧：位置代号 + 等级，例如 H7、g6。
 FIT_SIDE_RE = re.compile(r"^(?P<letters>[A-Za-z]{1,2})(?P<grade>\d{1,2})$")
 
@@ -82,18 +85,33 @@ def _check_thread(item: Mapping[str, Any], findings: list[dict[str, Any]]) -> No
                 )
             )
         elif coarse is not None and pitch > coarse + EPSILON:
-            findings.append(
-                _finding(
-                    rule_id="thread_pitch_suspected",
-                    severity=NEEDS_REVIEW,
-                    message=(
-                        f"螺纹 {raw_text} 的螺距 {pitch:g} 大于 M{diameter:g} 的粗牙螺距 "
-                        f"{coarse:g}，细牙不可能更大。"
-                    ),
-                    suggested_action="确认是否把直径、螺距或其它数字误读成螺距。",
-                    item=item,
+            if pitch >= diameter:
+                # M8×20 更像“螺纹长 20”或紧固件规格，不能按细牙螺距报错。
+                findings.append(
+                    _finding(
+                        rule_id="thread_pitch_suspected",
+                        severity=INFO,
+                        message=(
+                            f"螺纹 {raw_text} 的 × 后数值 {pitch:g} 不小于直径 {diameter:g}，"
+                            "疑似长度或紧固件规格，不是螺距。"
+                        ),
+                        suggested_action="确认该写法是螺距还是长度/规格；本提示不判错。",
+                        item=item,
+                    )
                 )
-            )
+            else:
+                findings.append(
+                    _finding(
+                        rule_id="thread_pitch_suspected",
+                        severity=NEEDS_REVIEW,
+                        message=(
+                            f"螺纹 {raw_text} 的螺距 {pitch:g} 大于 M{diameter:g} 的粗牙螺距 "
+                            f"{coarse:g}，细牙不可能更大。"
+                        ),
+                        suggested_action="确认是否把直径、螺距或其它数字误读成螺距。",
+                        item=item,
+                    )
+                )
         # 表里没有的直径不判定：细牙螺距可远小于直径的 5%，拍脑袋的下界会误报大规格螺纹。
 
     tolerance_class = thread.get("tolerance_class")
