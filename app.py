@@ -159,6 +159,12 @@ def recognize():
                     error = cloud_image_error(image_width, image_height, byte_count)
                     if error:
                         return jsonify({"error": error, "error_code": "CLOUD_IMAGE_INVALID"}), 400
+                    if image.getexif().get(274, 1) != 1:
+                        # 自动旋转和坐标映射尚未验收，先拒绝可能与页面显示不一致的输入。
+                        return jsonify({
+                            "error": "图片含EXIF旋转或镜像方向，请按显示方向重新导出并移除方向标记后上传。",
+                            "error_code": "EXIF_ORIENTATION_UNSUPPORTED",
+                        }), 400
                 image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
         return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
