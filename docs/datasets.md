@@ -98,9 +98,3 @@ python tools/cadsy_to_seal.py --truth data/cadsy/annotations.jsonl \
 - 任何外部标注都不得冒充“团队自建真值”；自建真值仍需三人交叉复核。
 - 下载的数据与生成的 `annotations.jsonl` 不提交仓库；只提交转换脚本与说明。
 - 使用 CC BY 4.0 / Apache-2.0 数据时保留署名与许可声明。
-
-## 下一步
-
-1. 申请 MechAtlas 门控，拿到后先取 20 张做真实开发集，并按[标注规范](annotation.md)三人首标。
-2. 用 Cadsy 的 130 张合成图验证标题栏区域定位与条目切分，结果标 `synthetic`。
-3. 自绘/教学授权仍是主线，外部数据只补足版式与符号覆盖。
