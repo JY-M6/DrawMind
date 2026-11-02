@@ -87,12 +87,10 @@ def _ratio(numerator: int, denominator: int) -> float | None:
 def _metrics(tp: int, fp: int, fn: int) -> dict[str, Any]:
     precision = _ratio(tp, tp + fp)
     recall = _ratio(tp, tp + fn)
-    if precision is None or recall is None:
-        f1 = None
-    elif precision + recall == 0:
-        f1 = 0.0
-    else:
-        f1 = round(2 * precision * recall / (precision + recall), 4)
+    # F1 用 2TP/(2TP+FP+FN)：全漏检（TP=FP=0）与纯误报（TP=FN=0）都是 0 分，
+    # 不能因为 P 或 R 的分母为零就把整类从宏平均里删掉。
+    denominator = 2 * tp + fp + fn
+    f1 = None if denominator == 0 else round(2 * tp / denominator, 4)
     return {
         "tp": tp,
         "fp": fp,

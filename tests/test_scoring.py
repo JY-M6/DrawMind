@@ -260,3 +260,53 @@ def test_markdown_report_states_scope_and_disclaimer(tmp_path):
     assert "逐样本" in markdown
     assert "微平均" in markdown
     assert report["synthetic"] is True
+
+
+# ---------- F1 口径：全漏检与纯误报都是 0 分，不能从宏平均里消失 ----------
+
+def test_metrics_zero_scores_are_zero_not_null():
+    from services.scoring import _metrics
+
+    all_missed = _metrics(0, 0, 1)
+    false_positive_only = _metrics(0, 1, 0)
+
+    assert all_missed["f1"] == 0.0 and all_missed["recall"] == 0.0
+    assert false_positive_only["f1"] == 0.0 and false_positive_only["precision"] == 0.0
+    # 只有三项全零才是“不适用”，不能被当成满分或直接删掉。
+    assert _metrics(0, 0, 0)["f1"] is None
+
+
+def test_all_missed_class_counts_zero_in_macro(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample()])
+    # 螺纹整类漏检：直径全对，仍必须把螺纹按 0 分计入宏平均。
+    preds = _predictions(
+        tmp_path,
+        [_perfect(engineering_items=[{"type": "diameter", "raw_text": "4-Ø10"}])],
+    )
+
+    report = score(seal_path, preds)
+    items = report["items"]
+
+    assert items["by_type"]["thread"]["f1"] == 0.0
+    assert items["by_type"]["diameter"]["f1"] == 1.0
+    assert items["macro_f1"] == 0.5
+    assert items["micro"]["f1"] == 0.6667
+
+
+def test_false_positive_only_class_counts_zero_in_macro(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample()])
+    preds = _predictions(
+        tmp_path,
+        [_perfect(engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10"},
+            {"type": "thread", "raw_text": "M8×1.25-6H"},
+            {"type": "roughness", "raw_text": "Ra3.2"},
+        ])],
+    )
+
+    report = score(seal_path, preds)
+    items = report["items"]
+
+    # 三类参与宏平均：直径 1.0、螺纹 1.0、纯误报的粗糙度 0.0。
+    assert items["by_type"]["roughness"]["f1"] == 0.0
+    assert items["macro_f1"] == 0.6667
