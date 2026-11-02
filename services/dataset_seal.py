@@ -23,7 +23,7 @@ from array import array
 from datetime import datetime
 from operator import mul
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from PIL import Image
 
@@ -293,6 +293,11 @@ def _normalize_fields(raw: Any, sample_id: str) -> tuple[list[dict[str, str]], l
             problems.append(f"{sample_id}：fields[{index}] 不是对象")
             continue
         field_type = str(entry.get("type") or "").strip()
+        # NaN/Infinity 会在 str() 后变成 "nan"/"inf" 字面量混进真值，
+        # 与其让脏数据进封存件，不如在源头拒绝。
+        if _non_finite_paths(entry.get("value"), "value"):
+            problems.append(f"{sample_id}：fields[{index}] 的 value 含 NaN/Infinity")
+            continue
         value = str(entry.get("value") or "").strip()
         status = str(entry.get("status") or "").strip()
         if field_type not in FIELD_TYPES:
@@ -355,6 +360,31 @@ def _normalize_box(
             f"{sample_id}：engineering_items[{index}] 归一化 box 超出 0—1：{raw!r}"
         )
     return [left, top, right, bottom], problems
+
+
+def _non_finite_paths(value: Any, prefix: str = "") -> list[str]:
+    """找出结构化值里的 NaN/Infinity 路径。
+
+    NaN 与 Infinity 能通过 JSON 解析进入封存件（Python 的 json 默认接受
+    NaN/Infinity），写到评分报告时会抛未捕获异常。它们也永远比不出大小，
+    属于必须拒绝的输入，不能带着进封存件。
+    """
+
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, (int, float)):
+        return [prefix] if not math.isfinite(float(value)) else []
+    if isinstance(value, Mapping):
+        found: list[str] = []
+        for key, item in value.items():
+            found.extend(_non_finite_paths(item, f"{prefix}.{key}" if prefix else str(key)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_non_finite_paths(item, f"{prefix}[{index}]"))
+        return found
+    return []
 
 
 def _normalize_items(
@@ -420,15 +450,38 @@ def _normalize_items(
             "unit": entry.get("unit"),
             "box": box,
         }
+        # 结构化字段里的 NaN/Infinity 必须拒绝：它们能通过 JSON 解析进来，
+        # 写进报告时会抛未捕获异常，而且永远比不出大小。
+        for key in ("quantity", "value", "tolerance", "thread", "fit_code", "unit"):
+            bad = _non_finite_paths(item[key], key)
+            if bad:
+                problems.append(
+                    f"{sample_id}：engineering_items[{index}] 的 {key} 含 NaN/Infinity"
+                )
         items.append(item)
     return items, problems
 
 
 
 def _normalize_group(value: Any) -> str:
-    """分组键必须归一，否则大小写/尾斜杠会让同组检查空转。"""
+    """分组键必须归一，否则大小写/分隔符差异会让同组检查空转。
 
-    return " ".join(str(value or "").split()).casefold().strip("/\\")
+    分隔符差异（`/`、`_`、`-`、空格）常常只是写法不同，指向同一个零件家族；
+    全角字符也要折成半角，否则同一组会因输入法差异被拆成两组。
+    归一后仍不同名的分组，按设计放行——宁可漏拦，也不能把无关的图误判成同组。
+    """
+
+    text = str(value or "")
+    # 全角 → 半角（含全角空格与全角字母）
+    text = "".join(
+        chr(ord(char) - 0xFEE0) if 0xFF01 <= ord(char) <= 0xFF5E else char
+        for char in text
+    )
+    text = text.replace("\u3000", " ")
+    # 分隔符统一成一种，其余压成单空格
+    for separator in ("/", "\\", "_", "-", "–", "—", ".", ":"):
+        text = text.replace(separator, " ")
+    return " ".join(text.split()).casefold()
 
 
 def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]]:
@@ -553,7 +606,10 @@ def assign_splits(
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise SealError([f"第 {index + 1} 行不是对象"])
-        group = str(entry.get("group") or "").strip()
+        # 必须用归一后的 group 分组：build 阶段用的是归一 group，
+        # 这里用原始 group 切分会让「Template-A」与「template-a」被当成两组，
+        # 同组样本因此可能跨 split 分布——防泄漏在这条路径上是空转的。
+        group = _normalize_group(entry.get("group"))
         if not group:
             raise SealError([f"第 {index + 1} 行缺少 group，无法按组切分"])
         groups.setdefault(group, []).append(index)
