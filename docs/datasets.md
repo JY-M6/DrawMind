@@ -42,6 +42,24 @@
 | `engineering_items` | 尺寸与引注原文 + 粗分类提示 + 框 |
 | `unsupported` | 形位公差框、基准、投影符号，当前不解析 |
 
+### 接入封存（T14）
+
+```text
+python tools/cadsy_to_seal.py --truth data/cadsy/annotations.jsonl \
+    --root data/cadsy --out data/cadsy/dataset.jsonl
+```
+
+- 只改口径（`fields` 字典→列表、`development`→`dev`、补 `group`），字段值、`raw_text`、`box` 原样保留。
+- 缺图片、缺条目、缺 `license/source/synthetic` 都会计数并默认退出码 `2`、不写文件；
+  不替输入编造许可或来源。
+- `--allow-partial` 才写 `status=incomplete` 的 `dataset.manifest.json`，并列出全部跳过样本与条目。
+- 封存时还会核对声明的图片宽高与真实文件，不一致直接拒绝。
+- 封存会计算 24×24 指纹（标准化灰度余弦）：缩放、JPEG 重压、调亮度、10%/15% 裁切、
+  整页 90° 旋转后的变体若落在不同 `group`，直接拒绝（相似度 ≥ 0.95）。Cadsy 的 asme/iso 已按
+  零件同组，130 张可正常封存；实测不同零件之间最高 0.903，低于阈值。人工确认「不是同一张图」
+  时用 `distinct_from` 豁免，决定写进封存件。
+- 带证据框的手机图若 EXIF Orientation 不为 1，封存拒绝：框按显示方向还是原始像素画无法判定。
+
 ### 数据完整性与失败口径（2026-11-01 修订）
 
 下载中断或目录不完整时，过去会**静默**跳过缺文件的样本，`samples=0` 也正常返回，
@@ -80,9 +98,3 @@
 - 任何外部标注都不得冒充“团队自建真值”；自建真值仍需三人交叉复核。
 - 下载的数据与生成的 `annotations.jsonl` 不提交仓库；只提交转换脚本与说明。
 - 使用 CC BY 4.0 / Apache-2.0 数据时保留署名与许可声明。
-
-## 下一步
-
-1. 申请 MechAtlas 门控，拿到后先取 20 张做真实开发集，并按[标注规范](annotation.md)三人首标。
-2. 用 Cadsy 的 130 张合成图验证标题栏区域定位与条目切分，结果标 `synthetic`。
-3. 自绘/教学授权仍是主线，外部数据只补足版式与符号覆盖。

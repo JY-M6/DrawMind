@@ -2,15 +2,19 @@
 
 用法：
     python tools/score.py --seal data/myset/seal.json --predictions preds.jsonl \
-        --out reports/report.json --markdown reports/report.md --split test
+        --out reports/report.json --markdown reports/report.md --split test --iou 0.5
 
 评分只认封存件：真值或图片被改动、预测里出现封存集之外的样本，都会直接失败，
-不会“凑合打个分”。
+不会“凑合打个分”。条目的证据框按 `box` = [left, top, right, bottom] 计算 IoU，
+`box_space` 取 `pixel`（默认）或 `normalized`；真值为像素框时封存件必须带原图宽高。
 
 预测文件每行一个样本：
     {"sample_id": "...", "rule_version": "...", "schema_version": "...",
+     "input_sha256": "同一 OCR 原响应指纹（可选，版本对照时校验）",
+     "box_space": "pixel",
      "fields": [{"type": "material", "value": "SUS304"}],
-     "engineering_items": [{"type": "thread", "raw_text": "M8×1.25-6H"}]}
+     "engineering_items": [{"type": "thread", "raw_text": "M8×1.25-6H",
+                            "box": [120, 340, 210, 372]}]}
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ def main() -> int:
     parser.add_argument("--markdown", default="", help="可选：同时输出 Markdown 报告")
     parser.add_argument("--split", default="", help="只评某个 split（dev/validation/test）")
     parser.add_argument("--root", default="", help="数据根目录（默认用封存件记录的值）")
+    parser.add_argument("--iou", type=float, default=0.5, help="证据定位的 IoU 阈值，默认 0.5")
     arguments = parser.parse_args()
 
     try:
@@ -43,6 +48,7 @@ def main() -> int:
             Path(arguments.predictions),
             split=arguments.split or None,
             data_root=Path(arguments.root) if arguments.root else None,
+            iou_threshold=arguments.iou,
         )
     except (ScoringError, SealError) as error:
         print(str(error), file=sys.stderr)
@@ -67,6 +73,16 @@ def main() -> int:
             tp=items["tp"], fp=items["fp"], fn=items["fn"],
             p=items["precision"], r=items["recall"], f1=items["f1"],
             macro=report["items"]["macro_f1"],
+        )
+    )
+    location = report["items"]["localization"]
+    print(
+        "定位    IoU≥{threshold}  {located}/{evaluated}（{rate}）缺框 {untracked}".format(
+            threshold=location["iou_threshold"],
+            located=location["located"],
+            evaluated=location["evaluated"],
+            rate="不适用" if location["rate"] is None else location["rate"],
+            untracked=location["untracked"],
         )
     )
     print(f"覆盖 {report['scope']['predicted']}/{report['scope']['samples']}；{report['disclaimer']}")

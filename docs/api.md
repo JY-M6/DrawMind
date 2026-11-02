@@ -87,11 +87,3 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 有效图片进入识别后才分配任务；失败记录保存为outputs/{job_id}.json，另含stage（初始化、OCR、结构化解析）、ocr_mode及created_at，不含result或异常全文。日志仅记录任务编号、阶段和异常类型。成功响应保持原结构。失败任务仍无查询接口，由A按任务编号检查本地记录；存储写入本身失败仍可能返回500。SDK模式失败不回退Demo。400/413请求不创建任务记录。
 
 Excel包含结构化结果、字段明细、OCR原文、任务信息、字段复核、校核问题、OCR证据、工程条目、复核记录、人工区域，可指定历史版本。未提供result_version时仍导出最新版；页面显式传所见版本。复杂对象写为JSON文本，原始云响应不在Excel内公开；详见T12的验证与交接。
-
-## T04拟定契约
-
-2026年10月21日已准备[A契约草案](tasks/T04.md)及[四类JSON样例](contracts/t04-examples.json)。草案不是当前运行接口，需B/C确认后再按任务实施。
-
-复用已有路由，先共同确认任务状态、schema_version、result_version、rule_version、原图元数据、OCR块ID与polygon、字段来源和review_status。正常、待复核、失败、冲突四类样例需三方会签；确认、补录、不适用、手工证据及指定版本导出随后实现。接口落地后更新本页。
-
-B已提供`fields`、`engineering_items`、`issues`与`completeness`（见[字段契约](contracts/fields.md)）。本轮统一提供顶层与result内兼容结构，后续完整会签及新增规则验收仍需B/C确认。识别失败已保存脱敏JSON，`issues`仅覆盖实际实现的规则，不代表工程设计正确。

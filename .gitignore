@@ -27,3 +27,7 @@ Thumbs.db
 node_modules/
 # 本地启动脚本（GBK 编码，不提交）
 启动服务.cmd
+
+# 本地测试临时目录与演练产物，不进入仓库
+.pytest_tmp/
+.local_eval/

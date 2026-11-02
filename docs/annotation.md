@@ -39,6 +39,10 @@
 每条标注包含：`type`、`raw_text`（原图所见完整表达）、`quantity`、`value`、`unit`、
 `tolerance`、`thread`、`fit_code`、`source_block_ids`（或人工框）、`confidence`。
 
+人工框统一记 `box = [left, top, right, bottom]`，并随样本声明 `box_space`：
+`pixel`（原图像素，必须同时给 `image_width`/`image_height`）或 `normalized`（0—1）。
+定位评分只在条目文本匹配后计算框 IoU，缺框单列，不按失败处理。
+
 | 场景 | 标注示例 | 说明 |
 | --- | --- | --- |
 | 数量 + 直径 | `raw_text=4-Φ10`，`quantity=4`，`value=10` | 数量不得丢，孔轴属性不标 |

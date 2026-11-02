@@ -5,9 +5,11 @@
 uncertain 两边都不计、缺预测按漏检处理。
 """
 
+import io
 import json
 
 import pytest
+from PIL import Image
 
 from services.dataset_seal import build_seal, write_seal
 from services.scoring import ScoringError, render_markdown, score
@@ -43,7 +45,14 @@ def _seal(tmp_path, samples):
     for sample in samples:
         image = root / sample["image"]
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(sample["sample_id"].encode())
+        buffer = io.BytesIO()
+        seed = sum(ord(character) for character in sample["sample_id"])
+        Image.new(
+            "RGB",
+            (sample.get("image_width") or 4, sample.get("image_height") or 4),
+            (seed % 200, 80, 120),
+        ).save(buffer, format="PNG")
+        image.write_bytes(buffer.getvalue())
         lines.append(json.dumps(sample, ensure_ascii=False))
     (root / "dataset.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     seal = build_seal(root, root / "dataset.jsonl", "score-set")
@@ -262,6 +271,199 @@ def test_markdown_report_states_scope_and_disclaimer(tmp_path):
     assert report["synthetic"] is True
 
 
+# ---------- 证据定位：只对已匹配条目算 IoU，缺框单列而不是算失败 ----------
+
+def _boxed_sample(sample_id="s1", **overrides):
+    sample = _sample(sample_id, **overrides)
+    sample.setdefault("box_space", "pixel")
+    sample.setdefault("image_width", 1000)
+    sample.setdefault("image_height", 1000)
+    if "engineering_items" not in overrides:
+        sample["engineering_items"] = [
+            {"type": "diameter", "raw_text": "4-Ø10", "quantity": 4, "value": 10,
+             "box": [200, 200, 300, 260]},
+            {"type": "thread", "raw_text": "M8×1.25-6H", "thread": {"pitch": 1.25},
+             "box": [500, 500, 600, 540]},
+        ]
+    return sample
+
+
+def _boxed_prediction(sample_id="s1", **overrides):
+    entry = _perfect(sample_id)
+    entry["box_space"] = "pixel"
+    if "engineering_items" not in overrides:
+        entry["engineering_items"] = [
+            {"type": "diameter", "raw_text": "4-Ø10", "box": [200, 200, 300, 260]},
+            {"type": "thread", "raw_text": "M8×1.25-6H", "box": [500, 500, 600, 540]},
+        ]
+    entry.update(overrides)
+    return entry
+
+
+def test_localization_counts_iou_hits(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction()])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["iou_threshold"] == 0.5
+    assert location["evaluated"] == 2 and location["located"] == 2
+    assert location["rate"] == 1.0 and location["untracked"] == 0
+    assert location["by_type"]["diameter"] == {"evaluated": 1, "located": 1, "rate": 1.0}
+
+
+def test_localization_respects_iou_threshold(tmp_path):
+    # 100×60 的框在纵向缩到 40：交集 100×40，并集 100×60+100×40-100×40 → IoU=0.8。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(
+        tmp_path,
+        [_boxed_prediction(engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10", "box": [200, 200, 300, 280]},
+            {"type": "thread", "raw_text": "M8×1.25-6H", "box": [500, 500, 600, 540]},
+        ])],
+    )
+
+    loose = score(seal_path, preds, iou_threshold=0.5)["items"]["localization"]
+    strict = score(seal_path, preds, iou_threshold=0.85)["items"]["localization"]
+
+    assert loose["located"] == 2
+    assert strict["located"] == 1 and strict["rate"] == 0.5
+
+
+def test_missing_boxes_are_untracked_not_misses(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample()])  # 真值没有框
+    preds = _predictions(tmp_path, [_perfect()])  # 预测也没有框
+
+    report = score(seal_path, preds)
+    location = report["items"]["localization"]
+
+    assert location["evaluated"] == 0 and location["located"] == 0
+    assert location["untracked"] == 2
+    assert location["rate"] is None
+    assert report["samples"][0]["localization"] == {
+        "evaluated": 0, "located": 0, "untracked": 2
+    }
+
+
+def test_normalized_prediction_matches_pixel_truth(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(
+        tmp_path,
+        [_boxed_prediction(box_space="normalized", engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10", "box": [0.2, 0.2, 0.3, 0.26]},
+            {"type": "thread", "raw_text": "M8×1.25-6H", "box": [0.5, 0.5, 0.6, 0.54]},
+        ])],
+    )
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2 and location["rate"] == 1.0
+
+
+def test_invalid_prediction_box_fails_loudly(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(
+        tmp_path,
+        [_boxed_prediction(box_space="normalized", engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10", "box": [0.3, 0.2, 0.2, 0.26]},
+        ])],
+    )
+
+    with pytest.raises(ScoringError) as error:
+        score(seal_path, preds)
+
+    assert "left<right" in str(error.value)
+
+
+def test_out_of_range_prediction_box_is_clamped(tmp_path):
+    # 预测框压到画布外：按可见区域裁剪后算 IoU，不该让整份报告失败。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(
+        tmp_path,
+        [_boxed_prediction(box_space="normalized", engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10", "box": [0.2, 0.2, 1.0001, 0.26]},
+        ])],
+    )
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 1
+    assert location["located"] == 0
+    assert location["rate"] == 0.0
+
+
+def test_iou_threshold_must_be_in_range(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction()])
+
+    with pytest.raises(ScoringError):
+        score(seal_path, preds, iou_threshold=0)
+
+
+# ---------- 分层：分母按层各自算，不拿总平均冒充各层 ----------
+
+def test_strata_report_by_template_family_and_clarity(tmp_path):
+    seal_path, _ = _seal(
+        tmp_path,
+        [
+            _boxed_sample("s1", template="t1", part_family="shaft", clarity="high"),
+            _boxed_sample("s2", template="t2", part_family="plate", clarity="low"),
+        ],
+    )
+    # s1 材料认错：字段 tp=1 fp=1 fn=1；s2 全对。
+    preds = _predictions(
+        tmp_path,
+        [
+            _boxed_prediction("s1", fields=[
+                {"type": "material", "value": "45钢"},
+                {"type": "drawing_number", "value": "DWG-2024-001"},
+            ]),
+            _boxed_prediction("s2"),
+        ],
+    )
+
+    report = score(seal_path, preds)
+
+    assert report["strata"]["template"]["t1"]["samples"] == 1
+    assert report["strata"]["template"]["t1"]["fields"]["f1"] == 0.5
+    assert report["strata"]["template"]["t2"]["fields"]["f1"] == 1.0
+    assert report["strata"]["part_family"]["shaft"]["items"]["f1"] == 1.0
+    assert set(report["strata"]["clarity"]) == {"high", "low"}
+    assert report["strata"]["template"]["t1"]["predicted"] == 1
+
+
+def test_unlabeled_strata_is_explicit(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample()])
+    preds = _predictions(tmp_path, [_perfect()])
+
+    report = score(seal_path, preds)
+
+    assert "未标注" in report["strata"]["template"]
+    assert report["strata"]["template"]["未标注"]["samples"] == 1
+
+
+def test_markdown_includes_localization_and_strata(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(template="t1")])
+    preds = _predictions(tmp_path, [_boxed_prediction()])
+
+    markdown = render_markdown(score(seal_path, preds))
+
+    assert "## 证据定位" in markdown
+    assert "阈值 IoU≥0.5" in markdown
+    assert "## 分层" in markdown
+    assert "### 模板" in markdown
+
+
+def test_invalid_prediction_image_size_fails(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(image_width="1000")])
+
+    with pytest.raises(ScoringError) as error:
+        score(seal_path, preds)
+
+    assert "image_width" in str(error.value)
+
+
 # ---------- F1 口径：全漏检与纯误报都是 0 分，不能从宏平均里消失 ----------
 
 def test_metrics_zero_scores_are_zero_not_null():
@@ -310,3 +512,286 @@ def test_false_positive_only_class_counts_zero_in_macro(tmp_path):
     # 三类参与宏平均：直径 1.0、螺纹 1.0、纯误报的粗糙度 0.0。
     assert items["by_type"]["roughness"]["f1"] == 0.0
     assert items["macro_f1"] == 0.6667
+
+
+# ---------- 定位必须在同一匹配键内配框，不能跨类型/跨文本顶替 ----------
+
+def test_localization_does_not_cross_type(tmp_path):
+    # 维护者复现：真值 A 直径在左上、B 螺纹在中央；预测 A 直径移到右下，
+    # 另有一条 C 粗糙度正好压在螺纹框上。只有 A 文本匹配且位置全错，应定位 0/1。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "thread", "raw_text": "M8", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [800, 800, 900, 840]},
+        {"type": "roughness", "raw_text": "Ra3.2", "box": [400, 400, 500, 440]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 1
+    assert location["located"] == 0
+    assert location["by_type"] == {"diameter": {"evaluated": 1, "located": 0, "rate": 0.0}}
+
+
+def test_localization_does_not_cross_same_type_text(tmp_path):
+    # 同类型但原文不同：Ø20 的预测框落在 Ø10 真值框上，不能算 Ø20 定位成功。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "Ø20", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø20", "box": [100, 100, 200, 140]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 1
+    assert location["located"] == 0
+
+
+def test_localization_duplicate_keys_pair_one_to_one(tmp_path):
+    # 真值两条 Ø10（A、B），预测两条 Ø10（B、C）。同键内一对一配对：
+    # B 对 B 算成功，A 对 C 位置错，不能把两条预测都算成功。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [400, 400, 500, 440]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [700, 700, 800, 740]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 1
+
+
+def test_localization_does_not_swap_boxes_between_matched_items(tmp_path):
+    # 维护者复现：两条条目的文本都匹配，但预测把两个框互换了位置。
+    # 按条目一一对应后 IoU 都为 0，不能因为「同在一个配对集合里」互相顶替成 2/2。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "thread", "raw_text": "M8", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [400, 400, 500, 440]},
+        {"type": "thread", "raw_text": "M8", "box": [100, 100, 200, 140]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 0
+    assert location["rate"] == 0.0
+
+
+def test_localization_does_not_swap_boxes_same_type_different_text(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "Ø20", "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø20", "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [400, 400, 500, 440]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 0
+
+
+def test_localization_respects_structured_compatibility_inside_key(tmp_path):
+    # 原文相同但数量不同：两条都匹配上了，但框只能和同数量的条目比。
+    # 若只按「类型+原文」分组、不核对结构化字段，会把接口错位算成 2/2。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 2, "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 4, "box": [400, 400, 500, 440]},
+    ])])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 4, "box": [100, 100, 200, 140]},
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 2, "box": [400, 400, 500, 440]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 0
+
+
+def test_localization_keeps_every_matched_item_in_the_denominator(tmp_path):
+    # 审计复现：两条真值都匹配上了，但「先最大化 IoU 达标」会占掉唯一能配上的预测框，
+    # 另一条真值再也配不上 → 分母缩水、成功率虚高（1/1 而不是 1/2）。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "quantity": 2, "box": [0, 0, 100, 100]},
+        {"type": "diameter", "raw_text": "Ø10", "quantity": 1, "box": [0, 0, 100, 100]},
+    ], image_width=100, image_height=100)])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 100, 100]},
+        {"type": "diameter", "raw_text": "Ø10", "quantity": 2, "box": [20, 20, 30, 30]},
+    ])])
+
+    report = score(seal_path, preds)
+    location = report["items"]["localization"]
+
+    assert report["items"]["micro"]["tp"] == 2
+    assert location["evaluated"] == 2
+    assert location["located"] == 1
+    assert location["rate"] == 0.5
+    # 分母不能比已匹配条目少，否则成功率是虚高的。
+    assert location["evaluated"] + location["untracked"] == report["items"]["micro"]["tp"]
+
+
+# ---------- 结构化字段：原文抄对、解析错不能算 TP ----------
+
+def test_structured_field_mismatch_breaks_item_match(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "120±0.05",
+         "tolerance": {"upper": 0.05, "lower": -0.05}},
+        {"type": "thread", "raw_text": "M8×1.25-6H", "thread": {"pitch": 1.25}},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1",
+        "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "120±0.05",
+             "tolerance": {"upper": 0.5, "lower": -0.5}},
+            {"type": "thread", "raw_text": "M8×1.25-6H", "thread": {"pitch": 1.0}},
+        ],
+    }])
+
+    report = score(seal_path, preds)
+    items = report["items"]["micro"]
+
+    assert (items["tp"], items["fp"], items["fn"]) == (0, 2, 2)
+    assert report["samples"][0]["status"] == "partial"
+
+
+def test_structured_field_omitted_is_still_compatible(tmp_path):
+    # 预测只交 raw_text 时无法核对结构化解析，仍按原文判对，避免惩罚合法预测格式。
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "120±0.05",
+         "tolerance": {"upper": 0.05, "lower": -0.05}},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "120±0.05"}],
+    }])
+
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
+
+
+# ---------- 定位：同键内最大化达标配对，而不是先拿最高 IoU ----------
+
+def test_nested_same_key_boxes_use_maximum_matching(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_boxed_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 200, 1000]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 350, 1000]},
+    ], image_width=1000, image_height=1000)])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 350, 1000]},
+        {"type": "diameter", "raw_text": "Ø10", "box": [0, 0, 450, 1000]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+    assert location["located"] == 2
+
+
+# ---------- 免责声明与双空：按实际评的范围判断 ----------
+
+def test_disclaimer_uses_actual_scope_not_whole_seal(tmp_path):
+    seal_path, _ = _seal(tmp_path, [
+        _sample("dev1", split="dev"),
+        _sample("test1", split="test"),
+    ])
+    preds = _predictions(tmp_path, [_perfect("dev1")])
+
+    report = score(seal_path, preds, split="dev")
+
+    assert "只评开发" in report["disclaimer"]
+    assert "test split 未被使用" in report["disclaimer"]
+
+
+def test_disclaimer_flags_mixed_splits(tmp_path):
+    seal_path, _ = _seal(tmp_path, [
+        _sample("dev1", split="dev"),
+        _sample("test1", split="test"),
+    ])
+    preds = _predictions(tmp_path, [_perfect("dev1"), _perfect("test1")])
+
+    report = score(seal_path, preds)
+
+    assert "混在一起" in report["disclaimer"]
+
+
+def test_absent_only_sample_is_not_both_empty(tmp_path):
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[
+        {"type": "material", "value": "", "status": "absent"},
+    ], engineering_items=[])])
+    preds = _predictions(tmp_path, [{"sample_id": "s1", "fields": [], "engineering_items": []}])
+
+    report = score(seal_path, preds)
+
+    assert report["both_empty_samples"] == 0
+    assert report["fields"]["excluded"] == {"absent": 1}
+
+
+def test_pixel_box_mislabeled_as_normalized_fails(tmp_path):
+    # 整批预测把像素坐标标成 normalized，不能静默变成 untracked / 不适用。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(box_space="normalized", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "box": [100, 100, 200, 160]},
+    ])])
+
+    with pytest.raises(ScoringError) as error:
+        score(seal_path, preds)
+
+    assert "像素坐标请声明" in str(error.value)
+
+
+def test_pixel_box_outside_canvas_fails(tmp_path):
+    # 1000×1000 的图画到 5000：不是“位置偏”，是坐标口径错，直接失败。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "box": [0, 0, 5000, 4000]},
+        {"type": "thread", "raw_text": "M8×1.25-6H", "box": [500, 500, 600, 540]},
+    ])])
+
+    with pytest.raises(ScoringError) as error:
+        score(seal_path, preds)
+
+    assert "超出画布" in str(error.value)
+    assert "1000×1000" in str(error.value)
+
+
+def test_pixel_box_slight_edge_overflow_is_tolerated(tmp_path):
+    # OCR 框压到画布边缘 0.5%：仍可评分，不因一个边缘框让整份报告失败。
+    seal_path, _ = _seal(tmp_path, [_boxed_sample()])
+    preds = _predictions(tmp_path, [_boxed_prediction(engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "box": [-5, -5, 300, 260]},
+        {"type": "thread", "raw_text": "M8×1.25-6H", "box": [500, 500, 1005, 1005]},
+    ])])
+
+    location = score(seal_path, preds)["items"]["localization"]
+
+    assert location["evaluated"] == 2
+
+
+def test_symbol_normalization_does_not_collapse_different_values(tmp_path):
+    # 归一化只统一符号，不能让 Ø10 与 Ø20 变成同一个键。
+    seal_path, _ = _seal(tmp_path, [_sample(engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "value": 10},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [{"type": "diameter", "raw_text": "Ø20", "value": 20}],
+    }])
+
+    items = score(seal_path, preds)["items"]["micro"]
+
+    assert (items["tp"], items["fp"], items["fn"]) == (0, 1, 1)
