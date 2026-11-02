@@ -72,7 +72,15 @@ def _parse_tolerance_text(text: str) -> dict[str, Any] | None:
     return None
 
 
+def _has_position(block: dict[str, Any]) -> bool:
+    """越界清零的块没有真实坐标，不能当几何证据。"""
+
+    return any(float(block.get(key) or 0) != 0 for key in ("left", "top", "width", "height"))
+
+
 def _distance(block: dict[str, Any], item_block: dict[str, Any]) -> float | None:
+    if not _has_position(block) or not _has_position(item_block):
+        return None
     delta_top = block["top"] - item_block["top"]
     delta_left = block["left"] - item_block["left"]
 
@@ -155,6 +163,15 @@ def pair_cross_block_tolerances(
     ]
 
     for block in tolerance_blocks:
+        if not _has_position(block):
+            unpaired.append(
+                {
+                    "block_id": block["block_id"],
+                    "text": block["text"],
+                    "reason": "no_position",
+                }
+            )
+            continue
         # 该孤块自身若被解析成条目（例如 +0.02 变成 linear 0.02），标记为待移除。
         for item in items:
             if item.get("source_block_ids") == [block["block_id"]] and item.get("type") in (
@@ -177,7 +194,7 @@ def pair_cross_block_tolerances(
             anchors = [
                 block_by_id[block_id]
                 for block_id in item.get("source_block_ids", [])
-                if block_id in block_by_id
+                if block_id in block_by_id and _has_position(block_by_id[block_id])
             ]
             for anchor in anchors:
                 distance = _distance(block, anchor)
@@ -220,6 +237,8 @@ def pair_cross_block_tolerances(
 
         merged = _merge_tolerance(best_item.get("tolerance"), incoming)
         if merged is None:
+            # 条目和问题面板必须同一状态：冲突项自身也要标待复核。
+            best_item["review_status"] = "needs_review"
             conflicts.append(
                 {
                     "item_id": best_item["item_id"],

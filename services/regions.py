@@ -155,11 +155,17 @@ def analyze_regions(
             for block in usable:
                 if block["block_id"] in assigned:
                     continue
-                same_row = abs(block["top"] - label["top"]) <= ROW_TOLERANCE
+                center_gap = abs(
+                    (block["top"] + block["height"] / 2)
+                    - (label["top"] + label["height"] / 2)
+                )
+                same_row = center_gap <= max(
+                    ROW_TOLERANCE, max(block["height"], label["height"]) / 2
+                )
                 if same_row and block["left"] >= label["left"] - 4:
                     title_blocks.append(block)
                     assigned.add(block["block_id"])
-        if len(title_blocks) >= 4:
+        if title_blocks:
             regions.append(
                 {
                     "region_id": "",

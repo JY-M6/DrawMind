@@ -13,11 +13,12 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 from config import Config
+from services.cloud_input import cloud_image_error
 from services.excel_exporter import export_excel
 from services.extractor import extract_structured
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
 from services.revisions import apply_patch, prepare_task, validate_patch
-from services.task_store import RevisionError, create_snapshot, load_snapshot, revise_snapshot
+from services.task_store import RevisionError, create_snapshot, list_drawings, load_snapshot, revise_snapshot
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -142,6 +143,10 @@ def recognize():
     image_format = {"jpg": "JPEG", "jpeg": "JPEG", "tif": "TIFF", "tiff": "TIFF"}.get(
         extension, extension.upper()
     )
+    cloud_mode = str(app.config["HUAWEI_MODE"]).strip().lower() in {"sdk", "huawei", "huaweicloud", "cloud"}
+    file.stream.seek(0, 2)
+    byte_count = file.stream.tell()
+    file.stream.seek(0)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -150,13 +155,16 @@ def recognize():
             file.stream.seek(0)
             with Image.open(file.stream, formats=[image_format]) as image:
                 image_width, image_height = image.size
-                cloud_mode = str(app.config["HUAWEI_MODE"]).strip().lower() in {"sdk", "huawei", "huaweicloud", "cloud"}
-                if cloud_mode and image.getexif().get(274, 1) != 1:
-                    # 自动旋转和坐标映射尚未验收，先拒绝可能与页面显示不一致的输入。
-                    return jsonify({
-                        "error": "图片含EXIF旋转或镜像方向，请按显示方向重新导出并移除方向标记后上传。",
-                        "error_code": "EXIF_ORIENTATION_UNSUPPORTED",
-                    }), 400
+                if cloud_mode:
+                    error = cloud_image_error(image_width, image_height, byte_count)
+                    if error:
+                        return jsonify({"error": error, "error_code": "CLOUD_IMAGE_INVALID"}), 400
+                    if image.getexif().get(274, 1) != 1:
+                        # 自动旋转和坐标映射尚未验收，先拒绝可能与页面显示不一致的输入。
+                        return jsonify({
+                            "error": "图片含EXIF旋转或镜像方向，请按显示方向重新导出并移除方向标记后上传。",
+                            "error_code": "EXIF_ORIENTATION_UNSUPPORTED",
+                        }), 400
                 image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
         return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
@@ -250,7 +258,7 @@ def recognize():
             "mode": "demo" if provider.name == "demo" else "live",
             "image_width": image_width,
             "image_height": image_height,
-            "coordinate_space": "original_pixels",
+            "coordinate_space": coordinate_space,
         },
         "provider": provider.name,
         "result": result,
@@ -268,6 +276,19 @@ def recognize():
 def _validate_task_id(task_id):
     if not re.fullmatch(r"[0-9a-f]{32}", task_id):
         raise RevisionError("INVALID_TASK_ID", "任务编号必须为32位小写十六进制文本。")
+
+
+@app.get("/api/drawings")
+def get_drawings():
+    pagination = {}
+    for key, default, maximum in (("page", "1", 2**31 - 1), ("page_size", "20", 100)):
+        value = request.args.get(key, default)
+        if (len(value) > 10 or not value.isascii() or not value.isdecimal()
+                or not 1 <= int(value) <= maximum):
+            raise RevisionError("INVALID_PAGINATION", "page须为正整数，page_size须为1至100的整数。")
+        pagination[key] = int(value)
+    filters = {key: request.args.get(key, "").strip() for key in ("drawing_number", "name", "material")}
+    return jsonify(list_drawings(_output_folder(), filters, **pagination))
 
 
 @app.get("/api/tasks/<task_id>")

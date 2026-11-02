@@ -62,9 +62,10 @@ PREFERRED_RA: tuple[float, ...] = (
 )
 
 # 参数容许范围（µm）；超出即视为写法或识别问题，而不是评价粗糙度要求高低。
+# GB/T 1031 表 1：Ra 第一系列上限 100，Rz 第一系列上限 1600。
 ROUGHNESS_RANGE: dict[str, tuple[float, float]] = {
     "Ra": (0.0, 100.0),
-    "Rz": (0.0, 1000.0),
+    "Rz": (0.0, 1600.0),
 }
 
 # GB/T 1800.1 基本偏差代号；孔用大写、轴用小写，这里合并成一套，按不区分大小写匹配。
@@ -90,4 +91,4 @@ THREAD_CLASS_LETTERS: frozenset[str] = frozenset(
 
 # 形位公差与基准常用符号。当前解析器不处理，只用于把“没解析”这件事显式说出来，
 # 避免 issues 为空被误读成“图上没有形位公差要求”。
-GDT_SYMBOLS: str = "⌖⏥⌓⌔⟂∥⌭◎∠"
+GDT_SYMBOLS: str = "⌖⌾⊕⏥⌓⌔⟂⊥∥⌭◎○∠⌒"

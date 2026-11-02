@@ -25,7 +25,10 @@ def normalize_line(line: str) -> str:
     for dash in _DASH_VARIANTS:
         line = line.replace(dash, "-")
     # 只在数字之间把 x/X/* 归一化为乘号，避免破坏图号、材料号中的字母。
-    line = re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", "×", line)
+    # 小写 x / * 允许两侧有空格（Φ20 x 30）；大写 X 只在不带空格时转，
+    # 避免把配合代号 “50 X7” 写成 “50×7”。
+    line = re.sub(r"(?<=\d)\s*[x*]\s*(?=\d)", "×", line)
+    line = re.sub(r"(?<=\d)X(?=\d)", "×", line)
     line = re.sub(r"[ \t]+", " ", line)
     return line.strip()
 
