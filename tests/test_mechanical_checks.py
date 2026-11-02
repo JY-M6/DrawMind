@@ -152,7 +152,7 @@ def test_rule_version_is_stamped_on_result_and_issues():
     result = parse_document(build_blocks(["M10×3", "Ra150"]), filename="version.png")
 
     assert result["schema_version"] == SCHEMA_VERSION == "2026.10-b0.1"
-    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.6"
+    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.7"
     assert result["issues"]
     assert {issue["rule_version"] for issue in result["issues"]} == {RULE_VERSION}
 # ---------- 审计补充：常见写法不能误报 ----------

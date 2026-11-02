@@ -22,7 +22,8 @@ from services.mechanical_checks import mechanical_findings
 # - 2026.11-b0.5：梯形螺纹 Tr 单列 series/kind；分布标记保留其数值；
 #   形位公差帧（⌀0.05 A）不再产出直径条目；角度公差保留尾部单位符号。
 # - 2026.11-b0.6：数字支持 ISO 小数逗号（22,5）；数量前缀接受 X/x/* 写法（2X R5）。
-RULE_VERSION = "2026.11-b0.6"
+# - 2026.11-b0.7：大写 X 两侧带空格时按乘号处理；乘号后的数值后接 ° 时不再吞成直径附加值。
+RULE_VERSION = "2026.11-b0.7"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9
