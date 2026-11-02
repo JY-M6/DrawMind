@@ -13,6 +13,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 from config import Config
+from services.cloud_input import cloud_image_error
 from services.excel_exporter import export_excel
 from services.extractor import extract_structured
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
@@ -142,6 +143,10 @@ def recognize():
     image_format = {"jpg": "JPEG", "jpeg": "JPEG", "tif": "TIFF", "tiff": "TIFF"}.get(
         extension, extension.upper()
     )
+    cloud_mode = str(app.config["HUAWEI_MODE"]).strip().lower() in {"sdk", "huawei", "huaweicloud", "cloud"}
+    file.stream.seek(0, 2)
+    byte_count = file.stream.tell()
+    file.stream.seek(0)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -150,6 +155,10 @@ def recognize():
             file.stream.seek(0)
             with Image.open(file.stream, formats=[image_format]) as image:
                 image_width, image_height = image.size
+                if cloud_mode:
+                    error = cloud_image_error(image_width, image_height, byte_count)
+                    if error:
+                        return jsonify({"error": error, "error_code": "CLOUD_IMAGE_INVALID"}), 400
                 image.load()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombWarning, Image.DecompressionBombError):
         return jsonify({"error": "图片损坏、格式与后缀不符或像素过大，请更换图片。"}), 400
