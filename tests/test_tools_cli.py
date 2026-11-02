@@ -325,46 +325,14 @@ def test_cli_cloud_output_to_predictions(tmp_path):
     assert record["fields"] == [{"type": "material", "value": "45钢"}]
 
 
-# ---------- 真实云输出 → 评分预测文件（T14 / 华为云接入） ----------
+# ---------- 位置对位：uuid 文件名下按位置对位是不可靠的 ----------
 
+def test_uuid_job_ids_cannot_use_positional_mapping(tmp_path):
+    """app 用 uuid.uuid4().hex 作 job_id，按文件名排序对位会随机错配。
 
-def _cloud_output(tmp_path, job_id, items, blocks):
-    """造一份 app 的真实输出：结构化结果 + 云端原响应。"""
-
-    outputs = tmp_path / "outputs"
-    outputs.mkdir(exist_ok=True)
-    payload = {
-        "job_id": job_id,
-        "task": {
-            "task_id": job_id,
-            "provider": "huaweicloud-ocr",
-            "mode": "live",
-            "image_width": 2480,
-            "image_height": 1754,
-            "coordinate_space": "original_pixels",
-            "rule_version": "2026.11-b0.2",
-        },
-        "provider": "huaweicloud-ocr",
-        "result": {
-            "schema_version": "2026.10-b0.1",
-            "rule_version": "2026.11-b0.2",
-            "fields": [{"type": "material", "value": "45钢"}],
-            "engineering_items": items,
-        },
-        "blocks": blocks,
-    }
-    (outputs / f"{job_id}.json").write_text(
-        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-    )
-    (outputs / f"{job_id}.ocr.json").write_text(
-        json.dumps({"result": {"words_block_count": len(blocks)}}), encoding="utf-8"
-    )
-    return outputs
-
-
-def test_cli_cloud_output_to_predictions(tmp_path):
-    """真实输出转出的预测要有条目框与 OCR 原响应指纹，否则定位与版本对照都用不了。"""
-
+    uuid 字典序与封存顺序无关，错配后 unmatched 为空、stats 正常、全程无报错——
+    评测数字会静默地全是错的。默认必须拒绝，要求显式 --map。
+    """
     root, raw = _raw_dataset(tmp_path, count=1)
     plan = _plan(root, raw)
     build = _run(
@@ -374,46 +342,198 @@ def test_cli_cloud_output_to_predictions(tmp_path):
     )
     assert build.returncode == 0, build.stderr
 
-    outputs = _cloud_output(
-        tmp_path,
-        "job001",
-        [
-            {
-                "type": "diameter",
-                "raw_text": "4-Ø10",
-                "source_block_ids": ["b001"],
-                "value": 10.0,
-            }
-        ],
-        [
-            {
-                "block_id": "b001",
-                "text": "4-Ø10",
-                "left": 100,
-                "top": 200,
-                "width": 80,
-                "height": 20,
-                "confidence": 0.97,
-                "polygon": [
-                    {"x": 100, "y": 200}, {"x": 180, "y": 200},
-                    {"x": 180, "y": 220}, {"x": 100, "y": 220},
-                ],
-            }
-        ],
-    )
-
+    outputs = _cloud_output(tmp_path, "a" * 32, [], [])
     convert = _run(
         "tools/cloud_output_to_predictions.py",
         "--outputs", str(outputs),
         "--seal", str(tmp_path / "seal.json"),
         "--out", str(tmp_path / "preds.jsonl"),
     )
-    assert convert.returncode == 0, convert.stderr
+    assert convert.returncode == 2
+    assert "uuid" in convert.stderr
+    assert not (tmp_path / "preds.jsonl").exists()
 
+
+def test_explicit_map_is_accepted_with_uuid_job_ids(tmp_path):
+    """显式 --map 是 uuid 文件名下的正确用法，必须能跑通。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "b" * 32, [], [])
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "b" * 32 + "=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
     record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert record["sample_id"] == "c0"
-    assert record["box_space"] == "pixel"
-    assert record["engineering_items"][0]["box"] == [100.0, 200.0, 180.0, 220.0]
-    # 原响应指纹：没有它，版本对照无法证明两次预测同源。
-    assert len(record["input_sha256"]) == 64
-    assert record["fields"] == [{"type": "material", "value": "45钢"}]
+
+
+def test_map_with_unknown_job_id_is_rejected(tmp_path):
+    """--map 里 job_id 拼错必须报错，不能静默落到位置对位。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "job001", [], [])
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001x=c0",
+    )
+    assert convert.returncode == 2
+    assert "不存在" in convert.stderr
+
+
+def test_empty_conversion_does_not_destroy_existing_predictions(tmp_path):
+    """转换不出记录时不能清空已有的好预测文件。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    good = tmp_path / "preds.jsonl"
+    good.write_text('{"sample_id": "c0", "engineering_items": []}\n', encoding="utf-8")
+
+    # 所有 job 都是失败状态 → 没有可写记录
+    outputs = tmp_path / "outputs"
+    outputs.mkdir(exist_ok=True)
+    (outputs / "job001.json").write_text(
+        json.dumps({"status": "failed"}), encoding="utf-8"
+    )
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(good),
+    )
+    assert convert.returncode == 2
+    # 已有文件必须原封不动
+    assert good.read_text(encoding="utf-8") == '{"sample_id": "c0", "engineering_items": []}\n'
+
+
+# ---------- 位置对位：uuid 文件名下按位置对位是不可靠的 ----------
+
+def test_uuid_job_ids_cannot_use_positional_mapping(tmp_path):
+    """app 用 uuid.uuid4().hex 作 job_id，按文件名排序对位会随机错配。
+
+    uuid 字典序与封存顺序无关，错配后 unmatched 为空、stats 正常、全程无报错——
+    评测数字会静默地全是错的。默认必须拒绝，要求显式 --map。
+    """
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "a" * 32, [], [])
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+    )
+    assert convert.returncode == 2
+    assert "uuid" in convert.stderr
+    assert not (tmp_path / "preds.jsonl").exists()
+
+
+def test_explicit_map_is_accepted_with_uuid_job_ids(tmp_path):
+    """显式 --map 是 uuid 文件名下的正确用法，必须能跑通。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "b" * 32, [], [])
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "b" * 32 + "=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
+    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert record["sample_id"] == "c0"
+
+
+def test_map_with_unknown_job_id_is_rejected(tmp_path):
+    """--map 里 job_id 拼错必须报错，不能静默落到位置对位。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "job001", [], [])
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001x=c0",
+    )
+    assert convert.returncode == 2
+    assert "不存在" in convert.stderr
+
+
+def test_empty_conversion_does_not_destroy_existing_predictions(tmp_path):
+    """转换不出记录时不能清空已有的好预测文件。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    good = tmp_path / "preds.jsonl"
+    good.write_text('{"sample_id": "c0", "engineering_items": []}\n', encoding="utf-8")
+
+    # 所有 job 都是失败状态 → 没有可写记录
+    outputs = tmp_path / "outputs"
+    outputs.mkdir(exist_ok=True)
+    (outputs / "job001.json").write_text(
+        json.dumps({"status": "failed"}), encoding="utf-8"
+    )
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(good),
+    )
+    assert convert.returncode == 2
+    # 已有文件必须原封不动
+    assert good.read_text(encoding="utf-8") == '{"sample_id": "c0", "engineering_items": []}\n'

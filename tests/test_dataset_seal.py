@@ -793,3 +793,63 @@ def test_non_finite_nested_thread_value_is_rejected(tmp_path):
         _build(tmp_path, [sample])
 
     assert "NaN/Infinity" in str(error.value)
+
+
+def test_boolean_in_structured_field_is_rejected(tmp_path):
+    """数值字段写 true/false 必须拒绝。
+
+    Python 里 bool 是 int 的子类，`True == 1`：真值把 quantity 写成 true 时，
+    它会变成数量 1，与预测的 quantity: 1 判成一致——真值里的布尔笔误会
+    静默变成合法数值。
+    """
+
+    sample = _sample("s1", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": True},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "布尔值" in str(error.value)
+
+
+def test_boolean_in_nested_thread_value_is_rejected(tmp_path):
+    sample = _sample("s1", engineering_items=[
+        {"type": "thread", "raw_text": "M8×1.25",
+         "thread": {"nominal_diameter": 8.0, "tolerance_class": True}},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "布尔值" in str(error.value)
+
+
+def test_boolean_in_structured_field_is_rejected(tmp_path):
+    """数值字段写 true/false 必须拒绝。
+
+    Python 里 bool 是 int 的子类，`True == 1`：真值把 quantity 写成 true 时，
+    它会变成数量 1，与预测的 quantity: 1 判成一致——真值里的布尔笔误会
+    静默变成合法数值。
+    """
+
+    sample = _sample("s1", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": True},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "布尔值" in str(error.value)
+
+
+def test_boolean_in_nested_thread_value_is_rejected(tmp_path):
+    sample = _sample("s1", engineering_items=[
+        {"type": "thread", "raw_text": "M8×1.25",
+         "thread": {"nominal_diameter": 8.0, "tolerance_class": True}},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "布尔值" in str(error.value)

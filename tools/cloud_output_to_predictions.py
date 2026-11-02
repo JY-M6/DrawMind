@@ -35,6 +35,12 @@ if str(ROOT) not in sys.path:
 from services.dataset_seal import SealError, load_seal, verify_seal  # noqa: E402
 
 
+def _looks_like_uuid(name: str) -> bool:
+    """判断文件名是否是 uuid.hex 形式（app 用 uuid.uuid4().hex 作 job_id）。"""
+
+    return len(name) == 32 and all(character in "0123456789abcdef" for character in name.lower())
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -44,28 +50,55 @@ def _sha256_file(path: Path) -> str:
 
 
 def _block_box(block: dict[str, Any]) -> list[float] | None:
-    """文字块的像素外接矩形；有四点时用四点，否则用 left/top/width/height。"""
+    """文字块的像素外接矩形；有四点时用四点，否则用 left/top/width/height。
+
+    畸形输入（点数不足、坐标为 None、坐标不是数字）一律当作「没有框」，
+    不能让一个坏块抛未捕获异常把整批转换打断——那样整次转换零产出。
+    """
 
     polygon = block.get("polygon")
     if isinstance(polygon, list) and polygon:
-        xs = [float(point["x"]) for point in polygon if "x" in point]
-        ys = [float(point["y"]) for point in polygon if "y" in point]
-        if len(xs) == len(ys) and xs:
+        xs: list[float] = []
+        ys: list[float] = []
+        for point in polygon:
+            if not isinstance(point, dict):
+                continue
+            try:
+                xs.append(float(point["x"]))
+                ys.append(float(point["y"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if xs and len(xs) == len(ys):
             return [min(xs), min(ys), max(xs), max(ys)]
-    left = float(block.get("left") or 0.0)
-    top = float(block.get("top") or 0.0)
-    width = float(block.get("width") or 0.0)
-    height = float(block.get("height") or 0.0)
+    try:
+        left = float(block.get("left") or 0.0)
+        top = float(block.get("top") or 0.0)
+        width = float(block.get("width") or 0.0)
+        height = float(block.get("height") or 0.0)
+    except (TypeError, ValueError):
+        return None
     if width <= 0 or height <= 0:
         return None
     return [left, top, left + width, top + height]
 
 
 def _item_box(item: dict[str, Any], blocks: dict[str, dict[str, Any]]) -> list[float] | None:
-    """条目框：取其来源文字块的外接矩形（多块时取并集）。"""
+    """条目框：取其来源文字块的外接矩形（多块时取并集）。
+
+    `source_block_ids` 不是列表时按单个 id 处理——原实现会按字符迭代，
+    把 "b001" 拆成 'b','0','0','1' 四个 id 全部查不到，静默产出无框条目。
+    """
+
+    raw_ids = item.get("source_block_ids")
+    if isinstance(raw_ids, str):
+        block_ids = [raw_ids]
+    elif isinstance(raw_ids, (list, tuple)):
+        block_ids = [str(value) for value in raw_ids]
+    else:
+        block_ids = []
 
     boxes = []
-    for block_id in item.get("source_block_ids") or []:
+    for block_id in block_ids:
         block = blocks.get(block_id)
         if not block:
             continue
@@ -88,6 +121,7 @@ def convert(
     out_path: Path,
     *,
     mapping: dict[str, str] | None = None,
+    allow_positional: bool = False,
 ) -> dict[str, Any]:
     seal = load_seal(seal_path)
     problems = verify_seal(seal)
@@ -102,6 +136,41 @@ def convert(
         raise SystemExit(f"{outputs_dir} 里没有找到识别结果 JSON。")
 
     mapping = mapping or {}
+    # 映射里写了 job_id 但目录里没有这个文件：静默忽略会让对位悄悄错位，
+    # 必须在转换前就报出来。
+    job_ids = {path.stem for path in job_files}
+    unknown_mappings = sorted(set(mapping) - job_ids)
+    if unknown_mappings:
+        raise SealError(
+            [
+                f"--map 里的 job_id 在 {outputs_dir} 里不存在：{unknown_mappings}；"
+                "拼错 job_id 会让预测被派给错误的样本。"
+            ]
+        )
+    unknown_samples = sorted(set(mapping.values()) - {str(s.get("sample_id")) for s in samples})
+    if unknown_samples:
+        raise SealError(
+            [f"--map 里的 sample_id 不在封存件里：{unknown_samples}"]
+        )
+
+    # 位置对位只在「文件名顺序确实等于封存顺序」时成立。
+    # app 用 uuid.uuid4().hex 作 job_id，字典序与封存顺序毫无关系，
+    # 按位置对位会把每张图的预测随机派给一个样本，而且全程没有任何报错——
+    # 评测数字会静默地全是错的。检测到 uuid 形式的文件名就拒绝，
+    # 要按位置对位必须显式 --allow-positional。
+    if not mapping and not allow_positional:
+        uuid_like = sorted(path.stem for path in job_files if _looks_like_uuid(path.stem))
+        if uuid_like:
+            raise SealError(
+                [
+                    f"{len(uuid_like)} 个输出文件名是 uuid 形式（如 {uuid_like[0][:8]}…），"
+                    "按文件名排序对位到封存样本是不可靠的：uuid 字典序与封存顺序无关，"
+                    "会把预测派给错误的样本且不报错。",
+                    "请用 --map job_id=sample_id 显式映射；",
+                    "若确认输出文件已按封存顺序命名，可加 --allow-positional 强制按位置对位。",
+                ]
+            )
+
     lines: list[str] = []
     stats = {"samples": 0, "items": 0, "boxed": 0, "fields": 0, "fingerprinted": 0}
     unmatched: list[str] = []
@@ -117,13 +186,17 @@ def convert(
                 unmatched.append(f"{job_id}: 封存件里没有更多样本可对位")
                 continue
             sample_id = str(samples[position]["sample_id"])
-        position += 1
+            position += 1
         payload = json.loads(job_path.read_text(encoding="utf-8"))
         if payload.get("status") == "failed":
             unmatched.append(f"{job_id}: 识别失败，没有预测")
             continue
 
-        result = payload.get("result") or {}
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            # result 不是对象时按空结果处理，不能让 .get 抛 AttributeError
+            # 把整批转换打断——那样一次坏输出会让这次评测零产出。
+            result = {}
         blocks = {
             str(block.get("block_id")): block
             for block in payload.get("blocks") or []
@@ -157,7 +230,12 @@ def convert(
         for field in result.get("fields") or []:
             if not isinstance(field, dict):
                 continue
-            value = str(field.get("value") or "").strip()
+            raw_value = field.get("value")
+            # `value or ""` 会把 0 和 False 一起丢掉——数值 0 是合法真值，
+            # 丢了它评分侧会记成「漏检」而不是「值错」，指标口径就错了。
+            if raw_value is None:
+                continue
+            value = str(raw_value).strip()
             if not value:
                 continue
             fields.append({"type": field.get("type"), "value": value})
@@ -183,8 +261,25 @@ def convert(
         lines.append(json.dumps(record, ensure_ascii=False))
         stats["samples"] += 1
 
+    # 原子写入：先写临时文件再替换。中途失败不会把已有的好预测截断成半成品。
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    if not lines:
+        # 没有可写的预测时不要清空已有文件——那会把上次的好结果直接毁掉，
+        # 报错信息还只出现在评分端（"没有任何预测"），现场已经无从查起。
+        raise SealError(
+            [
+                "没有生成任何预测记录，拒绝覆盖已有的预测文件。",
+                f"目标文件：{out_path}",
+                "若确实要清空，请先手动删除该文件。",
+            ]
+        )
+    temporary = out_path.with_name(out_path.name + ".tmp")
+    try:
+        temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        temporary.replace(out_path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
     return {"stats": stats, "unmatched": unmatched}
 
 
@@ -197,6 +292,11 @@ def main() -> int:
         "--map",
         default="",
         help="job_id=sample_id 映射，多组用逗号分隔；不给则按封存件顺序对位",
+    )
+    parser.add_argument(
+        "--allow-positional",
+        action="store_true",
+        help="确认输出文件已按封存顺序命名，允许按位置对位（默认拒绝）",
     )
     arguments = parser.parse_args()
 
@@ -217,6 +317,7 @@ def main() -> int:
             Path(arguments.seal),
             Path(arguments.out),
             mapping=mapping,
+            allow_positional=arguments.allow_positional,
         )
     except SealError as error:
         print(str(error), file=sys.stderr)

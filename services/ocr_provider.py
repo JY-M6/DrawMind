@@ -181,7 +181,15 @@ class HuaweiOCRProvider(OCRProvider):
                 f"华为云 OCR 调用被拒绝：{error['code']} {error['message']}".strip()
             )
         direction = _response_direction(payload)
-        if direction is not None and direction != DIRECTION_UNCORRECTED:
+        if direction is None:
+            # 拿不到方向信息就无法确认坐标还在原图坐标系里。
+            # 服务端做了倾斜校正时坐标会静默错位，而越界校验未必能发现。
+            # 宁可失败也不要错证据——这里必须 fail-closed。
+            raise RuntimeError(
+                "华为云 OCR 响应里没有可用的 direction 字段，无法确认坐标是否仍在原图坐标系，"
+                "已拒绝使用。请检查接口版本与返回结构。"
+            )
+        if direction != DIRECTION_UNCORRECTED:
             # 服务端做了倾斜校正，坐标已不在原图坐标系里。继续用会让证据框与原图错位，
             # 而越界校验未必能发现（旋转后的图尺寸接近原图）。宁可失败也不要错证据。
             raise RuntimeError(
@@ -216,7 +224,8 @@ def _response_direction(payload: Any) -> float | None:
     """取响应里的 direction（图片朝向）。
 
     未开启方向校正时服务端返回 -1；开启后返回逆时针旋转角度（0~359）。
-    返回 None 表示响应里没有这个字段（结构异常，按未校正处理但由调用方另行核对）。
+    返回 None 表示响应里没有可用的方向信息（字段缺失、值为 null 或不是数值），
+    调用方必须据此拒绝——方向未知时无法确认坐标还在原图坐标系里。
     """
 
     if not isinstance(payload, Mapping):

@@ -387,6 +387,29 @@ def _non_finite_paths(value: Any, prefix: str = "") -> list[str]:
     return []
 
 
+def _boolean_paths(value: Any, prefix: str = "") -> list[str]:
+    """找出结构化值里的布尔值路径。
+
+    Python 里 bool 是 int 的子类，`True == 1`。真值把 `quantity` 写成 `true`
+    时，它会变成数量 1，与预测的 `quantity: 1` 兼容——真值里的布尔笔误会
+    静默变成合法数值。数值字段上出现布尔值一律是输入错误。
+    """
+
+    if isinstance(value, bool):
+        return [prefix]
+    if isinstance(value, Mapping):
+        found: list[str] = []
+        for key, item in value.items():
+            found.extend(_boolean_paths(item, f"{prefix}.{key}" if prefix else str(key)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_boolean_paths(item, f"{prefix}[{index}]"))
+        return found
+    return []
+
+
 def _normalize_items(
     raw: Any,
     sample_id: str,
@@ -452,11 +475,19 @@ def _normalize_items(
         }
         # 结构化字段里的 NaN/Infinity 必须拒绝：它们能通过 JSON 解析进来，
         # 写进报告时会抛未捕获异常，而且永远比不出大小。
+        # 布尔值同样要拒绝：Python 里 bool 是 int 的子类，True == 1，
+        # 真值把 quantity 写成 true 会变成数量 1，与预测的 quantity: 1 兼容。
         for key in ("quantity", "value", "tolerance", "thread", "fit_code", "unit"):
             bad = _non_finite_paths(item[key], key)
             if bad:
                 problems.append(
                     f"{sample_id}：engineering_items[{index}] 的 {key} 含 NaN/Infinity"
+                )
+            booleans = _boolean_paths(item[key], key)
+            if booleans:
+                problems.append(
+                    f"{sample_id}：engineering_items[{index}] 的 {key} 含布尔值"
+                    f"（{'、'.join(booleans)}），数值字段不能写 true/false"
                 )
         items.append(item)
     return items, problems

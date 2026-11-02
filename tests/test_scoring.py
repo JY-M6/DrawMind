@@ -923,3 +923,47 @@ def test_extra_prediction_fields_do_not_count_as_error():
     }
 
     assert _item_conflict(truth, pred) is False
+
+
+def test_boolean_is_not_compatible_with_number(tmp_path):
+    """布尔与数字不能判成一致。
+
+    Python 里 bool 是 int 的子类，`True == 1`。不显式区分的话，
+    预测把数量写成 true 会与真值的数量 1 判成一致，指标被抬高。
+
+    真值侧的布尔在封存层就被拒了（见 test_dataset_seal.py），
+    这里测的是评分器自身的第二道防线：外部构造的预测文件可能绕过封存。
+    """
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 1},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "4-Ø10", "quantity": True},
+        ],
+    }])
+
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 0
+
+
+def test_boolean_is_not_compatible_with_number(tmp_path):
+    """布尔与数字不能判成一致。
+
+    Python 里 bool 是 int 的子类，`True == 1`。不显式区分的话，
+    预测把数量写成 true 会与真值的数量 1 判成一致，指标被抬高。
+
+    真值侧的布尔在封存层就被拒了（见 test_dataset_seal.py），
+    这里测的是评分器自身的第二道防线：外部构造的预测文件可能绕过封存。
+    """
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": 1},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "4-Ø10", "quantity": True},
+        ],
+    }])
+
+    assert score(seal_path, preds)["items"]["micro"]["tp"] == 0
