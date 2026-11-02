@@ -243,7 +243,7 @@ def recognize():
             "mode": "demo" if provider.name == "demo" else "live",
             "image_width": image_width,
             "image_height": image_height,
-            "coordinate_space": "original_pixels",
+            "coordinate_space": coordinate_space,
         },
         "provider": provider.name,
         "result": result,

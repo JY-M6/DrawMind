@@ -136,3 +136,27 @@ def test_gdt_symbols_are_reported_as_unparsed():
 
 def test_plain_drawing_has_no_gdt_issue():
     assert "gdt_unparsed" not in _rules("Ø10", "材料：45钢", "Ra3.2")
+
+
+# ---------- 审计补充：常见写法不能误报 ----------
+
+def test_thread_length_like_spec_is_info_not_needs_review():
+    issues = [issue for issue in parse_document(
+        build_blocks(["M8×20"]), filename="t09.png"
+    )["issues"] if issue["rule_id"] == "thread_pitch_suspected"]
+
+    assert len(issues) == 1
+    assert issues[0]["severity"] == "info"
+    assert "疑似长度" in issues[0]["message"]
+
+
+def test_c_fit_code_is_not_invalid():
+    assert "fit_code_invalid" not in _rules("Ø50 C11", "Ø50 CD10", "Ø50 X7")
+
+
+def test_it_grade_is_not_a_fit_code_error():
+    assert "fit_code_invalid" not in _rules("Ø50 IT7")
+
+
+def test_combined_thread_class_is_accepted():
+    assert "thread_class_suspected" not in _rules("M8×1.25-6H/6g", "M8×1.25-4H5H")

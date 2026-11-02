@@ -27,7 +27,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | --- | --- |
 | `schema_version` / `rule_version` | 结构版本与规则版本，规则调整必须同时升级 `rule_version` |
 | `fields` | 基础字段列表，含类型、值、原文、来源块、置信度、来源方式、复核状态 |
-| `engineering_items` | 工程条目列表，含类型、原文、数量、数值、公差、螺纹、配合代号、单位、来源 |
+| `engineering_items` | 工程条目列表，含类型、原文、数量、数值、公差、`tolerance_grade`（IT 等级）、螺纹、配合代号、单位、来源 |
 | `issues` | 校核问题列表，规则 ID 见下文 |
 | `completeness` | 适用必要字段、已识别字段、分子分母与比值 |
 | `regions` | 版面区域：`title_block` / `technical_notes` / `drawing_area`，含 bbox、block_ids、定位方法 |
@@ -136,12 +136,14 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 
 | 区域 | 定位方式 | 说明 |
 | --- | --- | --- |
-| `title_block` | 右下角先验（x≥0.45W、y≥0.60H）+ 至少 2 组标题栏标签 | 只收同排标签与值，不跨行扩展 |
+| `title_block` | 右下角先验（x≥0.45W、y≥0.60H）+ 至少 2 组标题栏标签；标签与值可同块，同排按纵向中心线判定 | 只收同排标签与值，不跨行扩展 |
 | `technical_notes` | `技术要求/技术条件/说明` 关键词锚点 + 行距 ≤60px、左列 ≤120px 的连续块 | 遇标题栏标签行停止，避免吞并 |
 | `drawing_area` | 其余有坐标的块 | 属于兜底分区 |
 
 每个区域带 `region_id`、`type`、`name`（`标题栏` / `技术要求区` / `视图区`，供页面直接渲染）、
-`bbox`、`block_ids`、`method`、`confidence`。
+`bbox`、`block_ids`、`method`、`confidence`。`region_meta.coordinate_space` 与
+`task.coordinate_space` 必须同值：真实上传为 `original_pixels`，演示占位坐标为
+`demo_placeholder`（此时不划分区域、不做跨块公差配对）。
 
 **判定依据（`result.region_meta`）**
 

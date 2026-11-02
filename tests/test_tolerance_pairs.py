@@ -133,3 +133,25 @@ def test_unpaired_tolerance_becomes_issue():
     issue_ids = {issue["rule_id"] for issue in result["issues"]}
 
     assert "tolerance_unpaired" in issue_ids
+
+
+# ---------- 审计补充：清零块不能当几何证据 ----------
+
+def test_zeroed_blocks_do_not_pair():
+    items = [_item("E01", "diameter", "Ø50", 50.0, ["b001"])]
+    blocks = [
+        _block("b001", "Ø50", 0, 0, 0, 0),
+        _block("b002", "+0.02", 0, 0, 0, 0),
+    ]
+
+    report = pair_cross_block_tolerances(items, blocks, {"b001": "R1", "b002": "R1"})
+
+    assert report["pairs"] == []
+    assert report["unpaired"]
+
+
+def test_tolerance_conflict_marks_item_needs_review():
+    result = parse_document(build_blocks(["尺寸：Ø50±0.05", "+0.02"]), "conflict.png")
+
+    assert result["tolerance_pairs"]["conflicts"]
+    assert result["engineering_items"][0]["review_status"] == "needs_review"

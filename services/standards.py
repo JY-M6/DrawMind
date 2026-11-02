@@ -90,4 +90,4 @@ THREAD_CLASS_LETTERS: frozenset[str] = frozenset(
 
 # 形位公差与基准常用符号。当前解析器不处理，只用于把“没解析”这件事显式说出来，
 # 避免 issues 为空被误读成“图上没有形位公差要求”。
-GDT_SYMBOLS: str = "⌖⏥⌓⌔⟂∥⌭◎∠"
+GDT_SYMBOLS: str = "⌖⌾⊕⏥⌓⌔⟂⊥∥⌭◎○∠⌒"
