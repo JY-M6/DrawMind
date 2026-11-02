@@ -87,12 +87,10 @@ def _ratio(numerator: int, denominator: int) -> float | None:
 def _metrics(tp: int, fp: int, fn: int) -> dict[str, Any]:
     precision = _ratio(tp, tp + fp)
     recall = _ratio(tp, tp + fn)
-    if precision is None or recall is None:
-        f1 = None
-    elif precision + recall == 0:
-        f1 = 0.0
-    else:
-        f1 = round(2 * precision * recall / (precision + recall), 4)
+    # F1 用 2TP/(2TP+FP+FN)：全漏检（TP=FP=0）与纯误报（TP=FN=0）都是 0 分，
+    # 不能因为 P 或 R 的分母为零就把整类从宏平均里删掉。
+    denominator = 2 * tp + fp + fn
+    f1 = None if denominator == 0 else round(2 * tp / denominator, 4)
     return {
         "tp": tp,
         "fp": fp,
@@ -173,59 +171,73 @@ def _localize(
     truth_items: list[Mapping[str, Any]],
     pred_items: list[Mapping[str, Any]],
     *,
-    matched: int,
     truth_space: str,
     truth_size: tuple[int | None, int | None],
     pred_space: str,
     pred_size: tuple[int | None, int | None],
     threshold: float,
 ) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
-    """在已匹配的条目里配对框并算 IoU；配对按 IoU 从高到低，一条只用一次。"""
+    """只在同一个匹配键内配框：类型不同或原文不同的条目不能互相顶替。
+
+    同一键有重复条目时，按 IoU 从高到低一对一配对，最多配 min(真值数, 预测数) 对；
+    多出来的真值属于 FN、多出来的预测属于 FP，不进入定位分母。
+    """
 
     stats = {"evaluated": 0, "located": 0, "untracked": 0}
     by_type: dict[str, dict[str, int]] = {}
-    if matched <= 0:
-        return stats, by_type
 
-    truth_boxes = [
-        _unit_box(item.get("box"), truth_space, truth_size[0], truth_size[1])
-        for item in truth_items
-    ]
-    pred_boxes = [
-        _unit_box(item.get("box"), pred_space, pred_size[0], pred_size[1])
-        for item in pred_items
-    ]
-    candidates: list[tuple[float, int, int, float | None]] = []
-    for truth_index, truth_box in enumerate(truth_boxes):
-        for pred_index, pred_box in enumerate(pred_boxes):
-            if truth_box is None or pred_box is None:
-                candidates.append((-1.0, truth_index, pred_index, None))
-                continue
-            iou = _iou(truth_box, pred_box)
-            candidates.append((iou, truth_index, pred_index, iou))
-    candidates.sort(key=lambda row: (-row[0], row[1], row[2]))
+    truth_by_key: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    pred_by_key: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for item in truth_items:
+        truth_by_key.setdefault(_item_key(item), []).append(item)
+    for item in pred_items:
+        pred_by_key.setdefault(_item_key(item), []).append(item)
 
-    used_truth: set[int] = set()
-    used_pred: set[int] = set()
-    paired = 0
-    for _, truth_index, pred_index, iou in candidates:
-        if truth_index in used_truth or pred_index in used_pred:
+    for key in sorted(set(truth_by_key) & set(pred_by_key)):
+        truth_group = truth_by_key[key]
+        pred_group = pred_by_key[key]
+        matched = min(len(truth_group), len(pred_group))
+        if matched <= 0:
             continue
-        used_truth.add(truth_index)
-        used_pred.add(pred_index)
-        paired += 1
-        item_type = str(truth_items[truth_index].get("type") or "unknown")
-        if iou is None:
-            stats["untracked"] += 1
-        else:
-            stats["evaluated"] += 1
-            bucket = by_type.setdefault(item_type, {"evaluated": 0, "located": 0})
-            bucket["evaluated"] += 1
-            if iou >= threshold:
-                stats["located"] += 1
-                bucket["located"] += 1
-        if paired >= matched:
-            break
+
+        truth_boxes = [
+            _unit_box(item.get("box"), truth_space, truth_size[0], truth_size[1])
+            for item in truth_group
+        ]
+        pred_boxes = [
+            _unit_box(item.get("box"), pred_space, pred_size[0], pred_size[1])
+            for item in pred_group
+        ]
+        candidates: list[tuple[float, int, int, float | None]] = []
+        for truth_index, truth_box in enumerate(truth_boxes):
+            for pred_index, pred_box in enumerate(pred_boxes):
+                if truth_box is None or pred_box is None:
+                    candidates.append((-1.0, truth_index, pred_index, None))
+                    continue
+                iou = _iou(truth_box, pred_box)
+                candidates.append((iou, truth_index, pred_index, iou))
+        candidates.sort(key=lambda row: (-row[0], row[1], row[2]))
+
+        used_truth: set[int] = set()
+        used_pred: set[int] = set()
+        paired = 0
+        for _, truth_index, pred_index, iou in candidates:
+            if truth_index in used_truth or pred_index in used_pred:
+                continue
+            used_truth.add(truth_index)
+            used_pred.add(pred_index)
+            paired += 1
+            if iou is None:
+                stats["untracked"] += 1
+            else:
+                stats["evaluated"] += 1
+                bucket = by_type.setdefault(key[0], {"evaluated": 0, "located": 0})
+                bucket["evaluated"] += 1
+                if iou >= threshold:
+                    stats["located"] += 1
+                    bucket["located"] += 1
+            if paired >= matched:
+                break
     return stats, by_type
 
 
@@ -447,7 +459,6 @@ def score(
             sample_localization, sample_by_type = _localize(
                 truth_items,
                 pred_items,
-                matched=item_tp,
                 truth_space=str(sample.get("box_space") or "pixel"),
                 truth_size=(sample.get("image_width"), sample.get("image_height")),
                 pred_space=str(prediction.get("box_space") or "pixel"),
