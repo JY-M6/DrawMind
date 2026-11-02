@@ -183,12 +183,21 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `incomplete_expression` | 公差或分隔符后缺少数值 | needs_review | 对照原文，禁止补猜 |
 | `value_suspected` | 上偏差小于下偏差；名称含工程符号 | needs_review | 标记疑点，不判定设计错误 |
 | `evidence_missing` | 有值但无法绑定 OCR 块 | needs_review | 保持待复核，不呈现为确定结论 |
+| `thread_pitch_suspected` | 螺距非正数；或大于同直径粗牙螺距（仅 GB/T 193 表内 M1—M64） | needs_review | 核对直径/螺距是否误读，不判断螺纹选型 |
+| `thread_class_suspected` | 螺纹公差带等级不在 3—9，或位置代号不在 H/G/F/E、h/g/f/e/d | needs_review | 核对等级数字与字母，不按常用值改写 |
+| `roughness_out_of_range` | Ra 不在 (0,100] µm，或 Rz 不在 (0,1000] µm | needs_review | 核对数值与小数点 |
+| `roughness_not_preferred` | Ra 不在 GB/T 1031 优先数系 | info | 提示可能为设计指定的非优先值，不判错 |
+| `fit_code_invalid` | 配合代号位置代号不在 GB/T 1800.1 基本偏差集合，或等级超出 IT01—IT18 | needs_review | 核对代号，I/L/O/Q/W 在标准中不使用 |
+| `tolerance_zero` | 对称公差为 `±0` | needs_review | 确认漏识别或分隔符误识 |
+| `gdt_unparsed` | 原文含形位公差/基准符号（⌖ ⏥ ⌓ ⌔ ⟂ ∥ ⌭ ◎ ∠） | info | 本项未解析，需人工核对，不计入已校核范围 |
 | `tolerance_unpaired` | 公差块无唯一尺寸候选 | needs_review | 人工确认归属，禁止自动配对 |
 | `tolerance_conflict` | 尺寸已有公差又出现新公差块 | needs_review | 并列候选，人工确认 |
 
 - 严重度取值：`failed`（处理失败）、`needs_review`（需人工复核）、`info`（一般提示）。
 - 只有已实现规则参与判定；“无 issues” 只表示这些规则未发现问题，不代表图纸满足全部标准或设计正确。
 - 普通不带局部公差、也未声明一般公差的尺寸不得批量报错；当前不发此类提示。
+- 螺纹/粗糙度/配合规则的判定表是**常用子集**（`services/standards.py`），只校验标注写法能否成立：
+  不推算标准公差数值、不判断配合性质与粗糙度要求是否合理；表中缺项（如 M64 以上螺纹）一律不触发。
 
 ## 完整度
 
