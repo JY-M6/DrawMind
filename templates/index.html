@@ -54,7 +54,7 @@
         </div>
 
         <label id="drop-zone" class="drop-zone" for="file-input">
-          <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" hidden>
+          <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" multiple hidden>
           <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
           <strong>选择或拖入图纸</strong>
           <span>PNG / JPG / BMP / TIFF / WEBP</span>
@@ -68,6 +68,14 @@
           <img id="preview" alt="图纸预览">
           <div class="preview-meta"><strong id="file-name">未选择文件</strong><span id="file-size"></span></div>
         </div>
+
+        <section id="batch-panel" class="batch-panel" hidden aria-labelledby="batch-title">
+          <div class="batch-head">
+            <strong id="batch-title">批量任务</strong>
+            <span id="batch-summary">0 项</span>
+          </div>
+          <ol id="batch-list" class="batch-list"></ol>
+        </section>
 
         <section class="block">
           <div class="block-head"><h3>示例图纸</h3><span>点击载入</span></div>

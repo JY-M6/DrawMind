@@ -14,6 +14,7 @@
     fieldFilter: "all",
     snapshot: null,
     region: { value: null },
+    batch: { items: [], busy: false },
     library: { page: 1, pageSize: 20, total: 0, items: [] },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
@@ -40,6 +41,9 @@
   const buttonSpinner = submitButton.querySelector(".button-spinner");
   const formMessage = document.getElementById("form-message");
   const clearButton = document.getElementById("clear-button");
+  const batchPanel = document.getElementById("batch-panel");
+  const batchSummary = document.getElementById("batch-summary");
+  const batchList = document.getElementById("batch-list");
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
@@ -195,6 +199,7 @@
       return;
     }
 
+    if (state.batch.items.length) clearBatch();
     state.file = file;
     state.sampleId = sampleId;
     setSampleActive(sampleId);
@@ -206,6 +211,165 @@
     state.previewUrl = URL.createObjectURL(file);
     preview.src = state.previewUrl;
     setMessage("");
+  }
+
+  function clearBatch() {
+    state.batch.items = [];
+    state.batch.busy = false;
+    if (batchList) batchList.replaceChildren();
+    if (batchPanel) batchPanel.hidden = true;
+    if (batchSummary) batchSummary.textContent = "0 项";
+    setLoading(false);
+  }
+
+  function renderBatch() {
+    const items = state.batch.items;
+    if (!batchPanel || !batchList) return;
+    batchPanel.hidden = items.length < 2;
+    batchList.replaceChildren();
+    const counts = items.reduce((acc, item) => {
+      acc.total += 1;
+      acc[item.status] = (acc[item.status] || 0) + 1;
+      return acc;
+    }, { total: 0, queued: 0, processing: 0, success: 0, failed: 0 });
+    if (batchSummary) {
+      batchSummary.textContent = "共 " + counts.total + " 项 · 成功 " + counts.success +
+        " · 失败 " + counts.failed + " · 待处理 " + (counts.queued + counts.processing);
+    }
+    const statusText = { queued: "待处理", processing: "识别中", success: "已完成", failed: "失败" };
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "batch-item";
+      li.dataset.status = item.status;
+      li.dataset.batchId = item.id;
+      const main = document.createElement("span");
+      main.className = "batch-item-main";
+      const name = document.createElement("strong");
+      name.textContent = item.file.name;
+      const meta = document.createElement("small");
+      meta.textContent = humanSize(item.file.size) + (item.error ? " · " + item.error : "");
+      main.append(name, meta);
+      const status = document.createElement("span");
+      status.className = "batch-item-status";
+      status.textContent = statusText[item.status] || item.status;
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "btn batch-item-action";
+      if (item.status === "success") {
+        action.textContent = "打开";
+        action.addEventListener("click", () => openBatchItem(item));
+      } else if (item.status === "failed") {
+        action.textContent = "重试";
+        action.addEventListener("click", () => runBatch());
+      } else {
+        action.hidden = true;
+      }
+      li.append(main, status, action);
+      batchList.appendChild(li);
+    });
+  }
+
+  function showFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    const valid = list.filter((file) => /\.(png|jpe?g|bmp|tiff?|webp)$/i.test(file.name));
+    const invalid = list.length - valid.length;
+    if (!valid.length) {
+      setMessage("仅支持 PNG、JPG、BMP、TIFF、WEBP 图片。");
+      return;
+    }
+    if (valid.length === 1) {
+      showFile(valid[0]);
+      if (invalid) setMessage("已忽略 " + invalid + " 个不支持的文件。");
+      return;
+    }
+    clearBatch();
+    state.file = null;
+    state.sampleId = "";
+    setSampleActive("");
+    resetPreviewUrl();
+    if (previewWrap) previewWrap.classList.add("hidden");
+    state.batch.items = valid.map((file, index) => ({
+      id: "batch-" + Date.now() + "-" + index,
+      file,
+      status: "queued",
+      payload: null,
+      error: "",
+    }));
+    renderBatch();
+    setMessage("已选择 " + valid.length + " 张图纸，将按顺序识别。" +
+      (invalid ? " 已忽略 " + invalid + " 个不支持的文件。" : ""), false);
+    setLoading(false);
+  }
+
+  function openBatchItem(item) {
+    if (!item || item.status !== "success" || !item.payload) return;
+    const snapshot = {
+      id: ++requestSeq,
+      objectUrl: URL.createObjectURL(item.file),
+      sampleId: "",
+      fileName: item.file.name,
+      demoText: demoText ? demoText.value : "",
+    };
+    state.file = item.file;
+    state.sampleId = "";
+    closeReview();
+    clearRegion();
+    renderResult(item.payload, snapshot);
+    setMobilePane("center");
+    setMessage("已打开：" + item.file.name, false);
+  }
+
+  async function recognizeBatchItem(item) {
+    const formData = new FormData();
+    formData.append("file", item.file);
+    const demo = demoText ? demoText.value : "";
+    if (demo) formData.append("demo_text", demo);
+    const response = await fetch("/api/recognize", { method: "POST", body: formData });
+    const payload = await response.json().catch(function () { return {}; });
+    if (!response.ok) throw new Error(payload.error || "识别失败");
+    return payload;
+  }
+
+  async function runBatch() {
+    if (state.batch.busy || state.batch.items.length < 2) return;
+    const targets = state.batch.items.filter((item) => item.status !== "success");
+    if (!targets.length) {
+      setMessage("批量任务已全部完成。", false);
+      return;
+    }
+    state.batch.busy = true;
+    setLoading(true);
+    setMessage("正在按顺序识别 " + targets.length + " 张图纸…", false);
+    startProcessAnimation();
+    let lastSuccess = null;
+    for (const item of targets) {
+      item.status = "processing";
+      item.error = "";
+      renderBatch();
+      try {
+        item.payload = await recognizeBatchItem(item);
+        item.status = "success";
+        lastSuccess = item;
+      } catch (error) {
+        item.status = "failed";
+        item.error = error.message || "识别失败";
+      }
+      renderBatch();
+    }
+    state.batch.busy = false;
+    setLoading(false);
+    const failed = state.batch.items.filter((item) => item.status === "failed").length;
+    if (lastSuccess) {
+      completeProcessAnimation();
+      openBatchItem(lastSuccess);
+      setMessage("批量完成：" + (state.batch.items.length - failed) + " 成功，" + failed + " 失败。",
+        failed === 0);
+    } else {
+      processToken += 1;
+      processStrip.classList.add("hidden");
+      setMessage("批量识别未成功，请查看逐项错误后重试。");
+    }
   }
 
   async function loadSample(sampleId) {
@@ -253,9 +417,19 @@
     if (processNote) processNote.textContent = "识别完成。";
   }
 
+  function defaultSubmitLabel() {
+    if (state.batch.items.length > 1) {
+      const pending = state.batch.items.filter((item) => item.status !== "success").length;
+      return pending ? "开始批量识别（" + pending + "）" : "重新处理失败项";
+    }
+    return "开始智能识别";
+  }
+
   function setLoading(loading) {
     submitButton.disabled = loading;
-    buttonLabel.textContent = loading ? "正在解析图纸..." : "开始智能识别";
+    buttonLabel.textContent = loading
+      ? (state.batch.items.length > 1 ? "批量识别中…" : "正在解析图纸...")
+      : defaultSubmitLabel();
     buttonSpinner.classList.toggle("hidden", !loading);
   }
 
@@ -1319,6 +1493,7 @@
   }
 
   function clearSelection() {
+    clearBatch();
     state.file = null;
     state.sampleId = "";
     fileInput.value = "";
@@ -1528,7 +1703,7 @@
   });
 
   fileInput.addEventListener("change", (event) => {
-    showFile(event.target.files && event.target.files[0]);
+    showFiles(event.target.files);
   });
 
   ["dragenter", "dragover"].forEach((eventName) => {
@@ -1547,7 +1722,7 @@
 
   dropZone.addEventListener("drop", (event) => {
     const files = event.dataTransfer && event.dataTransfer.files;
-    if (files && files.length) showFile(files[0]);
+    if (files && files.length) showFiles(files);
   });
 
   sampleButtons.forEach((button) => {
@@ -1560,6 +1735,10 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (state.batch.items.length > 1) {
+      runBatch();
+      return;
+    }
     if (!state.file) {
       setMessage("请先选择一张图纸。");
       showToast("还没有选择图纸");

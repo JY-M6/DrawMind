@@ -72,6 +72,8 @@ def test_index_renders():
     assert "result-version" in html
     assert "library-button" in html
     assert "library-dialog" in html
+    assert "batch-panel" in html
+    assert 'type="file"' in html and "multiple" in html
 
 
 def test_health():
