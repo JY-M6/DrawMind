@@ -30,7 +30,7 @@
 | `node tests/browser/contract.cjs` | Playwright | 契约消费：`fields[]` 驱动字段清单、`review_status` 标签、按 `source_block_ids` 精确高亮 |
 | `node tests/browser/details.cjs` | Playwright | 产品细节：校核问题、任务/版本身份、字段分组、复核依据、筛选、键盘与窄屏切换 |
 | `node tests/browser/library.cjs` | Playwright | 图纸库查询、材料筛选、分页入口、同版本载入和原图未载入边界 |
-| `node tests/browser/batch.cjs` | Playwright | 多文件队列、顺序处理、逐项失败、重试与打开成功项 |
+| `node tests/browser/batch.cjs` | Playwright | 多文件队列、顺序处理、逐项失败、重试、打开成功项与 CSV 汇总导出 |
 
 也可用 `npm run test:quad` / `test:ui` / `test:regressions`。
 

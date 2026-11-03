@@ -77,7 +77,10 @@
         <section id="batch-panel" class="batch-panel" hidden aria-labelledby="batch-title">
           <div class="batch-head">
             <strong id="batch-title">批量任务</strong>
-            <span id="batch-summary">0 项</span>
+            <div class="batch-head-meta">
+              <span id="batch-summary">0 项</span>
+              <button id="batch-export" class="btn" type="button" disabled>导出汇总</button>
+            </div>
           </div>
           <ol id="batch-list" class="batch-list"></ol>
         </section>

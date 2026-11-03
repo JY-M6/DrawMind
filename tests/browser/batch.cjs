@@ -1,6 +1,7 @@
 /* 批量识别回归：多选、顺序处理、逐项失败与重试。 */
 const { chromium } = require('playwright');
 const path = require('path');
+const fs = require('fs');
 const results = [];
 function check(name, ok, extra) {
   results.push({ name, ok: !!ok });
@@ -58,6 +59,15 @@ function check(name, ok, extra) {
   check('批量失败显示页面级提示', !alert.hidden && alert.text.includes('1 成功，1 失败'), JSON.stringify(alert));
   await page.click('#page-alert-close');
   check('页面级提示可关闭', await page.evaluate(() => document.getElementById('page-alert').hidden));
+
+  const downloadWait = page.waitForEvent('download');
+  await page.click('#batch-export');
+  const download = await downloadWait;
+  const csvPath = await download.path();
+  const csv = fs.readFileSync(csvPath, 'utf8');
+  check('批量汇总可导出为 Excel 可读 CSV',
+    csv.includes('任务编号') && csv.includes('mechanical_shaft.png') && csv.includes('模拟单张失败'),
+    csv.split('\n').slice(0, 3).join(' | '));
 
   await page.locator('.batch-item[data-status="failed"] .batch-item-action').click();
   await page.waitForFunction(() => document.getElementById('batch-summary').textContent.includes('成功 2') &&

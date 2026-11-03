@@ -45,6 +45,7 @@
   const batchPanel = document.getElementById("batch-panel");
   const batchSummary = document.getElementById("batch-summary");
   const batchList = document.getElementById("batch-list");
+  const batchExport = document.getElementById("batch-export");
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
@@ -239,6 +240,7 @@
     if (batchList) batchList.replaceChildren();
     if (batchPanel) batchPanel.hidden = true;
     if (batchSummary) batchSummary.textContent = "0 项";
+    if (batchExport) batchExport.disabled = true;
     setLoading(false);
   }
 
@@ -256,6 +258,7 @@
       batchSummary.textContent = "共 " + counts.total + " 项 · 成功 " + counts.success +
         " · 失败 " + counts.failed + " · 待处理 " + (counts.queued + counts.processing);
     }
+    if (batchExport) batchExport.disabled = counts.success === 0;
     const statusText = { queued: "待处理", processing: "识别中", success: "已完成", failed: "失败" };
     items.forEach((item) => {
       const li = document.createElement("li");
@@ -287,6 +290,61 @@
       li.append(main, status, action);
       batchList.appendChild(li);
     });
+  }
+
+  function batchFieldValue(payload, type) {
+    if (!payload) return "";
+    const fields = Array.isArray(payload.fields)
+      ? payload.fields
+      : (payload.result && Array.isArray(payload.result.fields) ? payload.result.fields : []);
+    const field = fields.find((item) => item.type === type && item.value !== null && item.value !== undefined);
+    return field ? String(field.value) : "";
+  }
+
+  function csvCell(value) {
+    const text = value === null || value === undefined ? "" : String(value);
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  function exportBatchSummary() {
+    const items = state.batch.items.filter((item) => item.status === "success");
+    if (!items.length) return;
+    const rows = [[
+      "序号", "文件名", "处理状态", "任务编号", "结果版本", "图号", "名称", "材料", "完整度", "问题数", "错误原因",
+    ]];
+    state.batch.items.forEach((item, index) => {
+      const payload = item.payload || {};
+      const task = payload.task || {};
+      const completeness = payload.completeness || (payload.result && payload.result.completeness) || {};
+      const issues = Array.isArray(payload.issues)
+        ? payload.issues
+        : (payload.result && Array.isArray(payload.result.issues) ? payload.result.issues : []);
+      rows.push([
+        String(index + 1),
+        item.file.name,
+        item.status === "success" ? "已完成" : (item.status === "failed" ? "失败" : "待处理"),
+        payload.job_id || task.task_id || "",
+        payload.result_version || task.result_version || "",
+        batchFieldValue(payload, "drawing_number"),
+        batchFieldValue(payload, "title"),
+        batchFieldValue(payload, "material"),
+        (completeness.numerator === undefined ? "" : completeness.numerator) + "/" +
+          (completeness.denominator === undefined ? "" : completeness.denominator),
+        String(issues.length),
+        item.error || "",
+      ]);
+    });
+    const csv = "\ufeff" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    link.href = url;
+    link.download = "DrawMind_批量汇总_" + stamp + ".csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function showFiles(files) {
@@ -2024,6 +2082,7 @@
     if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
   });
   if (pageAlertClose) pageAlertClose.addEventListener("click", hidePageAlert);
+  if (batchExport) batchExport.addEventListener("click", exportBatchSummary);
   if (libraryButton) libraryButton.addEventListener("click", openLibrary);
   if (libraryClose) libraryClose.addEventListener("click", closeLibrary);
   if (libraryDialog) libraryDialog.addEventListener("click", (event) => {

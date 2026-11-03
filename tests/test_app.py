@@ -73,6 +73,7 @@ def test_index_renders():
     assert "library-button" in html
     assert "library-dialog" in html
     assert "batch-panel" in html
+    assert "batch-export" in html
     assert "page-alert" in html
     assert "field-search" in html
     assert 'type="file"' in html and "multiple" in html
