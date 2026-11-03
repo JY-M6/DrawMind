@@ -35,6 +35,11 @@
     <button type="button" class="mobile-pane-button" data-pane-target="right" aria-pressed="false">检查器</button>
   </nav>
 
+  <div id="page-alert" class="page-alert" role="alert" hidden>
+    <span id="page-alert-text"></span>
+    <button id="page-alert-close" class="page-alert-close" type="button" title="关闭提示">×</button>
+  </div>
+
   <div class="layout">
 
     <!-- 左：任务 -->
@@ -233,6 +238,10 @@
           <span class="inspector-count" id="field-count">0</span>
         </div>
         <div class="field-tools">
+          <label class="field-search">
+            <span class="sr-only">搜索字段</span>
+            <input id="field-search" type="search" placeholder="搜索字段或值" autocomplete="off">
+          </label>
           <div id="review-progress" class="review-progress">已复核 0/0 · 待复核 0</div>
           <div class="field-filters" role="group" aria-label="字段状态筛选">
             <button type="button" class="field-filter active" data-field-filter="all" aria-pressed="true">全部 <span id="filter-all-count">0</span></button>

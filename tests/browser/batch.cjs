@@ -51,6 +51,13 @@ function check(name, ok, extra) {
     JSON.stringify(firstRun));
   check('首次批量完成后打开成功项', firstRun.result.length > 0, firstRun.result);
   check('失败项提供重试入口', firstRun.retry >= 1, firstRun.retry);
+  const alert = await page.evaluate(() => ({
+    hidden: document.getElementById('page-alert').hidden,
+    text: document.getElementById('page-alert-text').textContent,
+  }));
+  check('批量失败显示页面级提示', !alert.hidden && alert.text.includes('1 成功，1 失败'), JSON.stringify(alert));
+  await page.click('#page-alert-close');
+  check('页面级提示可关闭', await page.evaluate(() => document.getElementById('page-alert').hidden));
 
   await page.locator('.batch-item[data-status="failed"] .batch-item-action').click();
   await page.waitForFunction(() => document.getElementById('batch-summary').textContent.includes('成功 2') &&

@@ -83,6 +83,14 @@ async function openFieldByName(page, label) {
   check('待复核筛选生效', filtered.rows === 2 && filtered.count === '2/18' && filtered.pressed === 'true',
     JSON.stringify(filtered));
   await page.click('[data-field-filter="all"]');
+  await page.fill('#field-search', '材料');
+  await page.waitForTimeout(100);
+  const searched = await page.evaluate(() => ({
+    rows: document.querySelectorAll('#field-list .field-row').length,
+    count: document.getElementById('field-count').textContent,
+  }));
+  check('字段搜索生效', searched.rows === 1 && searched.count === '1/18', JSON.stringify(searched));
+  await page.fill('#field-search', '');
 
   await openFieldByName(page, '材料');
   const context = await page.evaluate(() => ({

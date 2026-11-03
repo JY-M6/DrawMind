@@ -12,6 +12,7 @@
     document: null,
     review: { field: null, baseline: "" },
     fieldFilter: "all",
+    fieldQuery: "",
     snapshot: null,
     region: { value: null },
     batch: { items: [], busy: false },
@@ -73,6 +74,7 @@
   const fieldList = document.getElementById("field-list");
   const fieldCount = document.getElementById("field-count");
   const fieldFilters = Array.from(document.querySelectorAll("[data-field-filter]"));
+  const fieldSearch = document.getElementById("field-search");
   const reviewProgress = document.getElementById("review-progress");
   const evidenceCount = document.getElementById("evidence-count");
   const resultStatus = document.getElementById("result-status");
@@ -113,6 +115,9 @@
   const copyButton = document.getElementById("copy-button");
   const exportButton = document.getElementById("export-button");
   const toast = document.getElementById("toast");
+  const pageAlert = document.getElementById("page-alert");
+  const pageAlertText = document.getElementById("page-alert-text");
+  const pageAlertClose = document.getElementById("page-alert-close");
   const resultTabs = Array.from(document.querySelectorAll(".result-tabs [role=tab]"));
   const mobilePaneButtons = Array.from(document.querySelectorAll("[data-pane-target]"));
   const panes = Array.from(document.querySelectorAll(".layout > .pane"));
@@ -165,9 +170,24 @@
     toastTimer = window.setTimeout(() => toast.classList.remove("show"), 2200);
   }
 
+  function showPageAlert(message, kind = "error") {
+    if (!pageAlert || !pageAlertText || !message) return;
+    pageAlertText.textContent = message;
+    pageAlert.className = "page-alert is-" + kind;
+    pageAlert.hidden = false;
+  }
+
+  function hidePageAlert() {
+    if (!pageAlert) return;
+    pageAlert.hidden = true;
+  }
+
   function setMessage(message, isError = true) {
     formMessage.textContent = message || "";
     formMessage.style.color = isError ? "#d75868" : "#20a46b";
+    if (!message) hidePageAlert();
+    else if (isError) showPageAlert(message, "error");
+    else hidePageAlert();
   }
 
   function humanSize(bytes) {
@@ -364,7 +384,7 @@
       completeProcessAnimation();
       openBatchItem(lastSuccess);
       setMessage("批量完成：" + (state.batch.items.length - failed) + " 成功，" + failed + " 失败。",
-        failed === 0);
+        failed > 0);
     } else {
       processToken += 1;
       processStrip.classList.add("hidden");
@@ -543,9 +563,14 @@
       button.setAttribute("aria-pressed", String(active));
     });
 
-    const visible = state.fieldFilter === "all"
-      ? fields
-      : fields.filter((field) => (field.review_status || "unreviewed") === state.fieldFilter);
+    const query = String(state.fieldQuery || "").trim().toLowerCase();
+    const visible = fields.filter((field) => {
+      if (state.fieldFilter !== "all" && (field.review_status || "unreviewed") !== state.fieldFilter) return false;
+      if (!query) return true;
+      return [labelOf(field), field.value, field.raw_text, field.field_id, field.type]
+        .filter((value) => value !== null && value !== undefined)
+        .some((value) => String(value).toLowerCase().includes(query));
+    });
     if (fieldCount) {
       fieldCount.textContent = visible.length === fields.length
         ? String(fields.length)
@@ -554,7 +579,7 @@
     if (!visible.length) {
       const empty = document.createElement("p");
       empty.className = "field-empty";
-      empty.textContent = "当前筛选下没有字段。";
+      empty.textContent = "当前筛选或搜索下没有字段。";
       fieldList.appendChild(empty);
       return;
     }
@@ -1022,6 +1047,8 @@
     if (!reviewMessage) return;
     reviewMessage.textContent = text || "";
     reviewMessage.className = "review-message" + (kind ? " is-" + kind : "");
+    if (kind === "error") showPageAlert(text, "error");
+    else if (kind === "ok") hidePageAlert();
   }
 
   function missingTargetMessage(data, action) {
@@ -1188,6 +1215,8 @@
     if (!regionMessage) return;
     regionMessage.textContent = text || "";
     regionMessage.className = "region-message" + (kind ? " is-" + kind : "");
+    if (kind === "error") showPageAlert(text, "error");
+    else if (kind === "ok") hidePageAlert();
   }
 
   function clearRegion() {
@@ -1437,6 +1466,8 @@
     state.document = doc;
     state.snapshot = snapshot;
     state.fieldFilter = "all";
+    state.fieldQuery = "";
+    if (typeof fieldSearch !== "undefined" && fieldSearch) fieldSearch.value = "";
     if (typeof documentSeq === "number") documentSeq += 1;
     const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
     const provider = String(doc.task.provider || "");
@@ -1697,6 +1728,10 @@
     if (event.key !== "Escape") return;
     if (libraryDialog && !libraryDialog.hidden) {
       closeLibrary();
+      return;
+    }
+    if (pageAlert && !pageAlert.hidden) {
+      hidePageAlert();
       return;
     }
     selectEvidence(-1);
@@ -1980,10 +2015,15 @@
     state.fieldFilter = button.dataset.fieldFilter || "all";
     if (state.document) renderFieldList(state.document.fields);
   }));
+  if (fieldSearch) fieldSearch.addEventListener("input", () => {
+    state.fieldQuery = fieldSearch.value || "";
+    if (state.document) renderFieldList(state.document.fields);
+  });
   if (reviewValue) reviewValue.addEventListener("input", () => {
     updateReviewDirtyState();
     if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
   });
+  if (pageAlertClose) pageAlertClose.addEventListener("click", hidePageAlert);
   if (libraryButton) libraryButton.addEventListener("click", openLibrary);
   if (libraryClose) libraryClose.addEventListener("click", closeLibrary);
   if (libraryDialog) libraryDialog.addEventListener("click", (event) => {

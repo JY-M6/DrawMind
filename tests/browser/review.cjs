@@ -265,10 +265,14 @@ async function waitForMessage(page, text) {
     msg: document.getElementById('review-message').textContent,
     status: document.querySelectorAll('#field-list .field-row-status')[0].textContent,
     reloadHidden: document.getElementById('review-reload').hidden,
+    alertHidden: document.getElementById('page-alert').hidden,
+    alertText: document.getElementById('page-alert-text').textContent,
   }));
   check('409 时提示已被其他会话修订', conflict.msg.indexOf('已被其他会话修订') >= 0, conflict.msg);
   check('冲突时不覆盖本地状态', conflict.status === '不适用', conflict.status);
   check('冲突时提供重新加载入口', conflict.reloadHidden === false, String(conflict.reloadHidden));
+  check('冲突时显示页面级提示', conflict.alertHidden === false && conflict.alertText.includes('已被其他会话修订'),
+    conflict.alertText);
 
   server.t1.version = 7;
   server.t1.fields[0].value = '加载后值';
