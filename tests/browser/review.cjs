@@ -296,44 +296,64 @@ async function waitForMessage(page, text) {
   const taskMissing = await page.evaluate(() => document.getElementById('review-message').textContent);
   check('任务不存在时提示重新识别', taskMissing.indexOf('重新识别图纸') >= 0, taskMissing);
 
-  // 同任务连续保存：先发出的旧响应不得覆盖后发出的结果
+  // 保存请求在途时必须锁定动作，重复点击不能产生第二个 PATCH。
   const firstSave = deferred();
   pendingSave = { promise: firstSave.promise, snapshot: changedSnapshot('t1', 8, 'F01', '旧响应') };
+  const patchesBeforeSave = captured.length;
   await page.click('#review-confirm');
-  await page.waitForTimeout(120);
-  await page.fill('#review-value', '新响应');
-  await page.click('#review-save');
-  await waitForMessage(page, '修订已保存（版本 8）');
-  firstSave.resolve();
+  await waitForMessage(page, '正在保存');
+  const busy = await page.evaluate(() => ({
+    input: document.getElementById('review-value').disabled,
+    confirm: document.getElementById('review-confirm').disabled,
+    save: document.getElementById('review-save').disabled,
+    na: document.getElementById('review-na').disabled,
+    saveText: document.getElementById('review-save').textContent,
+  }));
+  check('保存中锁定输入与动作', busy.input && busy.confirm && busy.save && busy.na && busy.saveText.includes('保存中'),
+    JSON.stringify(busy));
+  await page.evaluate(() => {
+    document.getElementById('review-confirm').click();
+    document.getElementById('review-save').click();
+  });
   await page.waitForTimeout(180);
-  const consecutive = await page.evaluate(() => ({
+  check('保存中重复点击不产生第二个 PATCH', captured.length === patchesBeforeSave + 1,
+    captured.length + ' / ' + (patchesBeforeSave + 1));
+  firstSave.resolve();
+  await waitForMessage(page, '修订已保存（版本 8）');
+  const afterBusy = await page.evaluate(() => ({
     value: document.getElementById('review-value').value,
     listValue: document.querySelectorAll('#field-list .field-row-value')[0].textContent,
-    msg: document.getElementById('review-message').textContent,
+    disabled: document.getElementById('review-save').disabled,
   }));
-  check('连续保存使用最新请求的回写', consecutive.value === '新响应' && consecutive.listValue === '新响应',
-    consecutive.value + ' / ' + consecutive.listValue);
-  check('连续保存旧响应不覆盖新提示', consecutive.msg.indexOf('修订已保存（版本 8）') >= 0, consecutive.msg);
+  check('在途保存完成后释放锁并应用快照',
+    afterBusy.value === '旧响应' && afterBusy.listValue === '旧响应' && afterBusy.disabled === false,
+    JSON.stringify(afterBusy));
 
-  // 保存中切字段：旧字段响应不得重开旧字段
+  // 有未保存修改时切字段必须被拦住，不能静默丢输入。
   const switchSave = deferred();
   pendingSave = { promise: switchSave.promise, snapshot: changedSnapshot('t1', 9, 'F01', '切字段旧响应') };
   await page.fill('#review-value', '切字段旧响应');
   await page.click('#review-save');
   await page.waitForTimeout(120);
   await openField(page, 1);
-  const secondFieldBefore = await page.evaluate(() => document.getElementById('review-value').value);
+  const dirtySwitch = await page.evaluate(() => ({
+    value: document.getElementById('review-value').value,
+    msg: document.getElementById('review-message').textContent,
+    dirty: !document.getElementById('review-dirty').hidden,
+  }));
+  check('保存中切字段被拦住并保留当前输入',
+    dirtySwitch.value === '切字段旧响应' && dirtySwitch.msg.includes('尚未保存') && dirtySwitch.dirty,
+    JSON.stringify(dirtySwitch));
   switchSave.resolve();
-  await page.waitForTimeout(180);
+  await waitForMessage(page, '修订已保存（版本 9）');
   const switched = await page.evaluate(() => ({
     value: document.getElementById('review-value').value,
     firstValue: document.querySelectorAll('#field-list .field-row-value')[0].textContent,
     msg: document.getElementById('review-message').textContent,
   }));
-  check('保存中切字段后仍停在新字段', switched.value === secondFieldBefore && secondFieldBefore === '45钢',
-    switched.value + ' / expected ' + secondFieldBefore);
-  check('切字段后的旧响应不修改原字段', switched.firstValue === '新响应', switched.firstValue);
-  check('切字段后的旧响应不写成功提示', switched.msg.indexOf('已保存') < 0, switched.msg);
+  check('保存完成后修改仍落在原字段', switched.value === '切字段旧响应' && switched.firstValue === '切字段旧响应',
+    switched.value + ' / ' + switched.firstValue);
+  check('字段切换尝试不产生额外成功提示', switched.msg.indexOf('修订已保存（版本 9）') >= 0, switched.msg);
 
   // 跨任务延迟响应：A 的保存回写不得污染 B
   await openField(page, 0);
