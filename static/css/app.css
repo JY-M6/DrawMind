@@ -23,7 +23,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html, body { height: 100%; overflow: hidden; }
 body {
   margin: 0;
   background: var(--bg);
@@ -417,6 +417,25 @@ td { color: var(--ink-2); }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: #f7fafc; }
 tbody tr.is-clickable { cursor: pointer; }
+tbody tr.is-clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+tbody tr.is-clickable:focus-visible td { background: var(--accent-soft); }
+.status-cell { white-space: nowrap; }
+.status-cell::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 1px;
+  background: var(--line-2);
+  vertical-align: 1px;
+}
+.status-cell[data-status="needs_review"] { color: var(--warn); }
+.status-cell[data-status="needs_review"]::before { background: var(--warn); }
+.status-cell[data-status="confirmed"] { color: var(--ok); }
+.status-cell[data-status="confirmed"]::before { background: var(--ok); }
+.status-cell[data-status="not_applicable"] { color: var(--ink-3); }
+.status-cell[data-status="not_applicable"]::before { background: var(--ink-3); }
 .tab-panel pre {
   max-height: 180px;
   margin: 0;
@@ -667,7 +686,34 @@ tbody tr.is-clickable { cursor: pointer; }
   border-bottom: 1px solid var(--line);
   background: var(--surface-2);
 }
-.review-progress { color: var(--ink-3); font-family: var(--mono); font-size: 10px; }
+.field-summary { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.review-progress { min-width: 0; margin-right: auto; color: var(--ink-3); font-family: var(--mono); font-size: 10px; white-space: nowrap; }
+.field-quality { display: flex; align-items: center; gap: 4px; }
+.field-quality-item {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+  background: #fff;
+  font-size: 9.5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.field-quality-item b { margin-left: 1px; font-family: var(--mono); font-weight: 600; }
+.field-quality-item.is-missing b { color: var(--danger); }
+.field-quality-item.is-warning b { color: var(--warn); }
+.field-next {
+  flex: none;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid #afc7df;
+  border-radius: 2px;
+  color: var(--accent);
+  background: #fff;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+.field-next:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.field-next:disabled { color: var(--ink-3); border-color: var(--line); cursor: default; }
 .field-filters { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; }
 .field-filter {
   height: 26px;
@@ -714,6 +760,16 @@ tbody tr.is-clickable { cursor: pointer; }
   vertical-align: 1px;
 }
 .field-empty { margin: 8px; color: var(--ink-3); font-size: 11px; text-align: center; }
+.review-heading { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.review-field-target {
+  overflow: hidden;
+  max-width: 132px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .review-dirty { color: var(--warn); font-size: 10px; }
 .review-state { margin-left: auto; }
 .review-context {
@@ -802,6 +858,7 @@ tbody tr.is-clickable { cursor: pointer; }
 }
 .field-row.is-active { border-color: #9fbcd8; background: var(--accent-soft); }
 .field-row.is-active .field-row-name { color: var(--accent); }
+.field-row[aria-current="true"] { box-shadow: inset 2px 0 0 var(--accent); }
 /* ------------------------------------------------------------ 图纸库 */
 .appbar-button {
   height: 26px;
@@ -1014,3 +1071,26 @@ tbody tr.is-clickable { cursor: pointer; }
 }
 .batch-head-meta { display: flex; align-items: center; gap: 6px; }
 .batch-head .btn { min-height: 24px; padding: 0 6px; font-size: 10px; }
+
+/* ------------------------------------------------------------ 键鼠与低动态偏好 */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (max-width: 600px) {
+  .field-summary { flex-wrap: wrap; }
+  .review-progress { flex-basis: 100%; }
+  .field-next { min-height: 30px; }
+  .review-field-target { max-width: 180px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

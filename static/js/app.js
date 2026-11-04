@@ -82,9 +82,14 @@
   const fieldFilters = Array.from(document.querySelectorAll("[data-field-filter]"));
   const fieldSearch = document.getElementById("field-search");
   const reviewProgress = document.getElementById("review-progress");
+  const fieldMissingCount = document.getElementById("field-missing-count");
+  const fieldWarningCount = document.getElementById("field-warning-count");
+  const fieldNext = document.getElementById("field-next");
   const evidenceCount = document.getElementById("evidence-count");
   const resultStatus = document.getElementById("result-status");
   const reviewBlock = document.getElementById("review-block");
+  const reviewFieldTarget = document.getElementById("review-field-target");
+  const reviewFieldId = document.getElementById("review-field-id");
   const reviewState = document.getElementById("review-state");
   const reviewDirty = document.getElementById("review-dirty");
   const reviewValue = document.getElementById("review-value");
@@ -634,6 +639,17 @@
     if (reviewProgress) {
       reviewProgress.textContent = "已复核 " + reviewed + "/" + fields.length + " · 待处理 " + pending;
     }
+    if (fieldMissingCount) {
+      fieldMissingCount.textContent = String(fields.filter((field) => emptyValue(field.value)).length);
+    }
+    if (fieldWarningCount) {
+      fieldWarningCount.textContent = String(fields.filter((field) => suspiciousFieldReason(field)).length);
+    }
+    if (fieldNext) {
+      fieldNext.disabled = pending === 0;
+      fieldNext.textContent = pending ? "下一项待办 " + pending : "复核完成";
+      fieldNext.title = pending ? "定位下一项尚未复核的字段" : "当前字段已全部复核";
+    }
     const setCount = (id, value) => {
       const node = document.getElementById(id);
       if (node) node.textContent = String(value);
@@ -714,6 +730,7 @@
     item.type = "button";
     item.className = "field-row" + (empty ? " is-empty" : "");
     item.dataset.fieldId = field.field_id;
+    item.title = "字段编号 " + field.field_id;
 
     const dot = document.createElement("span");
     dot.className = "field-row-dot";
@@ -743,6 +760,8 @@
     status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
 
     item.append(dot, name, value, status);
+    item.setAttribute("aria-label", (labelOf(field) || field.field_id) + "，" +
+      (empty ? "未识别" : String(field.value)) + "，" + status.textContent + "，字段编号 " + field.field_id);
     item.addEventListener("click", () => selectReviewField(field));
     return item;
   }
@@ -754,14 +773,29 @@
       const name = document.createElement("td");
       const value = document.createElement("td");
       const status = document.createElement("td");
+      const empty = emptyValue(field.value);
       name.textContent = labelOf(field) || field.field_id;
-      value.className = "value-cell";
-      value.textContent = emptyValue(field.value) ? "未识别" : String(field.value);
+      name.title = "字段编号 " + field.field_id;
+      value.className = "value-cell" + (empty ? " is-empty" : "");
+      value.textContent = empty ? "未识别" : String(field.value);
       status.className = "status-cell";
+      status.dataset.status = field.review_status || "unreviewed";
       status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
       tr.append(name, value, status);
       tr.classList.add("is-clickable");
-      tr.addEventListener("click", () => linkFieldEvidence(field));
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-label", "复核字段 " + (labelOf(field) || field.field_id) +
+        "，当前值 " + (empty ? "未识别" : String(field.value)) + "，" + status.textContent);
+      const openField = () => {
+        selectReviewField(field);
+        activateResultTab("structured");
+      };
+      tr.addEventListener("click", openField);
+      tr.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        openField();
+      });
       resultTableBody.appendChild(tr);
     });
   }
@@ -1160,6 +1194,10 @@
 
   function updateReviewContext(field) {
     if (!field) return;
+    if (reviewFieldId) {
+      reviewFieldId.textContent = field.field_id || "—";
+      reviewFieldId.title = field.field_id || "";
+    }
     if (reviewOriginal) reviewOriginal.textContent = displayValue(originalValueOf(field));
     if (reviewRaw) reviewRaw.textContent = displayValue(field.raw_text);
     if (reviewOrigin) reviewOrigin.textContent = ORIGIN_TEXT[field.value_origin] || field.value_origin || "未知来源";
@@ -1209,11 +1247,46 @@
     }
     linkFieldEvidence(field);
     openReview(field);
+    if (reviewValue) reviewValue.focus();
+  }
+
+  function goToNextPendingField() {
+    const fields = (state.document && state.document.fields) || [];
+    if (!fields.length) return;
+    if (state.review.field && isReviewDirty()) {
+      setReviewMessage("当前修改尚未保存，请先保存或取消。", "error");
+      if (reviewValue) reviewValue.focus();
+      return;
+    }
+    const pending = fields.filter((field) =>
+      field.review_status !== "confirmed" && field.review_status !== "not_applicable");
+    if (!pending.length) {
+      setReviewMessage("当前字段已全部复核。", "ok");
+      return;
+    }
+    const currentId = state.review.field ? state.review.field.field_id : "";
+    const currentIndex = pending.findIndex((field) => field.field_id === currentId);
+    const target = pending[(currentIndex + 1) % pending.length];
+    state.fieldFilter = "all";
+    state.fieldQuery = "";
+    if (fieldSearch) fieldSearch.value = "";
+    renderFieldList(fields);
+    selectReviewField(target);
+    const row = Array.from(document.querySelectorAll("#field-list .field-row"))
+      .find((item) => item.dataset.fieldId === target.field_id);
+    if (row) row.scrollIntoView({ block: "nearest" });
   }
 
   function markActiveField(fieldId) {
     document.querySelectorAll("#field-list .field-row").forEach((row) => {
-      row.classList.toggle("is-active", row.dataset.fieldId === fieldId);
+      const active = row.dataset.fieldId === fieldId;
+      row.classList.toggle("is-active", active);
+      if (active) {
+        row.setAttribute("aria-current", "true");
+        row.scrollIntoView({ block: "nearest" });
+      } else {
+        row.removeAttribute("aria-current");
+      }
     });
   }
 
@@ -1224,6 +1297,10 @@
     reviewBlock.hidden = false;
     markActiveField(field.field_id);
     if (reviewReload) reviewReload.hidden = true;
+    if (reviewFieldTarget) {
+      reviewFieldTarget.textContent = labelOf(field) || field.field_id || "未命名字段";
+      reviewFieldTarget.title = reviewFieldTarget.textContent;
+    }
     reviewValue.value = state.review.baseline;
     setReviewBusy(false);
     reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
@@ -1239,6 +1316,14 @@
     setReviewBusy(false);
     if (reviewDirty) reviewDirty.hidden = true;
     markActiveField("");
+    if (reviewFieldTarget) {
+      reviewFieldTarget.textContent = "未选择字段";
+      reviewFieldTarget.title = "";
+    }
+    if (reviewFieldId) {
+      reviewFieldId.textContent = "—";
+      reviewFieldId.title = "";
+    }
     if (reviewBlock) reviewBlock.hidden = true;
     setReviewMessage("");
   }
@@ -2157,6 +2242,7 @@
     updateReviewDirtyState();
     if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
   });
+  if (fieldNext) fieldNext.addEventListener("click", goToNextPendingField);
   if (pageAlertClose) pageAlertClose.addEventListener("click", hidePageAlert);
   if (batchExport) batchExport.addEventListener("click", exportBatchSummary);
   if (batchClear) batchClear.addEventListener("click", () => {

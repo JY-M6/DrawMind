@@ -78,6 +78,14 @@ async function openFieldByName(page, label) {
     groups.headings.includes('尺寸与几何') && groups.headings.includes('说明与数量'), groups.headings.join(' / '));
   check('疑似尺寸异常被标成疑点而非隐藏', groups.warnings >= 3 && groups.rows === 18,
     groups.warnings + ' warnings / ' + groups.rows + ' rows');
+  const quality = await page.evaluate(() => ({
+    missing: document.getElementById('field-missing-count').textContent,
+    warnings: document.getElementById('field-warning-count').textContent,
+    next: document.getElementById('field-next').textContent.trim(),
+    nextDisabled: document.getElementById('field-next').disabled,
+  }));
+  check('字段质量摘要与下一项入口可见', quality.missing === '2' && quality.warnings === '5' &&
+    !quality.nextDisabled && quality.next.includes('18'), JSON.stringify(quality));
 
   const progress = await page.evaluate(() => document.getElementById('review-progress').textContent);
   check('复核进度可见', progress.includes('已复核 0/18') && progress.includes('待处理 18'), progress);
@@ -99,6 +107,15 @@ async function openFieldByName(page, label) {
   check('字段搜索生效', searched.rows === 1 && searched.count === '1/18', JSON.stringify(searched));
   await page.fill('#field-search', '');
 
+  await page.locator('#result-table-body tr').first().focus();
+  await page.keyboard.press('Enter');
+  const keyboardRow = await page.evaluate(() => ({
+    target: document.getElementById('review-field-target').textContent,
+    focused: document.activeElement.id,
+  }));
+  check('结构化表可键盘打开复核', keyboardRow.target === '零件号' && keyboardRow.focused === 'review-value',
+    JSON.stringify(keyboardRow));
+
   await openFieldByName(page, '材料');
   const context = await page.evaluate(() => ({
     original: document.getElementById('review-original').textContent,
@@ -108,6 +125,24 @@ async function openFieldByName(page, label) {
   }));
   check('复核区显示 OCR 原值、原文与来源', context.original === '45钢' && context.raw.includes('45钢') &&
     context.origin.includes('OCR') && context.source.length > 0, JSON.stringify(context));
+  const reviewTarget = await page.evaluate(() => ({
+    label: document.getElementById('review-field-target').textContent,
+    id: document.getElementById('review-field-id').textContent,
+    activeId: document.querySelector('.field-row[aria-current="true"]')?.dataset.fieldId,
+  }));
+  check('复核面板标明当前字段与字段编号', reviewTarget.label === '材料' &&
+    reviewTarget.id === reviewTarget.activeId, JSON.stringify(reviewTarget));
+
+  await page.click('#field-next');
+  const nextField = await page.evaluate(() => ({
+    label: document.getElementById('review-field-target').textContent,
+    id: document.getElementById('review-field-id').textContent,
+    status: document.getElementById('review-state').textContent,
+  }));
+  check('下一项待办跳到未复核字段', nextField.label !== '材料' &&
+    (nextField.status === '未复核' || nextField.status === '待复核') && nextField.id.length > 0,
+    JSON.stringify(nextField));
+  await openFieldByName(page, '材料');
 
   await page.fill('#review-value', '未保存修改');
   await page.evaluate(() => {

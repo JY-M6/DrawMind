@@ -246,7 +246,14 @@
             <span class="sr-only">搜索字段</span>
             <input id="field-search" type="search" placeholder="搜索字段或值" autocomplete="off">
           </label>
-          <div id="review-progress" class="review-progress">已复核 0/0 · 待复核 0</div>
+          <div class="field-summary">
+            <div id="review-progress" class="review-progress">已复核 0/0 · 待处理 0</div>
+            <div class="field-quality" aria-label="字段质量摘要">
+              <span class="field-quality-item is-missing">缺失 <b id="field-missing-count">0</b></span>
+              <span class="field-quality-item is-warning">疑点 <b id="field-warning-count">0</b></span>
+            </div>
+            <button id="field-next" class="field-next" type="button" disabled>下一项待办</button>
+          </div>
           <div class="field-filters" role="group" aria-label="字段状态筛选">
             <button type="button" class="field-filter active" data-field-filter="all" aria-pressed="true">全部 <span id="filter-all-count">0</span></button>
             <button type="button" class="field-filter" data-field-filter="needs_review" aria-pressed="false">待复核 <span id="filter-needs-count">0</span></button>
@@ -260,12 +267,16 @@
 
       <section class="inspector-block review-block" id="review-block" hidden>
         <div class="inspector-head">
-          <h3>复核</h3>
+          <div class="review-heading">
+            <h3>字段复核</h3>
+            <span id="review-field-target" class="review-field-target">未选择字段</span>
+          </div>
           <span class="review-dirty" id="review-dirty" hidden>未保存</span>
-          <span class="review-state" id="review-state" data-status="unreviewed">未选择字段</span>
+          <span class="review-state" id="review-state" data-status="unreviewed">待选择</span>
         </div>
         <div class="review-body">
           <div class="review-context" aria-label="复核依据">
+            <div><span>字段编号</span><strong id="review-field-id">—</strong></div>
             <div><span>OCR 原值</span><strong id="review-original">—</strong></div>
             <div><span>识别原文</span><strong id="review-raw">—</strong></div>
             <div><span>当前来源</span><strong id="review-origin">—</strong></div>
