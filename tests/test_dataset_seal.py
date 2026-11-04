@@ -225,49 +225,6 @@ def test_duplicate_single_value_field_is_rejected(tmp_path):
 
 # ---------- 分组：按 group 切分，同组不跨 split ----------
 
-def _entries(count, group_size=3):
-    return [
-        {"sample_id": f"s{index}", "group": f"g{index // group_size}", "split": "dev"}
-        for index in range(count)
-    ]
-
-
-def test_assign_splits_keeps_groups_whole():
-    assigned, stats = assign_splits(_entries(12), (2, 1, 1))
-
-    by_group: dict[str, set[str]] = {}
-    for entry in assigned:
-        by_group.setdefault(entry["group"], set()).add(entry["split"])
-    assert all(len(splits) == 1 for splits in by_group.values())
-    assert stats["counts"] == {"dev": 6, "validation": 3, "test": 3}
-    assert stats["empty_splits"] == []
-
-
-def test_assign_splits_is_deterministic():
-    first, _ = assign_splits(_entries(12), (2, 1, 1), seed="drawmind")
-    second, _ = assign_splits(_entries(12), (2, 1, 1), seed="drawmind")
-
-    assert [entry["split"] for entry in first] == [entry["split"] for entry in second]
-
-
-def test_assign_splits_reports_empty_splits():
-    _, stats = assign_splits(_entries(6), (45, 15, 30))
-
-    assert stats["empty_splits"]  # 数据太少时明确报告，而不是假装分成三份
-
-
-def test_assign_splits_requires_group():
-    with pytest.raises(SealError) as error:
-        assign_splits([{"sample_id": "s1", "split": "dev"}], (1, 1, 1))
-
-    assert "缺少 group" in str(error.value)
-
-
-def test_assign_splits_rejects_bad_ratios():
-    with pytest.raises(SealError):
-        assign_splits(_entries(6), (0, 0, 0))
-
-
 # ---------- 分组：按 group 切分，同组不跨 split ----------
 
 def _entries(count, group_size=3):
