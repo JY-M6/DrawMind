@@ -188,7 +188,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `value_suspected` | 上偏差小于下偏差；名称含工程符号 | needs_review | 标记疑点，不判定设计错误 |
 | `evidence_missing` | 有值但无法绑定 OCR 块 | needs_review | 保持待复核，不呈现为确定结论 |
 | `thread_pitch_suspected` | 螺距非正数；或大于同直径粗牙螺距（仅 GB/T 193 表内 M1—M64） | needs_review | 核对直径/螺距是否误读，不判断螺纹选型 |
-| `thread_class_suspected` | 螺纹公差带等级不在 3—9，位置代号不在 H/G/F/E、h/g/f/e/d，或旋合长度代号不是 S/N/L、有 S/N/L 却缺公差带 | needs_review | 核对等级数字与字母，不按常用值改写 |
+| `thread_class_suspected` | 螺纹公差带等级不在 3—9，位置代号不在 H/G/F/E、h/g/f/e/d，或旋合长度代号不是 S/N/L、有 S/N/L 却缺公差带（等级/位置代号词表**仅 M 系列**；Tr、管螺纹不套用，只保留写法完整性检查） | needs_review | 核对等级数字与字母，不按常用值改写 |
 | `roughness_out_of_range` | Ra 不在 (0,100] µm，Rz 不在 (0,1600] µm，Rmax 不在 (0,1600] µm，Rmr 不在 (0,100] % | needs_review | 核对数值与小数点 |
 | `roughness_not_preferred` | Ra 不在 GB/T 1031 优先数系 | info | 提示可能为设计指定的非优先值，不判错 |
 | `fit_code_invalid` | 配合代号位置代号不在 GB/T 1800.1 基本偏差集合，或等级超出 IT01—IT18 | needs_review | 核对代号，I/L/O/Q/W 在标准中不使用 |
