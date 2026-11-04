@@ -1097,19 +1097,3 @@ def test_decimal_comma_and_dot_are_the_same_value(tmp_path):
 
     assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
 
-
-def test_decimal_comma_and_dot_are_the_same_value(tmp_path):
-    """真值写 ISO 小数逗号、预测写小数点时，应按同一值匹配。
-
-    匹配键是规范化原文：`22,5` 与 `22.5` 在比对时统一为 `22.5`，
-    否则同一张图换个书写习惯就会被判成 FN+FP。
-    """
-    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
-        {"type": "linear", "raw_text": "22,5"},
-    ])])
-    preds = _predictions(tmp_path, [{
-        "sample_id": "s1", "fields": [],
-        "engineering_items": [{"type": "linear", "raw_text": "22.5", "value": 22.5}],
-    }])
-
-    assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
