@@ -137,8 +137,8 @@ def _counts(truth: Counter, predicted: Counter) -> tuple[int, int, int]:
 
 
 # 条目除了 raw_text，还带结构化解析结果。原文抄对、但数量/公差/螺纹解析错的预测
-# 不能算 TP——否则“识别正确”会被解析错误污染。只有两边都提供同一字段时才比较，
-# 预测省略结构化字段仍按原文判对（兼容只交 raw_text 的预测）。
+# 不能算 TP——否则“识别正确”会被解析错误污染。真值提出结构化要求时，预测必须给出
+# 且给对；漏字段同样按整条错误处理。预测多出的键不判错（真值可能没标这部分）。
 STRUCTURED_ITEM_KEYS = ("quantity", "value", "tolerance", "thread", "fit_code", "unit")
 
 
@@ -180,11 +180,35 @@ def _values_compatible(first: Any, second: Any) -> bool:
 
 
 def _item_conflict(truth: Mapping[str, Any], pred: Mapping[str, Any]) -> bool:
+    """真值提出结构化要求时，预测必须给出且给对。
+
+    契约把 `value`/`tolerance`/`thread` 等定为「规范化比较字段」：真值要求了，
+    预测没给就不能算 TP——否则漏解析字段会被当成识别正确，指标被悄悄抬高。
+    预测多出的键不判错（真值可能没标这部分）。
+
+    区分两种「预测没给」：
+    - 预测**含该键但值为空**：说明这次解析明确没解析出来，按整条错误处理；
+    - 预测**完全不含该键**：该字段不参与本次比对，保留「只交 raw_text 的
+      简化预测也能评分」的兼容约定。
+    用 `key in pred` 区分，不能靠值为 None 判断——两种情况的 get() 结果相同。
+
+    注意：`_values_compatible` 内部是「按真值的键逐项检查」，外层若把缺失的
+    键整体跳过，那段逐项检查对嵌套缺失键（如真值要求 6H、预测给了 thread
+    但没有 tolerance_class）就永远不会生效。
+    """
+
     for key in STRUCTURED_ITEM_KEYS:
         truth_value = truth.get(key)
-        pred_value = pred.get(key)
-        if truth_value in (None, "") or pred_value in (None, ""):
+        if truth_value in (None, ""):
+            # 真值没提要求，预测给什么都不算错。
             continue
+        if key not in pred:
+            # 预测未提交该字段，不参与本次比对。
+            continue
+        pred_value = pred.get(key)
+        if pred_value in (None, ""):
+            # 真值提了要求，预测提交了但值为空：漏解析，按整条错误处理。
+            return True
         if not _values_compatible(truth_value, pred_value):
             return True
     return False
