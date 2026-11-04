@@ -14,7 +14,7 @@ DrawMind 面向二维机械零件图的资料管理与教学实训，将基础�
 
 **后续任务只看[当前路线图](docs/roadmap.md)，已做工作看[完成记录](docs/progress.md)。**
 
-当前保留Flask与二维机械零件图范围。A1查询及#21评分增强已合并；真实图纸效果和云部署未整体验收。A/B/C独立开发，小功能提交PR由负责人审核，不互等前置任务。
+当前保留Flask与二维机械零件图范围。A1查询、#21评分增强、A2方向保护及A3本地启动/恢复工具均已合并。11月4日主线07c546a离线380项与两项HTTP核验通过，详见[完成记录](docs/progress.md)。真实图纸效果和云部署未整体验收。A/B/C独立开发，小功能提交PR由负责人审核，不互等前置任务。
 
 ## 应用链路
 
@@ -30,7 +30,7 @@ flowchart LR
     G --> I[图纸库与查询]
 ```
 
-图中图纸库与查询仍为目标能力，其余模块的实现及验收边界见[架构说明](docs/architecture.md)。辅助校核只检查信息完整性与识别可靠性，设计正确性仍由工程人员判断。
+图中查询后端已实现，图纸库页面按C板块任务接线；其余模块的实现及验收边界见[架构说明](docs/architecture.md)。辅助校核只检查信息完整性与识别可靠性，设计正确性仍由工程人员判断。
 
 ## 快速开始
 
@@ -52,7 +52,8 @@ Copy-Item .env.example .env
 
 ```powershell
 $env:HUAWEI_MODE = 'demo'
-.\.venv\Scripts\python.exe -m waitress --listen=127.0.0.1:5000 app:app
+.\.venv\Scripts\python.exe serve.py --check
+.\.venv\Scripts\python.exe serve.py
 ```
 
 访问[http://127.0.0.1:5000](http://127.0.0.1:5000)。Python指向系统占位程序时，用已安装的Python 3.12绝对路径创建虚拟环境。
@@ -67,7 +68,8 @@ cd DrawMind
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements-baseline.txt
 cp .env.example .env
-HUAWEI_MODE=demo .venv/bin/python -m waitress --listen=127.0.0.1:5000 app:app
+HUAWEI_MODE=demo .venv/bin/python serve.py --check
+HUAWEI_MODE=demo .venv/bin/python serve.py
 ```
 
 ### 真实OCR
@@ -75,6 +77,8 @@ HUAWEI_MODE=demo .venv/bin/python -m waitress --listen=127.0.0.1:5000 app:app
 在本机`.env`配置`HUAWEI_MODE=sdk`、`HUAWEI_AK`、`HUAWEI_SK`、`HUAWEI_PROJECT_ID`及`HUAWEI_REGION`。先确认服务开通、权限、区域、授权图纸和调用预算，再调用云服务；真实密钥只保存在服务端。
 
 PowerShell若设置过Demo覆盖，先运行`Remove-Item Env:HUAWEI_MODE -ErrorAction SilentlyContinue`清除当前终端覆盖，再重启服务。健康接口的`ok`不代表云识别通过。详见[运行与部署](docs/deployment.md)。
+
+`serve.py --check`只检查配置，不调用云、不验证余额或权限；默认服务仅监听本机并关闭debug。停服备份、哈希校验和新目录恢复命令见[恢复操作说明](docs/deployment.md#a3-停服备份与新目录恢复)，恢复数据通过可选DRAWMIND_STORAGE_ROOT指定。
 
 ## 本地验证
 
