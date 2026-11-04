@@ -58,6 +58,38 @@ def load_snapshot(folder, task_id, version=None):
         connection.close()
 
 
+def list_drawings(folder, filters, page, page_size):
+    """在一次读取中选取各任务最新版，再按当前字段筛选并稳定分页。"""
+    items = []
+    if (Path(folder) / "tasks.sqlite3").exists():
+        connection = _connect(folder)
+        try:
+            rows = connection.execute("""SELECT r.payload FROM revisions r
+                JOIN (SELECT task_id, MAX(version) AS version FROM revisions GROUP BY task_id) latest
+                ON r.task_id=latest.task_id AND r.version=latest.version""").fetchall()
+        finally:
+            connection.close()
+        for row in rows:
+            payload = json.loads(row[0])
+            if payload.get("status") != "completed":
+                continue
+            task, result = payload["task"], payload["result"]
+            item = {"task_id": task["task_id"], "result_version": task["result_version"],
+                    "provider": task.get("provider"), "mode": task.get("mode"),
+                    "created_at": result.get("created_at")}
+            for key, kind in (("drawing_number", "drawing_number"), ("name", "title"), ("material", "material")):
+                item[key] = next((field["value"] for field in result.get("fields", [])
+                                  if field.get("type") == kind and field.get("value")
+                                  and field.get("review_status") != "not_applicable"), None)
+            if all(value.casefold() in str(item[key] or "").casefold() for key, value in filters.items()):
+                items.append(item)
+    # 先按编号升序，再稳定地按创建时间降序；不把修订时间当创建时间。
+    items.sort(key=lambda item: item["task_id"])
+    items.sort(key=lambda item: item["created_at"] or "", reverse=True)
+    start = (page - 1) * page_size
+    return {"items": items[start:start + page_size], "total": len(items), "page": page, "page_size": page_size}
+
+
 def revise_snapshot(folder, task_id, base_version, mutate, legacy=None):
     connection = _connect(folder)
     try:

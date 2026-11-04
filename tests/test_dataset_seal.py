@@ -235,13 +235,6 @@ def _entries(count, group_size=3):
 
 # ---------- 分组：按 group 切分，同组不跨 split ----------
 
-def _entries(count, group_size=3):
-    return [
-        {"sample_id": f"s{index}", "group": f"g{index // group_size}", "split": "dev"}
-        for index in range(count)
-    ]
-
-
 def test_assign_splits_keeps_groups_whole():
     assigned, stats = assign_splits(_entries(12), (2, 1, 1))
 
