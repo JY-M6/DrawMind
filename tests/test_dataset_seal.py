@@ -226,13 +226,6 @@ def test_duplicate_single_value_field_is_rejected(tmp_path):
 
 # ---------- 分组：按 group 切分，同组不跨 split ----------
 
-def _entries(count, group_size=3):
-    return [
-        {"sample_id": f"s{index}", "group": f"g{index // group_size}", "split": "dev"}
-        for index in range(count)
-    ]
-
-
 # ---------- 分组：按 group 切分，同组不跨 split ----------
 
 def _entries(count, group_size=3):
