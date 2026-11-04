@@ -273,7 +273,7 @@
             <div><span>单位</span><strong id="review-unit">—</strong></div>
           </div>
           <label class="review-label" for="review-value">当前字段值</label>
-          <input id="review-value" class="review-input" type="text" autocomplete="off">
+          <input id="review-value" class="review-input" type="text" autocomplete="off" maxlength="4096">
           <div class="review-actions">
             <button id="review-confirm" class="btn" type="button">确认</button>
             <button id="review-save" class="btn btn-primary" type="button">保存修订</button>
@@ -331,6 +331,13 @@
         <label>图号<input id="library-drawing-number" type="search" autocomplete="off"></label>
         <label>名称<input id="library-name" type="search" autocomplete="off"></label>
         <label>材料<input id="library-material" type="search" autocomplete="off"></label>
+        <label>每页
+          <select id="library-page-size">
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
         <button class="btn btn-primary" type="submit">查询</button>
         <button id="library-reset" class="btn" type="button">重置</button>
       </form>

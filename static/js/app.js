@@ -135,6 +135,7 @@
   const libraryDrawingNumber = document.getElementById("library-drawing-number");
   const libraryName = document.getElementById("library-name");
   const libraryMaterial = document.getElementById("library-material");
+  const libraryPageSize = document.getElementById("library-page-size");
   const libraryStatus = document.getElementById("library-status");
   const libraryBody = document.getElementById("library-body");
   const libraryTotal = document.getElementById("library-total");
@@ -1179,13 +1180,18 @@
     return !!state.review.field && reviewValue.value !== state.review.baseline;
   }
 
+  function updateReviewActions() {
+    const empty = !reviewValue || !reviewValue.value.trim();
+    if (reviewConfirm) reviewConfirm.disabled = reviewBusy || empty;
+    if (reviewSave) reviewSave.disabled = reviewBusy || empty;
+    if (reviewNa) reviewNa.disabled = reviewBusy;
+    if (reviewValue) reviewValue.disabled = reviewBusy;
+  }
+
   function setReviewBusy(busy) {
     reviewBusy = !!busy;
-    [reviewConfirm, reviewSave, reviewNa].forEach((button) => {
-      if (button) button.disabled = reviewBusy;
-    });
-    if (reviewValue) reviewValue.disabled = reviewBusy;
     if (reviewSave) reviewSave.textContent = reviewBusy ? "保存中…" : "保存修订";
+    updateReviewActions();
   }
 
   function selectReviewField(field) {
@@ -1218,8 +1224,8 @@
     reviewBlock.hidden = false;
     markActiveField(field.field_id);
     if (reviewReload) reviewReload.hidden = true;
-    setReviewBusy(false);
     reviewValue.value = state.review.baseline;
+    setReviewBusy(false);
     reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
     reviewState.setAttribute("data-status", field.review_status || "unreviewed");
     updateReviewContext(field);
@@ -1558,6 +1564,7 @@
     state.fieldFilter = "all";
     state.fieldQuery = "";
     if (typeof fieldSearch !== "undefined" && fieldSearch) fieldSearch.value = "";
+    if (typeof activateResultTab === "function") activateResultTab("structured");
     if (typeof documentSeq === "number") documentSeq += 1;
     const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
     const provider = String(doc.task.provider || "");
@@ -2077,6 +2084,7 @@
     if (!libraryDialog) return;
     libraryReturnFocus = document.activeElement;
     libraryDialog.hidden = false;
+    if (libraryPageSize) libraryPageSize.value = String(state.library.pageSize);
     setLibraryStatusText("");
     loadLibrary(true).then(() => {
       if (libraryDrawingNumber) libraryDrawingNumber.focus();
@@ -2145,6 +2153,7 @@
     if (state.document) renderFieldList(state.document.fields);
   });
   if (reviewValue) reviewValue.addEventListener("input", () => {
+    updateReviewActions();
     updateReviewDirtyState();
     if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
   });
@@ -2166,6 +2175,10 @@
   });
   if (libraryReset) libraryReset.addEventListener("click", () => {
     [libraryDrawingNumber, libraryName, libraryMaterial].forEach((input) => { if (input) input.value = ""; });
+    loadLibrary(true);
+  });
+  if (libraryPageSize) libraryPageSize.addEventListener("change", () => {
+    state.library.pageSize = Number(libraryPageSize.value) || 20;
     loadLibrary(true);
   });
   if (libraryPrev) libraryPrev.addEventListener("click", () => {

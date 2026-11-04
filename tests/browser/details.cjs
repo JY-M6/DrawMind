@@ -61,6 +61,13 @@ async function openFieldByName(page, label) {
   }));
   check('校核问题可定位关联字段', issueLink.tab.includes('结构化数据') &&
     issueLink.activeField === issueFieldId, JSON.stringify(issueLink));
+  const emptyActions = await page.evaluate(() => ({
+    confirm: document.getElementById('review-confirm').disabled,
+    save: document.getElementById('review-save').disabled,
+    na: document.getElementById('review-na').disabled,
+  }));
+  check('空字段不能直接确认或保存但可不适用',
+    emptyActions.confirm && emptyActions.save && !emptyActions.na, JSON.stringify(emptyActions));
 
   const groups = await page.evaluate(() => ({
     headings: [...document.querySelectorAll('.field-group-head span')].map(x => x.textContent.trim()),

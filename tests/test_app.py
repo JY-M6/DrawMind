@@ -72,6 +72,7 @@ def test_index_renders():
     assert "result-version" in html
     assert "library-button" in html
     assert "library-dialog" in html
+    assert "library-page-size" in html
     assert "batch-panel" in html
     assert "batch-export" in html
     assert "batch-clear" in html

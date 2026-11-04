@@ -847,14 +847,15 @@ tbody tr.is-clickable { cursor: pointer; }
 .library-filters {
   display: grid;
   flex: none;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
   align-items: end;
   gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
 }
 .library-filters label { color: var(--ink-3); font-size: 10.5px; }
-.library-filters input {
+.library-filters input,
+.library-filters select {
   display: block;
   width: 100%;
   height: 30px;
@@ -865,7 +866,8 @@ tbody tr.is-clickable { cursor: pointer; }
   color: var(--ink);
   background: #fff;
 }
-.library-filters input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.library-filters input:focus,
+.library-filters select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .library-status { min-height: 22px; padding: 3px 14px; color: var(--ink-3); font-size: 11px; }
 .library-status.is-error { color: var(--danger); }
 .library-table-wrap { flex: 1; min-height: 160px; overflow: auto; border-top: 1px solid var(--line); }

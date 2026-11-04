@@ -43,6 +43,14 @@ function check(name, ok, extra) {
   check('载入与导出携带同一任务版本', initial.firstTask.length === 32 && /^\d+$/.test(initial.firstVersion),
     initial.firstTask + ' / v' + initial.firstVersion);
 
+  await page.selectOption('#library-page-size', '50');
+  await page.waitForTimeout(450);
+  const pageSize = await page.evaluate(() => ({
+    value: document.getElementById('library-page-size').value,
+    rows: document.querySelectorAll('#library-body tr').length,
+  }));
+  check('图纸库每页条数可切换', pageSize.value === '50' && pageSize.rows <= 50, JSON.stringify(pageSize));
+
   await page.fill('#library-material', '45钢');
   await page.click('#library-filters button[type="submit"]');
   await page.waitForTimeout(500);
@@ -68,12 +76,14 @@ function check(name, ok, extra) {
     evidence: document.getElementById('evidence-source').textContent,
     image: document.getElementById('evidence-image').getAttribute('src'),
     exportDisabled: document.getElementById('export-button').disabled,
+    tab: document.querySelector('.tab.active').textContent.trim(),
   }));
   check('历史任务按条目版本载入', archived.taskId === taskId && archived.version === 'v' + version,
     JSON.stringify({ task: archived.taskId, version: archived.version }));
   check('历史快照明确标注原图未载入', archived.status.includes('历史快照') &&
     archived.evidence.includes('原图未载入') && !archived.image, JSON.stringify(archived));
   check('历史快照仍可指定版本导出', archived.exportDisabled === false, String(archived.exportDisabled));
+  check('载入历史任务后页签复位到结构化数据', archived.tab.includes('结构化数据'), archived.tab);
 
   await page.click('#library-button');
   await page.waitForSelector('#library-dialog:not([hidden])');
