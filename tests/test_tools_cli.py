@@ -518,12 +518,14 @@ def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
     assert regions == ["title_block", "drawing_area", None]
 
 
-def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
-    """app 的 region_id 要翻成语义 region，否则预测侧 FP 全进「未标注」桶。
+def test_cli_cloud_output_keeps_null_structured_field(tmp_path):
+    """解析产物里「没解析出来」是 `键: null`，转换后必须原样保留。
 
-    封存真值用的是 `title_block` / `drawing_area` 这类语义标签，app 的条目只带
-    运行时 `region_id`。转换器必须按 `result.regions[]` 做映射，区域级精确率才有意义。
+    评分口径把「提交了该字段但值为空」按整条错误处理，「完全没提交该字段」则
+    不参与比对。转换器若用「值非空才转发」把 null 筛掉，解析失败就被伪装成
+    未提交，正好绕过漏字段检查——所以这里断言键在、值为 null。
     """
+
     root, raw = _raw_dataset(tmp_path, count=1)
     plan = _plan(root, raw)
     build = _run(
@@ -537,17 +539,32 @@ def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
         tmp_path,
         "job001",
         [
-            {"type": "diameter", "raw_text": "4-Ø10", "region_id": "R1"},
-            {"type": "diameter", "raw_text": "Ø99", "region_id": "R2"},
-            {"type": "diameter", "raw_text": "Ø88", "region_id": "R404"},
+            {
+                "type": "thread",
+                "raw_text": "M8-6H",
+                "source_block_ids": ["b001"],
+                "thread": None,
+                "tolerance": None,
+                "unit": "mm",
+            }
         ],
-        [],
-        regions=[
-            {"region_id": "R1", "type": "title_block"},
-            {"region_id": "R2", "type": "drawing_area"},
-            {"region_id": "R3", "type": "unknown_type"},
+        [
+            {
+                "block_id": "b001",
+                "text": "M8-6H",
+                "left": 100,
+                "top": 200,
+                "width": 80,
+                "height": 20,
+                "confidence": 0.97,
+                "polygon": [
+                    {"x": 100, "y": 200}, {"x": 180, "y": 200},
+                    {"x": 180, "y": 220}, {"x": 100, "y": 220},
+                ],
+            }
         ],
     )
+
     convert = _run(
         "tools/cloud_output_to_predictions.py",
         "--outputs", str(outputs),
@@ -557,6 +574,11 @@ def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
     )
     assert convert.returncode == 0, convert.stderr
 
-    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
-    regions = [item.get("region") for item in record["engineering_items"]]
-    assert regions == ["title_block", "drawing_area", None]
+    item = json.loads(
+        (tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )["engineering_items"][0]
+    assert "thread" in item and item["thread"] is None
+    assert "tolerance" in item and item["tolerance"] is None
+    # 有值的字段照常转发，别把整条结构化字段都丢掉。
+    assert item["unit"] == "mm"
+
