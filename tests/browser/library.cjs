@@ -20,6 +20,18 @@ function check(name, ok, extra) {
   await page.click('#library-button');
   await page.waitForSelector('#library-dialog:not([hidden])');
   await page.waitForSelector('.library-open', { timeout: 10000 });
+  await page.waitForFunction(() => document.activeElement?.id === 'library-drawing-number');
+  const dialogFocus = await page.evaluate(() => {
+    const nodes = [...document.querySelectorAll('#library-dialog button:not(:disabled), #library-dialog input:not(:disabled)')]
+      .filter(node => node.offsetWidth || node.offsetHeight || node.getClientRects().length);
+    nodes[nodes.length - 1].focus();
+    return nodes[0].id;
+  });
+  await page.keyboard.press('Tab');
+  const trapped = await page.evaluate(() => document.activeElement?.id || '');
+  check('图纸库打开聚焦筛选框且 Tab 循环', dialogFocus === 'library-close' && trapped === 'library-close',
+    dialogFocus + ' / ' + trapped);
+  await page.focus('#library-drawing-number');
   const initial = await page.evaluate(() => ({
     rows: document.querySelectorAll('#library-body tr').length,
     total: document.getElementById('library-total').textContent,
@@ -67,7 +79,8 @@ function check(name, ok, extra) {
   await page.waitForSelector('#library-dialog:not([hidden])');
   await page.keyboard.press('Escape');
   await page.waitForSelector('#library-dialog', { state: 'hidden' });
-  check('Esc 可关闭图纸库', true);
+  const restoredFocus = await page.evaluate(() => document.activeElement?.id || '');
+  check('Esc 可关闭图纸库并恢复焦点', restoredFocus === 'library-button', restoredFocus);
   check('无 JS 运行时错误', errors.length === 0, errors.join(' | ').slice(0, 160));
 
   await browser.close();

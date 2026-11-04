@@ -61,7 +61,7 @@
         <label id="drop-zone" class="drop-zone" for="file-input">
           <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" multiple hidden>
           <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
-          <strong>选择或拖入图纸</strong>
+          <strong>选择或拖入图纸（可多选）</strong>
           <span>PNG / JPG / BMP / TIFF / WEBP</span>
         </label>
 
@@ -78,7 +78,8 @@
           <div class="batch-head">
             <strong id="batch-title">批量任务</strong>
             <div class="batch-head-meta">
-              <span id="batch-summary">0 项</span>
+              <span id="batch-summary" role="status" aria-live="polite">0 项</span>
+              <button id="batch-clear" class="btn" type="button">清空</button>
               <button id="batch-export" class="btn" type="button" disabled>导出汇总</button>
             </div>
           </div>

@@ -31,6 +31,7 @@
   let libraryQuerySeq = 0;       // 图纸库筛选/分页请求代次
   let archiveLoadSeq = 0;        // 历史任务载入请求代次
   let taskIntentSeq = 0;         // 用户发起新识别/切换任务的意图代次
+  let libraryReturnFocus = null; // 图纸库关闭后恢复焦点
 
   const form = document.getElementById("recognize-form");
   const fileInput = document.getElementById("file-input");
@@ -49,6 +50,7 @@
   const batchSummary = document.getElementById("batch-summary");
   const batchList = document.getElementById("batch-list");
   const batchExport = document.getElementById("batch-export");
+  const batchClear = document.getElementById("batch-clear");
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
@@ -283,6 +285,7 @@
         " · 失败 " + counts.failed + " · 待处理 " + (counts.queued + counts.processing);
     }
     if (batchExport) batchExport.disabled = counts.success === 0;
+    if (batchClear) batchClear.disabled = state.batch.busy;
     const statusText = { queued: "待处理", processing: "识别中", success: "已完成", failed: "失败" };
     items.forEach((item) => {
       const li = document.createElement("li");
@@ -464,6 +467,7 @@
       renderBatch();
     }
     state.batch.busy = false;
+    renderBatch();
     setLoading(false);
     const failed = state.batch.items.filter((item) => item.status === "failed").length;
     if (lastSuccess) {
@@ -1812,6 +1816,20 @@
   });
 
   document.addEventListener("keydown", (event) => {
+    if (libraryDialog && !libraryDialog.hidden && event.key === "Tab") {
+      const focusable = Array.from(libraryDialog.querySelectorAll(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+      )).filter((node) => node.offsetWidth || node.offsetHeight || node.getClientRects().length);
+      if (focusable.length) {
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault(); first.focus();
+        }
+      }
+    }
     if (event.key !== "Escape") return;
     if (libraryDialog && !libraryDialog.hidden) {
       closeLibrary();
@@ -1943,7 +1961,7 @@
       if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
           state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
       if (!response.ok) throw new Error(payload.message || payload.error || "任务快照载入失败");
-      closeLibrary(false);
+      closeLibrary(false, false);
       closeReview();
       clearRegion();
       clearSelection();
@@ -2057,6 +2075,7 @@
 
   function openLibrary() {
     if (!libraryDialog) return;
+    libraryReturnFocus = document.activeElement;
     libraryDialog.hidden = false;
     setLibraryStatusText("");
     loadLibrary(true).then(() => {
@@ -2064,9 +2083,13 @@
     });
   }
 
-  function closeLibrary(cancelPending = true) {
+  function closeLibrary(cancelPending = true, restoreFocus = true) {
     if (cancelPending) archiveLoadSeq += 1;
     if (libraryDialog) libraryDialog.hidden = true;
+    if (restoreFocus && libraryReturnFocus && document.contains(libraryReturnFocus)) {
+      libraryReturnFocus.focus();
+    }
+    libraryReturnFocus = null;
   }
 
   function activateResultTab(name, focus) {
@@ -2127,6 +2150,11 @@
   });
   if (pageAlertClose) pageAlertClose.addEventListener("click", hidePageAlert);
   if (batchExport) batchExport.addEventListener("click", exportBatchSummary);
+  if (batchClear) batchClear.addEventListener("click", () => {
+    if (state.batch.busy) return;
+    clearSelection();
+    setMessage("已清空批量队列。", false);
+  });
   if (libraryButton) libraryButton.addEventListener("click", openLibrary);
   if (libraryClose) libraryClose.addEventListener("click", closeLibrary);
   if (libraryDialog) libraryDialog.addEventListener("click", (event) => {

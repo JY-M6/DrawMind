@@ -84,6 +84,13 @@ function check(name, ok, extra) {
     secondRun.message);
   check('重试成功后打开重试项', secondRun.result.length > 0, secondRun.result);
   check('实际请求数符合首次失败加重试', requestCount === 3, requestCount);
+  await page.click('#batch-clear');
+  await page.waitForSelector('#batch-panel', { state: 'hidden' });
+  const cleared = await page.evaluate(() => ({
+    rows: document.querySelectorAll('.batch-item').length,
+    label: document.querySelector('#submit-button .button-label').textContent,
+  }));
+  check('批量队列可显式清空', cleared.rows === 0 && cleared.label === '开始智能识别', JSON.stringify(cleared));
   check('无 JS 运行时错误', errors.length === 0, errors.join(' | ').slice(0, 160));
 
   await browser.close();
