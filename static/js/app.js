@@ -28,6 +28,9 @@
   let regionRequestSeq = 0;      // 每次区域提交 +1
   let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
   let reviewBusy = false;        // 复核 PATCH 在途时锁定动作
+  let libraryQuerySeq = 0;       // 图纸库筛选/分页请求代次
+  let archiveLoadSeq = 0;        // 历史任务载入请求代次
+  let taskIntentSeq = 0;         // 用户发起新识别/切换任务的意图代次
 
   const form = document.getElementById("recognize-form");
   const fileInput = document.getElementById("file-input");
@@ -211,6 +214,26 @@
     });
   }
 
+  function markTaskIntent() {
+    taskIntentSeq += 1;
+  }
+
+  function guardTaskSwitch() {
+    if (reviewBusy) {
+      const message = "当前字段正在保存，请等待完成后再切换任务。";
+      showPageAlert(message, "error");
+      if (libraryDialog && !libraryDialog.hidden) setLibraryStatusText(message, "error");
+      return false;
+    }
+    if (isReviewDirty()) {
+      const message = "当前字段有未保存修改，请先保存或取消后再切换任务。";
+      showPageAlert(message, "error");
+      if (libraryDialog && !libraryDialog.hidden) setLibraryStatusText(message, "error");
+      return false;
+    }
+    return true;
+  }
+
   function showFile(file, sampleId = "") {
     if (!file) return;
     const allowed = /\.(png|jpe?g|bmp|tiff?|webp)$/i.test(file.name);
@@ -219,7 +242,8 @@
       setMessage("仅支持 PNG、JPG、BMP、TIFF、WEBP 图片。");
       return;
     }
-
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
     if (state.batch.items.length) clearBatch();
     state.file = file;
     state.sampleId = sampleId;
@@ -350,6 +374,8 @@
   function showFiles(files) {
     const list = Array.from(files || []);
     if (!list.length) return;
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
     const valid = list.filter((file) => /\.(png|jpe?g|bmp|tiff?|webp)$/i.test(file.name));
     const invalid = list.length - valid.length;
     if (!valid.length) {
@@ -382,6 +408,8 @@
 
   function openBatchItem(item) {
     if (!item || item.status !== "success" || !item.payload) return;
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
     const snapshot = {
       id: ++requestSeq,
       objectUrl: URL.createObjectURL(item.file),
@@ -1582,6 +1610,7 @@
   }
 
   function clearSelection() {
+    markTaskIntent();
     clearBatch();
     state.file = null;
     state.sampleId = "";
@@ -1828,6 +1857,8 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
     if (state.batch.items.length > 1) {
       runBatch();
       return;
@@ -1899,13 +1930,20 @@
   }
 
   async function openArchivedSnapshot(item) {
+    if (!guardTaskSwitch()) return;
+    const requestSeq = ++archiveLoadSeq;
+    const intentSeq = taskIntentSeq;
+    const documentAtStart = state.document;
+    const documentSeqAtStart = documentSeq;
     setLibraryStatusText("正在载入任务快照…");
     try {
       const response = await fetch("/api/tasks/" + encodeURIComponent(item.task_id) +
         "?result_version=" + encodeURIComponent(item.result_version));
       const payload = await response.json().catch(function () { return {}; });
+      if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
+          state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
       if (!response.ok) throw new Error(payload.message || payload.error || "任务快照载入失败");
-      closeLibrary();
+      closeLibrary(false);
       closeReview();
       clearRegion();
       clearSelection();
@@ -1918,6 +1956,8 @@
       setMobilePane("center");
       showToast("已载入历史快照 v" + item.result_version);
     } catch (error) {
+      if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
+          state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
       setLibraryStatusText(error.message || "任务快照载入失败，请稍后重试。", "error");
     }
   }
@@ -1983,6 +2023,7 @@
 
   async function loadLibrary(resetPage) {
     if (!libraryBody) return;
+    const requestSeq = ++libraryQuerySeq;
     if (resetPage) state.library.page = 1;
     const params = new URLSearchParams({
       page: String(state.library.page),
@@ -1997,6 +2038,7 @@
     try {
       const response = await fetch("/api/drawings?" + params.toString());
       const data = await response.json().catch(function () { return {}; });
+      if (requestSeq !== libraryQuerySeq) return;
       if (!response.ok) throw new Error(data.message || data.error || "图纸库查询失败");
       state.library.items = Array.isArray(data.items) ? data.items : [];
       state.library.total = Number(data.total) || 0;
@@ -2005,6 +2047,7 @@
       renderLibrary();
       setLibraryStatusText(data.items && data.items.length ? "" : "没有符合条件的图纸。");
     } catch (error) {
+      if (requestSeq !== libraryQuerySeq) return;
       state.library.items = [];
       state.library.total = 0;
       renderLibrary();
@@ -2021,7 +2064,8 @@
     });
   }
 
-  function closeLibrary() {
+  function closeLibrary(cancelPending = true) {
+    if (cancelPending) archiveLoadSeq += 1;
     if (libraryDialog) libraryDialog.hidden = true;
   }
 

@@ -359,32 +359,38 @@ async function waitForMessage(page, text) {
     switched.value + ' / ' + switched.firstValue);
   check('字段切换尝试不产生额外成功提示', switched.msg.indexOf('修订已保存（版本 9）') >= 0, switched.msg);
 
-  // 跨任务延迟响应：A 的保存回写不得污染 B
+  // 保存中禁止切任务；保存完成后再允许切 B。
   await openField(page, 0);
   const crossSave = deferred();
   pendingSave = { promise: crossSave.promise, snapshot: changedSnapshot('t1', 10, 'F01', '修改A') };
   await page.fill('#review-value', '修改A');
   await page.click('#review-save');
   await page.waitForTimeout(120);
+  await page.setInputFiles('#file-input', SWITCH_IMAGE);
+  await page.waitForTimeout(150);
+  const blockedSwitch = await page.evaluate(() => ({
+    file: document.getElementById('file-name').textContent,
+    alert: document.getElementById('page-alert-text').textContent,
+  }));
+  check('保存中切任务被阻止', /mechanical_shaft/.test(blockedSwitch.file) && blockedSwitch.alert.includes('正在保存'),
+    JSON.stringify(blockedSwitch));
+  crossSave.resolve();
+  await waitForMessage(page, '修订已保存（版本 10）');
 
+  await page.evaluate(() => { document.getElementById('file-input').value = ""; });
   await page.setInputFiles('#file-input', SWITCH_IMAGE);
   await page.waitForFunction(() => /electrical_control/.test(document.getElementById('file-name').textContent));
   await page.click('#submit-button');
   await page.waitForFunction(() => document.getElementById('result-file-name').textContent === 'B图纸.png');
   await openField(page, 0);
-  const bValue = await page.evaluate(() => document.getElementById('review-value').value);
-  crossSave.resolve();
-  await page.waitForTimeout(180);
-  const crossTask = await page.evaluate(() => ({
+  const switchedTask = await page.evaluate(() => ({
     file: document.getElementById('result-file-name').textContent,
     value: document.getElementById('review-value').value,
     listValue: document.querySelectorAll('#field-list .field-row-value')[0].textContent,
-    msg: document.getElementById('review-message').textContent,
   }));
-  check('跨任务旧响应不切回 A 的字段', crossTask.file === 'B图纸.png' && crossTask.value === bValue,
-    crossTask.file + ' / ' + crossTask.value);
-  check('跨任务旧响应不修改 B 的列表值', crossTask.listValue === 'DM-B-001', crossTask.listValue);
-  check('跨任务旧响应不写 A 的成功提示', crossTask.msg.indexOf('已保存') < 0, crossTask.msg);
+  check('保存完成后可正常切换到 B', switchedTask.file === 'B图纸.png' && switchedTask.value === 'DM-B-001',
+    JSON.stringify(switchedTask));
+  check('切换后 B 列表仍来自 B 快照', switchedTask.listValue === 'DM-B-001', switchedTask.listValue);
 
   await page.click('#review-confirm');
   await waitForMessage(page, '修订已保存（版本 6）');
