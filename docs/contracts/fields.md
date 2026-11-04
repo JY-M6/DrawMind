@@ -1,8 +1,8 @@
-# 字段与解析契约（B 提供，待 A/C 会签）
+# 字段与解析契约
 
 状态：草案，未冻结。`schema_version` 为 `2026.10-b0.1`（结果结构未变）；`rule_version` 为 `2026.11-b0.5`（T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed，再补 Rmax/Rmr 范围与旋合长度 S/N/L、⌀ 归一、原文尾缀保留与视图区裸数字尺寸，最后补梯形螺纹 Tr、分布标记数值、形位公差帧排除与角度单位符号后递增）。
 本文件由 B 维护字段口径、来源约定和校核规则，A 在 T04 会签接口样例，C 会签展示与证据消费。
-会签前可按本文件联调，但不能作为冻结评测口径。
+开发与审核按[当前路线图](../roadmap.md)执行，评测口径仍需冻结。
 
 ## 解析入口
 
@@ -193,7 +193,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `value_suspected` | 上偏差小于下偏差；名称含工程符号 | needs_review | 标记疑点，不判定设计错误 |
 | `evidence_missing` | 有值但无法绑定 OCR 块 | needs_review | 保持待复核，不呈现为确定结论 |
 | `thread_pitch_suspected` | 螺距非正数；或大于同直径粗牙螺距（仅 GB/T 193 表内 M1—M64） | needs_review | 核对直径/螺距是否误读，不判断螺纹选型 |
-| `thread_class_suspected` | 螺纹公差带等级不在 3—9，位置代号不在 H/G/F/E、h/g/f/e/d，或旋合长度代号不是 S/N/L、有 S/N/L 却缺公差带 | needs_review | 核对等级数字与字母，不按常用值改写 |
+| `thread_class_suspected` | 螺纹公差带等级不在 3—9，位置代号不在 H/G/F/E、h/g/f/e/d，或旋合长度代号不是 S/N/L、有 S/N/L 却缺公差带（等级/位置代号词表**仅 M 系列**；Tr、管螺纹不套用，只保留写法完整性检查） | needs_review | 核对等级数字与字母，不按常用值改写 |
 | `roughness_out_of_range` | Ra 不在 (0,100] µm，Rz 不在 (0,1600] µm，Rmax 不在 (0,1600] µm，Rmr 不在 (0,100] % | needs_review | 核对数值与小数点 |
 | `roughness_not_preferred` | Ra 不在 GB/T 1031 优先数系 | info | 提示可能为设计指定的非优先值，不判错 |
 | `fit_code_invalid` | 配合代号位置代号不在 GB/T 1800.1 基本偏差集合，或等级超出 IT01—IT18 | needs_review | 核对代号，I/L/O/Q/W 在标准中不使用 |
