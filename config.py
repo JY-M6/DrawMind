@@ -19,8 +19,9 @@ class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-change-me")
     MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH_MB", "12")) * 1024 * 1024
 
-    UPLOAD_FOLDER = BASE_DIR / "uploads"
-    OUTPUT_FOLDER = BASE_DIR / "outputs"
+    STORAGE_ROOT = Path(os.getenv("DRAWMIND_STORAGE_ROOT", str(BASE_DIR))).expanduser().resolve()
+    UPLOAD_FOLDER = STORAGE_ROOT / "uploads"
+    OUTPUT_FOLDER = STORAGE_ROOT / "outputs"
     ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"}
 
     HUAWEI_MODE = os.getenv("HUAWEI_MODE", "demo").strip().lower()

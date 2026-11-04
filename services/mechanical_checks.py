@@ -67,11 +67,33 @@ def _number(value: Any) -> float | None:
         return None
 
 
+# 公制普通螺纹（GB/T 197）的判定依赖 M 系列的粗牙螺距表与公差带词表。梯形螺纹
+# （GB/T 5796）与管螺纹（GB/T 7306/7307）是另外的标准，套用 M 的表会得出
+# 「Tr16×4 螺距 4 大于 M16 粗牙 2」「Tr 的 8c 不是常用代号」这类错误结论。
+METRIC_THREAD_SERIES: frozenset[str] = frozenset({"M", "METRIC"})
+
+
+def _is_metric_thread(thread: Mapping[str, Any], item: Mapping[str, Any]) -> bool:
+    """这条螺纹是否适用 M 系列（GB/T 197）的表驱动规则。
+
+    系列缺失时按公制处理：旧条目与只交 raw_text 的预测没有 series 键，保持原有
+    行为；一旦写明 Tr/G/Rc/Rp/NPT，就不能再拿 M 的表去判它。
+    """
+
+    series = thread.get("series") or item.get("series")
+    series = str(series or "").strip().upper()
+    if series:
+        return series in METRIC_THREAD_SERIES
+    kind = str(thread.get("kind") or "").strip().lower()
+    return kind in {"", "metric"}
+
+
 def _check_thread(item: Mapping[str, Any], findings: list[dict[str, Any]]) -> None:
     thread = item.get("thread") or {}
     diameter = _number(thread.get("nominal_diameter"))
     pitch = _number(thread.get("pitch"))
     raw_text = str(item.get("raw_text", "")).strip()
+    metric = _is_metric_thread(thread, item)
 
     if diameter is not None and pitch is not None:
         coarse = COARSE_THREAD_PITCH.get(round(diameter, 3))
@@ -85,7 +107,7 @@ def _check_thread(item: Mapping[str, Any], findings: list[dict[str, Any]]) -> No
                     item=item,
                 )
             )
-        elif coarse is not None and pitch > coarse + EPSILON:
+        elif metric and coarse is not None and pitch > coarse + EPSILON:
             if pitch >= diameter:
                 # M8×20 更像“螺纹长 20”或紧固件规格，不能按细牙螺距报错。
                 findings.append(
@@ -114,12 +136,13 @@ def _check_thread(item: Mapping[str, Any], findings: list[dict[str, Any]]) -> No
                     )
                 )
         # 表里没有的直径不判定：细牙螺距可远小于直径的 5%，拍脑袋的下界会误报大规格螺纹。
+        # 非公制系列整段跳过：Tr 的粗牙螺距是 4、6、7 这类大值，拿 M 的表比必然误报。
 
     engagement = thread.get("engagement")
     tolerance_class = thread.get("tolerance_class")
     if engagement:
         group = str(engagement).strip().upper()
-        if group not in {"S", "N", "L"}:
+        if metric and group not in {"S", "N", "L"}:
             findings.append(
                 _finding(
                     rule_id="thread_class_suspected",
@@ -156,6 +179,10 @@ def _check_thread(item: Mapping[str, Any], findings: list[dict[str, Any]]) -> No
                     item=item,
                 )
             )
+            return
+        if not metric:
+            # 等级区间与位置代号是 GB/T 197 的表：Tr 用 7H/7e/8c、管螺纹用 A/B，
+            # 没有对应标准表时不判词表，只保留上面的写法完整性检查。
             return
         grade = int(matched.group("grade"))
         letters = matched.group("letters")
