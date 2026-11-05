@@ -1097,3 +1097,57 @@ def test_decimal_comma_and_dot_are_the_same_value(tmp_path):
 
     assert score(seal_path, preds)["items"]["micro"]["tp"] == 1
 
+
+
+def test_region_table_is_not_triggered_by_predictions_alone(tmp_path):
+    """真值没标区域时，预测标了也不能把区域表生成出来。
+
+    否则会得到一张所有具名区域 0 命中的表——看着像「区域级成绩」，
+    实际真值根本没说每条属于哪个区域，评价不了任何东西。
+    """
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10"},
+    ])])
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+        ],
+    }])
+
+    report = score(seal_path, preds)
+
+    assert report["items"]["regions"] is None
+    assert "区域级条目指标" not in render_markdown(report)
+
+
+def test_region_basis_is_case_insensitive(tmp_path):
+    """手写封存件里写成 IMAGE_CANVAS 时，不应被当成区域判定退化。
+
+    build 会把 region_basis 归一为小写，但没有强制力：封存件是明文 JSON，
+    评分器自己不能只认小写，否则同一份数据大小写不同就换个结论。
+    """
+    from services.dataset_seal import _digest
+
+    seal_path, _ = _seal(tmp_path, [_sample(fields=[], engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+    ])])
+    seal = json.loads(seal_path.read_text(encoding="utf-8"))
+    seal["samples"][0]["region_basis"] = "IMAGE_CANVAS"
+    seal["digest"] = _digest({key: value for key, value in seal.items() if key != "digest"})
+    seal_path.write_text(json.dumps(seal, ensure_ascii=False), encoding="utf-8")
+
+    preds = _predictions(tmp_path, [{
+        "sample_id": "s1", "fields": [],
+        "engineering_items": [
+            {"type": "diameter", "raw_text": "Ø10", "region": "title_block"},
+        ],
+    }])
+
+    regions = _region_report(score(seal_path, preds))
+
+    assert "title_block" in regions
+    assert "区域未判定" not in regions
+
+
+

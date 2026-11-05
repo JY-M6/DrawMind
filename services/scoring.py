@@ -823,9 +823,12 @@ def score(
         # 区域级条目指标：只有 image_canvas 的样本按真实区域分桶；
         # 区域判定退化的样本整体进「区域未判定」，不冒充任何真实区域，
         # 也不从总数里消失——所有桶的 TP+FP+FN 之和必须等于条目微平均。
-        region_basis = str(sample.get("region_basis") or REGION_BASIS_IMAGE).strip()
+        region_basis = str(sample.get("region_basis") or REGION_BASIS_IMAGE).strip().lower()
         region_is_canvas = region_basis == REGION_BASIS_IMAGE
-        for item in truth_items + pred_items:
+        # 只认真值的区域标注：预测自带的 region 不能把区域表「点亮」。
+        # 否则真值完全没标区域时，只要预测标了，就会生成一张所有具名区域都是 0 命中的表，
+        # 看起来像「区域级成绩」，实际无法评价任何东西。
+        for item in truth_items:
             if _item_region(item) in ITEM_REGIONS:
                 region_annotated = True
                 break

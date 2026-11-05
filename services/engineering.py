@@ -20,6 +20,9 @@ DIMENSION_LABEL_RE = re.compile(
 )
 
 # 4-Ø10、4×M8、2-R5 中的数量前缀；排除负偏差的负号。
+# 注意：主体模式的前视保护写成 (?<![A-WYZa-wyz])，**故意放行 x/X**——
+# `3xR5`、`8xM6`、`4xC2` 的 x 是数量乘号，紧贴主体字母时若被当成单词的一部分，
+# 整条标注会直接丢失（技术区）或退化成两个假条目（视图区）。数量由本模式负责吃掉。
 QUANTITY_PREFIX_RE = re.compile(
     r"(?<![\d.])(?P<quantity>\d{1,3})\s*[-×Xx*]\s*"
     r"(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
@@ -28,7 +31,7 @@ QUANTITY_PREFIX_RE = re.compile(
 THREAD_RE = re.compile(
     # 前缀必填：普通公制螺纹写 M8×1.25，梯形螺纹按 GB/T 5796 写 Tr16×4。
     # 前缀缺失时不能当螺纹，否则「16×4」这类普通尺寸会被误判成螺纹。
-    r"(?<![A-Za-z])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
+    r"(?<![A-WYZa-wyz])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
     r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))))?"
     r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
@@ -38,11 +41,11 @@ THREAD_RE = re.compile(
 )
 
 ROUGHNESS_RE = re.compile(
-    r"(?<![A-Za-z])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))",
+    r"(?<![A-WYZa-wyz])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))",
     re.IGNORECASE,
 )
 
-CHAMFER_RE = re.compile(r"(?<![A-Za-z0-9])C\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![A-Za-z0-9])")
+CHAMFER_RE = re.compile(r"(?<![A-WYZa-wyz0-9])C\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![A-Za-z0-9])")
 
 DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
 
@@ -58,7 +61,7 @@ GDT_FRAME_RE = re.compile(
     r"(?![A-Za-z0-9])"
 )
 
-RADIUS_RE = re.compile(r"(?<![A-Za-z])R\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
+RADIUS_RE = re.compile(r"(?<![A-WYZa-wyz])R\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
 
 ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*°")
 
@@ -66,7 +69,7 @@ LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{
 
 # 管螺纹：G1/2、Rc1/2、NPT 1/2。只保留原文与系列，不推算螺距。
 PIPE_THREAD_RE = re.compile(
-    r"(?<![A-Za-z])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))(?:/\d+)?)"
+    r"(?<![A-WYZa-wyz])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))(?:/\d+)?)"
     r"\s*(?P<class>[A-Za-z]?)(?![A-Za-z0-9])"
 )
 
