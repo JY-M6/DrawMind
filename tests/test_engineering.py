@@ -303,6 +303,65 @@ def test_trailing_markers_stay_in_raw_text():
     assert _items(_run("⌀4 ↧6 ⌴⌀6.5 ↧4"), "diameter")[0]["raw_text"] == "Ø4 ↧6"
 
 
+def test_distribution_marker_keeps_its_value():
+    """分布标记后面的数值是图上写出的值，raw_text 不能把它截掉。
+
+    raw_text 是评测的比对基准：「5×Ø8 PCD 100」被截成「5×Ø8 PCD」之后，
+    分布圆直径 100 就不在基准里了，真值与预测会因此对不上。
+    """
+
+    assert _items(_run("5×Ø8 PCD 100"), "diameter")[0]["raw_text"] == "5×Ø8 PCD 100"
+    assert _items(_run("4×⌀6.6 EQ 60"), "diameter")[0]["raw_text"] == "4×Ø6.6 EQ 60"
+
+
+def test_trapezoidal_thread_is_not_a_linear_dimension():
+    """梯形螺纹按 GB/T 5796 写 Tr16×4，不能当成线性尺寸丢掉 Tr 前缀。"""
+
+    item = _items(_run("Tr16×4"), "thread")[0]
+    assert item["raw_text"] == "Tr16×4"
+    assert item["thread"]["nominal_diameter"] == 16.0
+    assert item["thread"]["pitch"] == 4.0
+    assert item["thread"]["kind"] == "trapezoidal"
+    assert item["thread"]["series"] == "TR"
+    # 梯形螺纹不能同时被当成线性尺寸重复计入。
+    assert _items(_run("Tr16×4"), "linear") == []
+    # 普通公制螺纹仍是 metric，不能被梯形分支影响。
+    metric = _items(_run("M8×1.25"), "thread")[0]
+    assert metric["thread"]["kind"] == "metric"
+    assert metric["thread"]["series"] == "M"
+    # 没有螺纹前缀的「16×4」是普通尺寸，不得误判成螺纹。
+    assert _items(_run("16×4"), "thread") == []
+
+
+def test_gdt_frame_is_not_reported_as_a_diameter():
+    """形位公差帧 ⌀0.05 A 是公差带要求，不是零件直径，不能产出尺寸条目。
+
+    机械校核会用 gdt_unparsed 显式声明「形位公差未校核」，
+    解析层再补一个直径 0.05 的条目只会制造假阳性。
+    """
+
+    assert _items(_run("⌀0.05 A"), "diameter") == []
+    assert _items(_run("⌀0.05 A"), "linear") == []
+    assert _items(_run("⌀0.05 |A|B"), "diameter") == []
+    assert _items(_run("⌀0.05 A-B"), "diameter") == []
+    # 真实小直径不能被误伤。
+    assert _items(_run("⌀0.05"), "diameter")[0]["value"] == 0.05
+    # 真实尺寸后面跟字母也不是公差帧。
+    assert _items(_run("⌀10 A"), "diameter")[0]["value"] == 10.0
+    assert _items(_run("⌀12 h7"), "diameter")[0]["value"] == 12.0
+
+
+def test_angle_tolerance_keeps_its_degree_symbol():
+    """角度公差尾部单位符号是图上写出的内容，raw_text 不能截掉。
+
+    「30°±0.5°」截成「30°±0.5」后，看不出公差也是角度。
+    """
+
+    assert _items(_run("30°±0.5°"), "angle")[0]["raw_text"] == "30°±0.5°"
+    # 图上没写尾部 ° 时不补猜。
+    assert _items(_run("30°±0.5"), "angle")[0]["raw_text"] == "30°±0.5"
+
+
 def test_identifier_numbers_are_not_treated_as_dimensions():
     """图号/件号里的数字段不是尺寸。"""
 
