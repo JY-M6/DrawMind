@@ -118,3 +118,17 @@ def test_cloud_error_body_is_reported_with_its_own_reason():
     assert error is not None
     assert error["code"] == "AIS.0103"
     assert _response_error({"result": {"words_block_list": []}}) is None
+
+
+def test_missing_direction_is_not_silently_accepted():
+    """响应里没有 direction 时必须拒绝，不能当成「未校正」放行。
+
+    方向未知就无法确认坐标还在原图坐标系里——服务端做了倾斜校正时坐标会
+    静默错位，而越界校验未必能发现。这里必须 fail-closed。
+    """
+    from services.ocr_provider import _response_direction
+
+    assert _response_direction({"result": {}}) is None
+    assert _response_direction({"result": {"direction": None}}) is None
+    assert _response_direction({"result": {"direction": "abc"}}) is None
+    assert _response_direction({}) is None

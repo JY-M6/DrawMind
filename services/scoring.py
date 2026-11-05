@@ -165,8 +165,14 @@ def _values_compatible(first: Any, second: Any) -> bool:
     只比共有键会把「真值要求 6H、预测没给」当成一致——契约 §6 明确
     「精度代号任一错误即整条错误」，漏字段同样是错。
     预测多出的键不判错：真值可能没标这部分。
+
+    布尔与数字必须区分：Python 里 bool 是 int 的子类，`True == 1`。
+    不显式区分的话，真值把数量写成 true 会与预测的数量 1 判成一致，
+    真值里的布尔笔误会静默变成合法数值。
     """
 
+    if isinstance(first, bool) != isinstance(second, bool):
+        return False
     if isinstance(first, Mapping) and isinstance(second, Mapping):
         for key, truth_value in first.items():
             if truth_value in (None, ""):
