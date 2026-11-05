@@ -15,7 +15,7 @@
     fieldQuery: "",
     snapshot: null,
     region: { value: null },
-    batch: { items: [], busy: false },
+    batch: { items: [], busy: false, runId: 0 },
     library: { page: 1, pageSize: 20, total: 0, items: [] },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
@@ -31,6 +31,7 @@
   let libraryQuerySeq = 0;       // 图纸库筛选/分页请求代次
   let archiveLoadSeq = 0;        // 历史任务载入请求代次
   let taskIntentSeq = 0;         // 用户发起新识别/切换任务的意图代次
+  let batchRunSeq = 0;           // 每轮批量识别递增，拒绝旧批次回写
   let libraryReturnFocus = null; // 图纸库关闭后恢复焦点
 
   const form = document.getElementById("recognize-form");
@@ -227,6 +228,12 @@
   }
 
   function guardTaskSwitch() {
+    if (state.batch.busy) {
+      const message = "批量识别正在进行，请等待完成后再切换任务。";
+      showPageAlert(message, "error");
+      if (libraryDialog && !libraryDialog.hidden) setLibraryStatusText(message, "error");
+      return false;
+    }
     if (reviewBusy) {
       const message = "当前字段正在保存，请等待完成后再切换任务。";
       showPageAlert(message, "error");
@@ -267,8 +274,10 @@
   }
 
   function clearBatch() {
+    batchRunSeq += 1;
     state.batch.items = [];
     state.batch.busy = false;
+    state.batch.runId = 0;
     if (batchList) batchList.replaceChildren();
     if (batchPanel) batchPanel.hidden = true;
     if (batchSummary) batchSummary.textContent = "0 项";
@@ -292,6 +301,7 @@
     }
     if (batchExport) batchExport.disabled = counts.success === 0;
     if (batchClear) batchClear.disabled = state.batch.busy;
+    syncLibraryBatchState();
     const statusText = { queued: "待处理", processing: "识别中", success: "已完成", failed: "失败" };
     items.forEach((item) => {
       const li = document.createElement("li");
@@ -416,8 +426,8 @@
   }
 
   function openBatchItem(item) {
-    if (!item || item.status !== "success" || !item.payload) return;
-    if (!guardTaskSwitch()) return;
+    if (!item || item.status !== "success" || !item.payload) return false;
+    if (!guardTaskSwitch()) return false;
     markTaskIntent();
     const snapshot = {
       id: ++requestSeq,
@@ -433,6 +443,7 @@
     renderResult(item.payload, snapshot);
     setMobilePane("center");
     setMessage("已打开：" + item.file.name, false);
+    return true;
   }
 
   async function recognizeBatchItem(item) {
@@ -448,39 +459,54 @@
 
   async function runBatch() {
     if (state.batch.busy || state.batch.items.length < 2) return;
-    const targets = state.batch.items.filter((item) => item.status !== "success");
+    const queueItems = state.batch.items;
+    const targets = queueItems.filter((item) => item.status !== "success");
     if (!targets.length) {
       setMessage("批量任务已全部完成。", false);
       return;
     }
+    const runId = ++batchRunSeq;
+    const intentSeq = taskIntentSeq;
+    const isCurrentRun = () => state.batch.runId === runId &&
+      state.batch.items === queueItems && taskIntentSeq === intentSeq;
+    state.batch.runId = runId;
     state.batch.busy = true;
     setLoading(true);
     setMessage("正在按顺序识别 " + targets.length + " 张图纸…", false);
     startProcessAnimation();
+    renderBatch();
     let lastSuccess = null;
     for (const item of targets) {
+      if (!isCurrentRun()) return;
       item.status = "processing";
       item.error = "";
       renderBatch();
       try {
-        item.payload = await recognizeBatchItem(item);
+        const payload = await recognizeBatchItem(item);
+        // 队列被清空、任务意图变化或另一轮批量启动后，旧响应只能丢弃。
+        if (!isCurrentRun()) return;
+        item.payload = payload;
         item.status = "success";
         lastSuccess = item;
       } catch (error) {
+        if (!isCurrentRun()) return;
         item.status = "failed";
         item.error = error.message || "识别失败";
       }
       renderBatch();
     }
+    if (!isCurrentRun()) return;
     state.batch.busy = false;
+    state.batch.runId = 0;
     renderBatch();
     setLoading(false);
-    const failed = state.batch.items.filter((item) => item.status === "failed").length;
+    const failed = queueItems.filter((item) => item.status === "failed").length;
     if (lastSuccess) {
       completeProcessAnimation();
-      openBatchItem(lastSuccess);
-      setMessage("批量完成：" + (state.batch.items.length - failed) + " 成功，" + failed + " 失败。",
-        failed > 0);
+      const opened = openBatchItem(lastSuccess);
+      const summary = "批量完成：" + (queueItems.length - failed) + " 成功，" + failed + " 失败。";
+      if (opened) setMessage(summary, failed > 0);
+      else setMessage("批量识别已完成，但当前复核未保存或仍在处理中，结果未切换。", true);
     } else {
       processToken += 1;
       processStrip.classList.add("hidden");
@@ -2109,6 +2135,8 @@
       open.dataset.taskId = item.task_id;
       open.dataset.version = String(item.result_version);
       open.textContent = "载入";
+      open.disabled = state.batch.busy;
+      open.title = state.batch.busy ? "批量识别完成后可载入其他任务" : "载入该任务版本";
       open.addEventListener("click", () => openArchivedSnapshot(item));
       const libraryExportButton = document.createElement("button");
       libraryExportButton.type = "button";
@@ -2155,7 +2183,8 @@
       state.library.page = Number(data.page) || state.library.page;
       state.library.pageSize = Number(data.page_size) || state.library.pageSize;
       renderLibrary();
-      setLibraryStatusText(data.items && data.items.length ? "" : "没有符合条件的图纸。");
+      const busyMessage = state.batch.busy ? "批量识别进行中：可查询，完成后再载入任务。" : "";
+      setLibraryStatusText(busyMessage || (data.items && data.items.length ? "" : "没有符合条件的图纸。"));
     } catch (error) {
       if (requestSeq !== libraryQuerySeq) return;
       state.library.items = [];
@@ -2163,6 +2192,13 @@
       renderLibrary();
       setLibraryStatusText(error.message || "图纸库查询失败，请稍后重试。", "error");
     }
+  }
+
+  function syncLibraryBatchState() {
+    document.querySelectorAll(".library-open").forEach((button) => {
+      button.disabled = state.batch.busy;
+      button.title = state.batch.busy ? "批量识别完成后可载入其他任务" : "载入该任务版本";
+    });
   }
 
   function openLibrary() {
