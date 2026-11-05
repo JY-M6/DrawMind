@@ -169,3 +169,41 @@ def test_title_row_uses_vertical_overlap_not_top_only():
     title = next(region for region in regions if region["type"] == "title_block")
 
     assert "b006" in title["block_ids"]
+
+
+def test_title_block_keeps_values_at_canvas_right_edge():
+    """极窄标题栏也不能漏掉贴近图像右边界的值块。
+
+    标题栏按「右下角先验 + 同排标签密度」判定，不设置标题栏右边界；
+    右侧值块的右缘可以正好贴到原图右边界，不能被裁掉。
+    """
+    blocks = [
+        _block("零件号", 1500, 900, 60, 24, "b001"),
+        _block("JX-001", 1580, 900, 110, 24, "b002"),
+        _block("材料", 1500, 950, 60, 24, "b003"),
+        _block("45钢", 1580, 950, 110, 24, "b004"),
+    ]
+
+    report = analyze_regions(blocks, {"image_width": 1700, "image_height": 1200})
+    title = next(region for region in report["regions"] if region["type"] == "title_block")
+
+    assert title["block_ids"] == ["b001", "b002", "b003", "b004"]
+    assert title["bbox"]["left"] + title["bbox"]["width"] == 1690
+    assert report["meta"]["basis"] == REGION_BASIS_IMAGE
+
+
+def test_title_block_does_not_collect_unrelated_block_left_of_label():
+    """标签左侧的无关尺寸不能被顺手并进标题栏。"""
+    blocks = [
+        _block("25", 1450, 900, 40, 24, "dim"),
+        _block("零件号", 1500, 900, 60, 24, "b001"),
+        _block("JX-001", 1580, 900, 110, 24, "b002"),
+        _block("材料", 1500, 950, 60, 24, "b003"),
+        _block("45钢", 1580, 950, 110, 24, "b004"),
+    ]
+
+    regions = analyze_regions(blocks, {"image_width": 1700, "image_height": 1200})["regions"]
+    by_type = {region["type"]: region for region in regions}
+
+    assert by_type["drawing_area"]["block_ids"] == ["dim"]
+    assert "dim" not in by_type["title_block"]["block_ids"]
