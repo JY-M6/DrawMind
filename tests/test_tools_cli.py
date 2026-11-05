@@ -697,6 +697,154 @@ def test_conversion_marks_missing_mode_as_unmarked(tmp_path):
     assert record["mode"] == "未标记"
 
 
+# ---------- 入库：生成待填骨架只写事实，不猜许可/来源/分组 ----------
+
+def _incoming_images(tmp_path, sizes=((8, 6), (10, 4))):
+    root = tmp_path / "incoming"
+    root.mkdir(parents=True, exist_ok=True)
+    for index, (width, height) in enumerate(sizes):
+        Image.new("RGB", (width, height), (30 * index % 200, 90, 140)).save(
+            root / f"d{index + 1}.png"
+        )
+    return root
+
+
+def test_dataset_intake_init_writes_only_facts(tmp_path):
+    root = _incoming_images(tmp_path)
+    out = tmp_path / "annotations.jsonl"
+
+    init = _run("tools/dataset_intake.py", "init", "--images", str(root), "--out", str(out))
+    assert init.returncode == 0, init.stderr
+
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(rows) == 2
+    assert rows[0]["image"] == "d1.png"
+    assert (rows[0]["image_width"], rows[0]["image_height"]) == (8, 6)
+    assert (rows[1]["image_width"], rows[1]["image_height"]) == (10, 4)
+    assert len(rows[0]["file_sha256"]) == 64
+    # 这四项必须由人确认，工具不能替标注员猜。
+    assert rows[0]["source"] is None
+    assert rows[0]["license"] is None
+    assert rows[0]["kind"] is None
+    assert rows[0]["group"] is None
+    assert rows[0]["split"] is None
+    assert rows[0]["engineering_items"] == []
+
+
+def test_dataset_intake_init_refuses_to_overwrite_annotations(tmp_path):
+    root = _incoming_images(tmp_path)
+    out = tmp_path / "annotations.jsonl"
+    assert _run("tools/dataset_intake.py", "init", "--images", str(root), "--out", str(out)).returncode == 0
+
+    marker = out.read_text(encoding="utf-8")
+    again = _run("tools/dataset_intake.py", "init", "--images", str(root), "--out", str(out))
+    assert again.returncode == 2
+    assert "--force" in again.stderr
+    # 已填内容不能被悄悄覆盖
+    assert out.read_text(encoding="utf-8") == marker
+
+
+def test_dataset_intake_init_rejects_empty_directory(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = _run(
+        "tools/dataset_intake.py", "init",
+        "--images", str(empty), "--out", str(tmp_path / "a.jsonl"),
+    )
+    assert result.returncode == 2
+    assert "没有找到图片" in result.stderr
+
+
+# ---------- 合格判定：阻塞与提醒分开，且不写文件 ----------
+
+def _ready_package(tmp_path, count=2):
+    root, raw = _raw_dataset(tmp_path, count=count)
+    plan = _plan(root, raw)
+    return root, plan
+
+
+def test_dataset_intake_check_accepts_ready_package(tmp_path):
+    root, plan = _ready_package(tmp_path)
+
+    result = _run(
+        "tools/dataset_intake.py", "check",
+        "--root", str(root), "--annotations", str(plan),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "结论：可以入库" in result.stdout
+    assert "阻塞项：无" in result.stdout
+
+
+def test_dataset_intake_check_blocks_missing_license(tmp_path):
+    root, raw = _raw_dataset(tmp_path, count=1)
+    lines = [json.loads(line) for line in raw.read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines[0]["license"] = None
+    broken = tmp_path / "broken.jsonl"
+    broken.write_text(
+        "\n".join(json.dumps(line, ensure_ascii=False) for line in lines) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _run(
+        "tools/dataset_intake.py", "check",
+        "--root", str(root), "--annotations", str(broken),
+    )
+    assert result.returncode == 2
+    assert "许可" in result.stdout
+    assert "结论：现在不能入库" in result.stdout
+
+
+def test_dataset_intake_check_reports_target_shortfall_as_warning(tmp_path):
+    root, plan = _ready_package(tmp_path, count=2)
+
+    result = _run(
+        "tools/dataset_intake.py", "check",
+        "--root", str(root), "--annotations", str(plan), "--target", "20",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "还差 18 张" in result.stdout
+
+
+def test_dataset_intake_check_requires_test_split_only_when_asked(tmp_path):
+    root, plan = _ready_package(tmp_path, count=2)
+
+    relaxed = _run("tools/dataset_intake.py", "check", "--root", str(root), "--annotations", str(plan))
+    assert relaxed.returncode == 0
+
+    strict = _run(
+        "tools/dataset_intake.py", "check",
+        "--root", str(root), "--annotations", str(plan), "--require-test",
+    )
+    assert strict.returncode == 2
+    assert "test split" in strict.stdout
+
+
+def test_dataset_intake_check_json_is_machine_readable(tmp_path):
+    root, plan = _ready_package(tmp_path, count=2)
+
+    result = _run(
+        "tools/dataset_intake.py", "check",
+        "--root", str(root), "--annotations", str(plan), "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["ready"] is True
+    assert report["facts"]["samples"] == 2
+    assert report["blocking"] == []
+    assert isinstance(report["warnings"], list)
+
+
+def test_dataset_intake_check_never_writes_files(tmp_path):
+    """判定只报告，不落盘：输入包可能还在评审中，不能被工具改动。"""
+    root, plan = _ready_package(tmp_path, count=2)
+
+    before = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*"))
+    _run("tools/dataset_intake.py", "check", "--root", str(root), "--annotations", str(plan), "--target", "20")
+    after = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*"))
+
+    assert before == after
+
+
 def test_cli_cloud_output_keeps_null_structured_field(tmp_path):
     """解析产物里「没解析出来」是 `键: null`，转换后必须原样保留。
 
