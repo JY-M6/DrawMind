@@ -518,7 +518,6 @@ def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
     assert regions == ["title_block", "drawing_area", None]
 
 
-
 def test_parser_gap_report_classifies_coverage(tmp_path):
     """规则覆盖体检要把「完全命中 / 拆分覆盖 / 未解析 / 原文不一致」分开。
 
@@ -569,8 +568,6 @@ def test_parser_gap_report_without_bare_number_leaves_bare_unparsed(tmp_path):
     totals = json.loads(out.read_text(encoding="utf-8"))["totals"]
     assert totals["unparsed"] == 1
     assert totals["text_match"] == 0
-
-
 
 
 def test_conversion_tolerates_non_list_regions(tmp_path):
@@ -643,6 +640,61 @@ def test_conflicting_duplicate_region_id_is_dropped(tmp_path):
     record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
     # 映射不到时干脆不带该键，评分侧按「未标注」处理。
     assert record["engineering_items"][0].get("region") is None
+
+
+def test_conversion_carries_prediction_mode(tmp_path):
+    """转换器把 task.mode 带进预测，评分才能区分实时与演示。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "job001", [{"type": "diameter", "raw_text": "4-Ø10"}], [])
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
+
+    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert record["mode"] == "live"
+
+
+def test_conversion_marks_missing_mode_as_unmarked(tmp_path):
+    """输出里没有 task.mode 时记「未标记」，不能默认成 live。"""
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(tmp_path, "job001", [{"type": "diameter", "raw_text": "4-Ø10"}], [])
+    job = outputs / "job001.json"
+    payload = json.loads(job.read_text(encoding="utf-8"))
+    payload["task"].pop("mode")
+    job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
+
+    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert record["mode"] == "未标记"
 
 
 def test_cli_cloud_output_keeps_null_structured_field(tmp_path):
