@@ -232,7 +232,7 @@ def test_cli_compare_rejects_tampered_report(tmp_path):
 # ---------- 真实云输出 → 评分预测文件（T14 / 华为云接入） ----------
 
 
-def _cloud_output(tmp_path, job_id, items, blocks):
+def _cloud_output(tmp_path, job_id, items, blocks, regions=None):
     """造一份 app 的真实输出：结构化结果 + 云端原响应。"""
 
     outputs = tmp_path / "outputs"
@@ -254,6 +254,7 @@ def _cloud_output(tmp_path, job_id, items, blocks):
             "rule_version": "2026.11-b0.2",
             "fields": [{"type": "material", "value": "45钢"}],
             "engineering_items": items,
+            "regions": regions or [],
         },
         "blocks": blocks,
     }
@@ -471,6 +472,50 @@ def test_conversion_writes_atomically(tmp_path, monkeypatch):
 
     # 目标文件不能被创建或截断
     assert not out.exists()
+
+
+def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
+    """app 的 region_id 要翻成语义 region，否则预测侧 FP 全进「未标注」桶。
+
+    封存真值用的是 `title_block` / `drawing_area` 这类语义标签，app 的条目只带
+    运行时 `region_id`。转换器必须按 `result.regions[]` 做映射，区域级精确率才有意义。
+    """
+    root, raw = _raw_dataset(tmp_path, count=1)
+    plan = _plan(root, raw)
+    build = _run(
+        "tools/seal_dataset.py", "build",
+        "--root", str(root), "--dataset", str(plan),
+        "--name", "cli-set", "--out", str(tmp_path / "seal.json"),
+    )
+    assert build.returncode == 0, build.stderr
+
+    outputs = _cloud_output(
+        tmp_path,
+        "job001",
+        [
+            {"type": "diameter", "raw_text": "4-Ø10", "region_id": "R1"},
+            {"type": "diameter", "raw_text": "Ø99", "region_id": "R2"},
+            {"type": "diameter", "raw_text": "Ø88", "region_id": "R404"},
+        ],
+        [],
+        regions=[
+            {"region_id": "R1", "type": "title_block"},
+            {"region_id": "R2", "type": "drawing_area"},
+            {"region_id": "R3", "type": "unknown_type"},
+        ],
+    )
+    convert = _run(
+        "tools/cloud_output_to_predictions.py",
+        "--outputs", str(outputs),
+        "--seal", str(tmp_path / "seal.json"),
+        "--out", str(tmp_path / "preds.jsonl"),
+        "--map", "job001=c0",
+    )
+    assert convert.returncode == 0, convert.stderr
+
+    record = json.loads((tmp_path / "preds.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    regions = [item.get("region") for item in record["engineering_items"]]
+    assert regions == ["title_block", "drawing_area", None]
 
 
 def test_cli_cloud_output_keeps_null_structured_field(tmp_path):

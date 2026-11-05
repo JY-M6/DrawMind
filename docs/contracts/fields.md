@@ -107,8 +107,13 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `thread` | 螺纹 | `M8×1.25-6H` | thread={nominal_diameter:8, pitch:1.25, tolerance_class:"6H", hand:null, engagement:null} |
 | `thread`（带旋合长度） | 螺纹 | `M10-6H-S` | thread={nominal_diameter:10, pitch:null, tolerance_class:"6H", hand:null, engagement:"S"} |
 | `thread`（管螺纹） | 管螺纹 | `G1/2` | thread={series:"G", size:"1/2", tolerance_class:null, kind:"pipe"} |
+| `thread`（梯形螺纹） | 梯形螺纹 | `Tr16×4` | thread={nominal_diameter:16, pitch:4, series:"TR", kind:"trapezoidal"} |
 | `roughness` | 粗糙度 | `Ra3.2` | value=3.2，roughness={kind:"ra"} |
 | `chamfer` | 倒角 | `C2` | value=2 |
+
+> `region_id` 是运行时区域编号（由 `regions[]` 生成），不是真值标注。
+> 封存真值的条目可选带 **`region`** 语义标签（`title_block` / `technical_notes` /
+> `drawing_area`），供区域级评测分桶；不写就进「未标注」，不从 `region_id` 或坐标反推。
 
 ### 公差
 

@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from services.dataset_seal import SealError, load_seal, verify_seal  # noqa: E402
+from services.dataset_seal import ITEM_REGIONS, SealError, load_seal, verify_seal  # noqa: E402
 
 
 def _looks_like_uuid(name: str) -> bool:
@@ -203,6 +203,15 @@ def convert(
             if isinstance(block, dict)
         }
         task = payload.get("task") or {}
+        # app 的条目带的是运行时 region_id，封存真值用的是语义 region。
+        # 这里按 regions[] 把 region_id 翻成语义标签，否则预测侧的 FP 会全部落进
+        # 「未标注」桶，区域级精确率失去意义。
+        region_types = {
+            str(region.get("region_id")): str(region.get("type"))
+            for region in result.get("regions") or []
+            if isinstance(region, dict)
+            and str(region.get("type")) in ITEM_REGIONS
+        }
 
         items = []
         for item in result.get("engineering_items") or []:
@@ -212,6 +221,13 @@ def convert(
                 "type": item.get("type"),
                 "raw_text": item.get("raw_text"),
             }
+            region = str(item.get("region") or "").strip()
+            if region in ITEM_REGIONS:
+                entry["region"] = region
+            else:
+                mapped = region_types.get(str(item.get("region_id") or "").strip())
+                if mapped:
+                    entry["region"] = mapped
             box = _item_box(item, blocks)
             if box:
                 entry["box"] = box
