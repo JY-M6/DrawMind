@@ -152,7 +152,7 @@ def test_rule_version_is_stamped_on_result_and_issues():
     result = parse_document(build_blocks(["M10×3", "Ra150"]), filename="version.png")
 
     assert result["schema_version"] == SCHEMA_VERSION == "2026.10-b0.1"
-    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.2"
+    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.8"
     assert result["issues"]
     assert {issue["rule_version"] for issue in result["issues"]} == {RULE_VERSION}
 # ---------- 审计补充：常见写法不能误报 ----------
@@ -177,3 +177,78 @@ def test_it_grade_is_not_a_fit_code_error():
 
 def test_combined_thread_class_is_accepted():
     assert "thread_class_suspected" not in _rules("M8×1.25-6H/6g", "M8×1.25-4H5H")
+
+
+def test_thread_engagement_group_is_accepted():
+    assert "thread_class_suspected" not in _rules("M10-6H-S", "M10×1.5-6H-S", "M8-6H-L")
+
+
+def test_engagement_without_tolerance_class_is_flagged():
+    issues = [issue for issue in parse_document(
+        build_blocks(["M10-S"]), filename="t09.png"
+    )["issues"] if issue["rule_id"] == "thread_class_suspected"]
+
+    assert len(issues) == 1
+    assert "缺少公差带" in issues[0]["message"]
+
+
+def test_rmax_and_rmr_ranges_are_checked():
+    # Rmax 与 Rz 同为最大轮廓高度，沿用同一上限；Rmr 是百分比。
+    assert "roughness_out_of_range" not in _rules("Rmax6.3", "Rmr80")
+    assert "roughness_out_of_range" in _rules("Rmax2000")
+    assert "roughness_out_of_range" in _rules("Rmr120")
+
+
+# ---------- 螺纹系列：M 的表不能套到 Tr / 管螺纹上 ----------
+
+def test_trapezoidal_thread_pitch_is_not_judged_by_metric_coarse_table():
+    """Tr16×4 的粗牙螺距就是 4，拿 M16 的粗牙 2 去比会误报「细牙不可能更大」。
+
+    两条标准各自的螺距系列不同：GB/T 5796 的 Tr 粗牙是大螺距，GB/T 197 的 M
+    粗牙是小螺距。校核必须按 series 选表，不能因为结构都叫 thread 就共用一张表。
+    """
+    result = parse_document(build_blocks(["Tr16×4"]), filename="t09.png")
+    rules = [issue["rule_id"] for issue in result["issues"]]
+
+    assert "thread_pitch_suspected" not in rules
+    item = result["engineering_items"][0]
+    assert item["thread"]["series"] == "TR"
+    assert item["thread"]["kind"] == "trapezoidal"
+
+
+def test_trapezoidal_thread_class_is_not_judged_by_metric_letter_table():
+    """Tr40×7-8c 的 8c 是 GB/T 5796 的外螺纹公差带，不在 GB/T 197 的位置代号表里。
+
+    词表判定只对公制普通螺纹生效；表外系列没有对应标准表时一律不触发。
+    """
+    assert "thread_class_suspected" not in _rules("Tr40×7-8c", "Tr40×7-7e")
+
+
+def test_metric_thread_abnormal_pitch_still_flagged():
+    # 正例：限定系列的改动不能把 M 的螺距校核一起关掉。
+    assert "thread_pitch_suspected" in _rules("M16×4")
+    assert "thread_pitch_suspected" not in _rules("M16×2")
+
+
+def test_metric_thread_class_table_still_applies():
+    # 正例：公制公差带词表照常判，非公制系列才豁免。
+    assert "thread_class_suspected" in _rules("M8-7Q")
+    assert "thread_class_suspected" not in _rules("M8-6H")
+
+
+def test_thread_without_series_keeps_metric_rules():
+    """旧条目没有 series 键，必须按公制处理，不能因为新增字段而漏判。"""
+
+    from services.mechanical_checks import _check_thread
+
+    findings: list[dict] = []
+    _check_thread(
+        {
+            "type": "thread",
+            "raw_text": "M10×3",
+            "thread": {"nominal_diameter": 10.0, "pitch": 3.0},
+        },
+        findings,
+    )
+
+    assert [finding["rule_id"] for finding in findings] == ["thread_pitch_suspected"]

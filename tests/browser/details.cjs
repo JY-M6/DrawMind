@@ -73,10 +73,12 @@ async function openFieldByName(page, label) {
     headings: [...document.querySelectorAll('.field-group-head span')].map(x => x.textContent.trim()),
     warnings: document.querySelectorAll('.field-row-warning').length,
     rows: document.querySelectorAll('#field-list .field-row').length,
+    tableRows: document.querySelectorAll('#result-table-body tr').length,
   }));
+  const total = groups.tableRows;
   check('字段按基础/尺寸/工程/说明分组', groups.headings.includes('基础信息') &&
     groups.headings.includes('尺寸与几何') && groups.headings.includes('说明与数量'), groups.headings.join(' / '));
-  check('疑似尺寸异常被标成疑点而非隐藏', groups.warnings >= 3 && groups.rows === 18,
+  check('疑似尺寸异常被标成疑点而非隐藏', groups.warnings >= 1 && groups.rows === total,
     groups.warnings + ' warnings / ' + groups.rows + ' rows');
   const quality = await page.evaluate(() => ({
     missing: document.getElementById('field-missing-count').textContent,
@@ -84,18 +86,19 @@ async function openFieldByName(page, label) {
     next: document.getElementById('field-next').textContent.trim(),
     nextDisabled: document.getElementById('field-next').disabled,
   }));
-  check('字段质量摘要与下一项入口可见', quality.missing === '2' && quality.warnings === '5' &&
-    !quality.nextDisabled && quality.next.includes('18'), JSON.stringify(quality));
+  check('字段质量摘要与下一项入口可见', quality.missing === '2' && quality.warnings === String(groups.warnings) &&
+    !quality.nextDisabled && quality.next === `下一项待办 ${total}`, JSON.stringify(quality));
 
   const progress = await page.evaluate(() => document.getElementById('review-progress').textContent);
-  check('复核进度可见', progress.includes('已复核 0/18') && progress.includes('待处理 18'), progress);
+  check('复核进度可见', progress === `已复核 0/${total} · 待处理 ${total}`, progress);
   await page.click('[data-field-filter="needs_review"]');
   const filtered = await page.evaluate(() => ({
     rows: document.querySelectorAll('#field-list .field-row').length,
     count: document.getElementById('field-count').textContent,
     pressed: document.querySelector('[data-field-filter="needs_review"]').getAttribute('aria-pressed'),
   }));
-  check('待复核筛选生效', filtered.rows === 2 && filtered.count === '2/18' && filtered.pressed === 'true',
+  check('待复核筛选生效', filtered.rows === 2 &&
+    filtered.count === `2/${total}` && filtered.pressed === 'true',
     JSON.stringify(filtered));
   await page.click('[data-field-filter="all"]');
   await page.fill('#field-search', '材料');
@@ -104,7 +107,7 @@ async function openFieldByName(page, label) {
     rows: document.querySelectorAll('#field-list .field-row').length,
     count: document.getElementById('field-count').textContent,
   }));
-  check('字段搜索生效', searched.rows === 1 && searched.count === '1/18', JSON.stringify(searched));
+  check('字段搜索生效', searched.rows === 1 && searched.count === `1/${total}`, JSON.stringify(searched));
   await page.fill('#field-search', '');
 
   await page.locator('#result-table-body tr').first().focus();

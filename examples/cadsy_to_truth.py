@@ -57,10 +57,12 @@ FIELD_LABELS = (
 )
 
 # 工程条目的粗分类提示，只用于分层报告，不替代人工真值。
+# ⌀（U+2300 DIAMETER SIGN）与 Ø（U+00D8）同义但不同码位，CAD 图纸常用 ⌀；
+# 漏掉它会让 298 条直径标注被误判成其它类型。
 ITEM_HINTS = (
     ("thread", re.compile(r"^\s*M\s*\d", re.I)),
     ("roughness", re.compile(r"R[az]\s*\d", re.I)),
-    ("diameter", re.compile(r"[ØΦφ]\s*\d")),
+    ("diameter", re.compile(r"[ØΦφ⌀]\s*\d")),
     ("radius", re.compile(r"(?<![A-Za-z])R\s*\d")),
     ("angle", re.compile(r"\d\s*°")),
     ("tolerance", re.compile(r"±|[+\-]\s*\d+(?:\.\d+)?"))

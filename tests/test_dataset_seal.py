@@ -13,6 +13,7 @@ from PIL import Image
 from services.dataset_seal import (
     SealError,
     _digest,
+    _normalize_group,
     assign_splits,
     build_seal,
     load_seal,
@@ -232,50 +233,7 @@ def _entries(count, group_size=3):
     ]
 
 
-def test_assign_splits_keeps_groups_whole():
-    assigned, stats = assign_splits(_entries(12), (2, 1, 1))
-
-    by_group: dict[str, set[str]] = {}
-    for entry in assigned:
-        by_group.setdefault(entry["group"], set()).add(entry["split"])
-    assert all(len(splits) == 1 for splits in by_group.values())
-    assert stats["counts"] == {"dev": 6, "validation": 3, "test": 3}
-    assert stats["empty_splits"] == []
-
-
-def test_assign_splits_is_deterministic():
-    first, _ = assign_splits(_entries(12), (2, 1, 1), seed="drawmind")
-    second, _ = assign_splits(_entries(12), (2, 1, 1), seed="drawmind")
-
-    assert [entry["split"] for entry in first] == [entry["split"] for entry in second]
-
-
-def test_assign_splits_reports_empty_splits():
-    _, stats = assign_splits(_entries(6), (45, 15, 30))
-
-    assert stats["empty_splits"]  # 数据太少时明确报告，而不是假装分成三份
-
-
-def test_assign_splits_requires_group():
-    with pytest.raises(SealError) as error:
-        assign_splits([{"sample_id": "s1", "split": "dev"}], (1, 1, 1))
-
-    assert "缺少 group" in str(error.value)
-
-
-def test_assign_splits_rejects_bad_ratios():
-    with pytest.raises(SealError):
-        assign_splits(_entries(6), (0, 0, 0))
-
-
 # ---------- 分组：按 group 切分，同组不跨 split ----------
-
-def _entries(count, group_size=3):
-    return [
-        {"sample_id": f"s{index}", "group": f"g{index // group_size}", "split": "dev"}
-        for index in range(count)
-    ]
-
 
 def test_assign_splits_keeps_groups_whole():
     assigned, stats = assign_splits(_entries(12), (2, 1, 1))
@@ -673,3 +631,149 @@ def test_exif_orientation_without_boxes_is_recorded(tmp_path):
     seal = build_seal(root, root / "dataset.jsonl", "orientation")
 
     assert seal["files"][0]["orientation"] == 6
+
+
+# ---------- 分组归一：写法差异不该让同组检查空转 ----------
+
+def test_group_normalization_covers_separator_and_width_variants():
+    """分隔符写法差异与全角字符不应把同一个零件家族拆成两组。"""
+
+    from services.dataset_seal import _normalize_group
+
+    assert _normalize_group("Template-A") == _normalize_group("template-a")
+    assert _normalize_group("part 1") == _normalize_group("part/1")
+    assert _normalize_group("part_1") == _normalize_group("part-1")
+    assert _normalize_group("ＡＢ") == _normalize_group("AB")
+
+
+def test_assign_splits_uses_normalized_group():
+    """切分必须按归一后的 group 分组，否则同组样本可能跨 split。
+
+    build 阶段用的是归一 group；这里用原始 group 切分的话，
+    「Template-A」与「template-a」会被当成两组，同组样本因此跨 split 分布。
+    """
+
+    entries = [
+        {"sample_id": "s1", "group": "Template-A"},
+        {"sample_id": "s2", "group": "template-a"},
+        {"sample_id": "s3", "group": "part/1"},
+        {"sample_id": "s4", "group": "part_1"},
+    ]
+
+    assigned, _ = assign_splits(entries, (1, 1, 1))
+
+    # 必须按**归一后的** group 检查：按原始字符串分组的话，
+    # 「Template-A」和「template-a」会算成两组，断言恒真、测不出问题。
+    by_group: dict[str, set[str]] = {}
+    for entry in assigned:
+        by_group.setdefault(_normalize_group(entry["group"]), set()).add(entry["split"])
+    assert all(len(splits) == 1 for splits in by_group.values())
+    # 归一后应当只有两组，且两组落在不同 split
+    assert len(by_group) == 2
+    assert sorted(len(splits) for splits in by_group.values()) == [1, 1]
+
+
+# ---------- NaN/Infinity：能通过 JSON 解析进来，必须在源头拒绝 ----------
+
+def test_non_finite_item_value_is_rejected(tmp_path):
+    """NaN/Infinity 能被 Python 的 json 解析接受，不能带着进封存件。
+
+    写进评分报告时会抛未捕获异常，而且它们永远比不出大小。
+    """
+
+    sample = _sample("s1", engineering_items=[
+        {"type": "diameter", "raw_text": "Ø10", "quantity": float("nan")},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "NaN/Infinity" in str(error.value)
+
+
+def test_non_finite_field_value_is_rejected(tmp_path):
+    sample = _sample("s1", fields=[
+        {"type": "material", "value": float("inf")},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "NaN/Infinity" in str(error.value)
+
+
+def test_non_finite_nested_thread_value_is_rejected(tmp_path):
+    """嵌套结构里的 NaN 也要拦住，不能只看顶层字段。"""
+
+    sample = _sample("s1", engineering_items=[
+        {"type": "thread", "raw_text": "M8×1.25",
+         "thread": {"nominal_diameter": 8.0, "pitch": float("nan")}},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "NaN/Infinity" in str(error.value)
+
+
+# ---------- 分组归一：写法差异不该让同组检查空转 ----------
+
+def test_boolean_in_structured_field_is_rejected(tmp_path):
+    """数值字段写 true/false 必须拒绝。
+
+    Python 里 bool 是 int 的子类，`True == 1`：真值把 quantity 写成 true 时，
+    它会变成数量 1，与预测的 quantity: 1 判成一致——真值里的布尔笔误会
+    静默变成合法数值。
+    """
+
+    sample = _sample("s1", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "quantity": True},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "布尔值" in str(error.value)
+
+
+def test_boolean_in_nested_thread_value_is_rejected(tmp_path):
+    sample = _sample("s1", engineering_items=[
+        {"type": "thread", "raw_text": "M8×1.25",
+         "thread": {"nominal_diameter": 8.0, "tolerance_class": True}},
+    ])
+
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [sample])
+
+    assert "布尔值" in str(error.value)
+
+
+
+
+# ---------- 区域真值：可选标注，写错必须拒绝 ----------
+
+def test_item_region_is_preserved_in_seal(tmp_path):
+    _, seal = _build(tmp_path, [_sample("s1", engineering_items=[
+        {"type": "diameter", "raw_text": "4-Ø10", "region": "drawing_area"},
+    ])])
+
+    assert seal["samples"][0]["engineering_items"][0]["region"] == "drawing_area"
+    # 不写区域时保持 None，不从坐标反推。
+    assert seal["samples"][0]["region_basis"] == "image_canvas"
+
+
+def test_unknown_item_region_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [_sample("s1", engineering_items=[
+            {"type": "diameter", "raw_text": "4-Ø10", "region": "view_north"},
+        ])])
+
+    assert "region=" in str(error.value)
+    assert "不在" in str(error.value)
+
+
+def test_unknown_region_basis_is_rejected(tmp_path):
+    with pytest.raises(SealError) as error:
+        _build(tmp_path, [_sample("s1", region_basis="guessed")])
+
+    assert "region_basis" in str(error.value)

@@ -279,3 +279,272 @@ def test_common_gdt_symbols_are_reported():
     assert len(matched) == 1
     assert "4 处" in matched[0]["message"]
     assert "⊥" in matched[0]["message"]
+
+
+# ---------- 直径符号与原文保真（2026-11-02） ----------
+
+
+def test_diameter_sign_u2300_is_normalized():
+    """⌀（U+2300）与 Ø（U+00D8）同义：漏掉会让符号在原文里丢失。"""
+
+    items = _items(_run("⌀3 ±0.05"), "diameter")
+    assert items[0]["raw_text"] == "Ø3 ±0.05"
+
+    items = _items(_run("⌀3"), "diameter")
+    assert items[0]["raw_text"] == "Ø3"
+
+
+def test_trailing_markers_stay_in_raw_text():
+    """深度、通孔、沉孔、配合代号是图上真实内容，raw_text 不能截断。"""
+
+    assert _items(_run("⌀3 ±0.05 ↧10"), "diameter")[0]["raw_text"] == "Ø3 ±0.05 ↧10"
+    assert _items(_run("⌀3 THRU"), "diameter")[0]["raw_text"] == "Ø3 THRU"
+    assert _items(_run("Ø50 H7/h6"), "diameter")[0]["raw_text"] == "Ø50 H7/h6"
+    assert _items(_run("⌀4 ↧6 ⌴⌀6.5 ↧4"), "diameter")[0]["raw_text"] == "Ø4 ↧6"
+
+
+def test_distribution_marker_keeps_its_value():
+    """分布标记后面的数值是图上写出的值，raw_text 不能把它截掉。
+
+    raw_text 是评测的比对基准：「5×Ø8 PCD 100」被截成「5×Ø8 PCD」之后，
+    分布圆直径 100 就不在基准里了，真值与预测会因此对不上。
+    """
+
+    assert _items(_run("5×Ø8 PCD 100"), "diameter")[0]["raw_text"] == "5×Ø8 PCD 100"
+    assert _items(_run("4×⌀6.6 EQ 60"), "diameter")[0]["raw_text"] == "4×Ø6.6 EQ 60"
+
+
+def test_trapezoidal_thread_is_not_a_linear_dimension():
+    """梯形螺纹按 GB/T 5796 写 Tr16×4，不能当成线性尺寸丢掉 Tr 前缀。"""
+
+    item = _items(_run("Tr16×4"), "thread")[0]
+    assert item["raw_text"] == "Tr16×4"
+    assert item["thread"]["nominal_diameter"] == 16.0
+    assert item["thread"]["pitch"] == 4.0
+    assert item["thread"]["kind"] == "trapezoidal"
+    assert item["thread"]["series"] == "TR"
+    # 梯形螺纹不能同时被当成线性尺寸重复计入。
+    assert _items(_run("Tr16×4"), "linear") == []
+    # 普通公制螺纹仍是 metric，不能被梯形分支影响。
+    metric = _items(_run("M8×1.25"), "thread")[0]
+    assert metric["thread"]["kind"] == "metric"
+    assert metric["thread"]["series"] == "M"
+    # 没有螺纹前缀的「16×4」是普通尺寸，不得误判成螺纹。
+    assert _items(_run("16×4"), "thread") == []
+
+
+def test_gdt_frame_is_not_reported_as_a_diameter():
+    """形位公差帧 ⌀0.05 A 是公差带要求，不是零件直径，不能产出尺寸条目。
+
+    机械校核会用 gdt_unparsed 显式声明「形位公差未校核」，
+    解析层再补一个直径 0.05 的条目只会制造假阳性。
+    """
+
+    assert _items(_run("⌀0.05 A"), "diameter") == []
+    assert _items(_run("⌀0.05 A"), "linear") == []
+    assert _items(_run("⌀0.05 |A|B"), "diameter") == []
+    assert _items(_run("⌀0.05 A-B"), "diameter") == []
+    # 真实小直径不能被误伤。
+    assert _items(_run("⌀0.05"), "diameter")[0]["value"] == 0.05
+    # 真实尺寸后面跟字母也不是公差帧。
+    assert _items(_run("⌀10 A"), "diameter")[0]["value"] == 10.0
+    assert _items(_run("⌀12 h7"), "diameter")[0]["value"] == 12.0
+
+
+def test_angle_tolerance_keeps_its_degree_symbol():
+    """角度公差尾部单位符号是图上写出的内容，raw_text 不能截掉。
+
+    「30°±0.5°」截成「30°±0.5」后，看不出公差也是角度。
+    """
+
+    assert _items(_run("30°±0.5°"), "angle")[0]["raw_text"] == "30°±0.5°"
+    # 图上没写尾部 ° 时不补猜。
+    assert _items(_run("30°±0.5"), "angle")[0]["raw_text"] == "30°±0.5"
+
+
+def test_identifier_numbers_are_not_treated_as_dimensions():
+    """图号/件号里的数字段不是尺寸。"""
+
+    assert _items(_run("DWG-001"), "linear") == []
+    assert _items(_run("JX-2024-001"), "linear") == []
+    assert _items(_run("图号:DWG-001"), "linear") == []
+
+
+def test_deviation_written_with_hyphen_is_not_blocked():
+    """“10-0.05” 这样的偏差写法仍要能拆出尺寸。"""
+
+    items = _items(_run("10-0.05"), "linear")
+    assert items and items[0]["raw_text"] == "10"
+
+
+def test_bare_number_needs_context_or_explicit_allowance():
+    """裸数字默认不当尺寸；显式放行（视图区）才产出。"""
+
+    assert _items(_run("25"), "linear") == []
+
+    items = parse_engineering_items(
+        ["25"], [{"block_ids": ["b001"], "allow_bare_number": True}]
+    )
+    assert items[0]["raw_text"] == "25"
+def test_thread_engagement_group_is_parsed():
+    cases = {
+        "M10-6H-S": ("6H", "S", None),
+        "M10×1.5-6H-S": ("6H", "S", None),
+        "M8-6H-L": ("6H", "L", None),
+        "M12-6g-N-LH": ("6g", "N", "LH"),
+        "M10-6H-LH": ("6H", None, "LH"),
+    }
+    for text, (tolerance_class, engagement, hand) in cases.items():
+        result = _run(text)
+        thread = _items(result, "thread")[0]
+
+        assert thread["raw_text"] == text, text
+        assert thread["thread"]["tolerance_class"] == tolerance_class, text
+        assert thread["thread"]["engagement"] == engagement, text
+        assert thread["thread"]["hand"] == hand, text
+        assert _items(result, "linear") == [], text
+        assert result["dimensions"] == [text], text
+
+
+def test_engagement_letter_is_not_stolen_from_length_label():
+    # “L=20” 是长度标注，不能被当成旋合长度 L。
+    thread = _items(_run("M8-6H L=20"), "thread")[0]
+
+    assert thread["thread"]["engagement"] is None
+    assert thread["raw_text"] == "M8-6H"
+
+
+
+def test_decimal_comma_is_parsed_as_decimal_point():
+    """ISO 图纸常用小数逗号（22,5），不能截成 22。
+
+    raw_text 保留图上原样（逗号），数值按小数点解析；
+    评分比对时再由 normalize_value 统一，真值写逗号、预测写点也能匹配。
+    """
+
+    radius = _items(_run("R1,5"), "radius")[0]
+    assert radius["value"] == 1.5
+    assert radius["raw_text"] == "R1,5"
+
+    chamfer = _items(_run("C0,5"), "chamfer")[0]
+    assert chamfer["value"] == 0.5
+
+    diameter = _items(_run("⌀4,5"), "diameter")[0]
+    assert diameter["value"] == 4.5
+    assert diameter["raw_text"] == "Ø4,5"
+
+    thread = _items(_run("M8×1,25-6H"), "thread")[0]
+    assert thread["thread"]["pitch"] == 1.25
+    assert thread["thread"]["tolerance_class"] == "6H"
+
+    tolerance = _items(_run("⌀3 ±0,05 ↧10"), "diameter")[0]
+    assert tolerance["tolerance"]["upper"] == 0.05
+    assert tolerance["raw_text"] == "Ø3 ±0,05 ↧10"
+
+
+def test_decimal_comma_bare_number_in_drawing_area():
+    result = parse_engineering_items(["22,5"], [{"allow_bare_number": True}])
+
+    assert result[0]["type"] == "linear"
+    assert result[0]["value"] == 22.5
+    assert result[0]["raw_text"] == "22,5"
+
+
+def test_quantity_prefix_accepts_letter_x():
+    """`2X R5`、`4X C0.5` 的 X 是数量乘号，不能把数量丢掉。"""
+
+    radius = _items(_run("2X R5"), "radius")[0]
+    assert radius["quantity"] == 2
+    assert radius["raw_text"] == "2X R5"
+
+    chamfer = _items(_run("4X C0.5"), "chamfer")[0]
+    assert chamfer["quantity"] == 4
+    assert chamfer["raw_text"] == "4X C0.5"
+
+    thread = _items(_run("2X M8"), "thread")[0]
+    assert thread["quantity"] == 2
+
+    # 没有数量语义的普通尺寸不能被误加数量。
+    assert _items(_run("16×4"), "thread") == []
+
+
+def test_cone_angle_is_not_swallowed_as_diameter_extra_value():
+    """`⌵⌀12 × 82°` 的 82 是锥角，不是第二个直径值。
+
+    乘号后的数值如果紧跟 `°`，是角度而不是直径附加值；吞掉它会让角度整条丢失，
+    还会把 `82` 截成 `8`。`Ø32×120` 这类没有 ° 的第二段仍按 extra_values 保留。
+    """
+
+    items = parse_engineering_items(["⌵⌀12 X 82°"])
+    types = [(item["type"], item["raw_text"]) for item in items]
+
+    assert ("diameter", "Ø12") in types
+    assert ("angle", "82°") in types
+
+    plain = parse_engineering_items(["Ø32×120"])[0]
+    assert plain["value"] == 32.0
+    assert plain["extra_values"] == [120.0]
+
+
+# ---------- 数量前缀紧贴主体字母：不能把主体吃掉 ----------
+
+def test_quantity_prefix_glued_to_subject_keeps_subject():
+    """`3xR5`、`8xM6`、`4xC2` 里的 x 是数量乘号，主体不能被丢掉。
+
+    主体模式的 (?<![A-Za-z]) 保护本意是防止把单词里的 R/M/C 当标注开头；
+    但它同时会挡住紧贴的 x，让整条标注在技术区直接消失、在视图区退化成
+    「3」和「5」两个假条目。这里锁定两件事：主体仍在、数量仍在、原文完整。
+    """
+
+    radius = parse_engineering_items(["3xR5"])[0]
+    assert radius["type"] == "radius"
+    assert radius["quantity"] == 3
+    assert radius["raw_text"] == "3xR5"
+
+    thread = parse_engineering_items(["8xM6"])[0]
+    assert thread["type"] == "thread"
+    assert thread["quantity"] == 8
+
+    chamfer = parse_engineering_items(["4xC2"])[0]
+    assert chamfer["type"] == "chamfer"
+    assert chamfer["quantity"] == 4
+
+
+def test_glued_quantity_does_not_produce_bare_numbers_in_drawing_area():
+    """同一写法在视图区必须产出同一条主体，而不是两个裸数字。"""
+
+    items = parse_engineering_items(["3xR5"], [{"allow_bare_number": True}])
+
+    assert [(item["type"], item["raw_text"]) for item in items] == [("radius", "3xR5")]
+
+
+def test_fit_code_is_not_turned_into_multiplication():
+    """`50 X7` 是配合代号，X 后面没有空格，不能被当成乘号。"""
+
+    result = _run("配合：Ø50 X7")
+    diameters = _items(result, "diameter")
+
+    assert diameters[0]["fit_code"] == "X7"
+
+
+# ---------- 大写 X 两侧带空格：按乘号处理 ----------
+
+def test_uppercase_x_with_spaces_behaves_like_multiplication():
+    """`Ø32 X 120` 与 `Ø32X120` 必须同解，否则同一张图换空格就换个结果。"""
+
+    spaced = parse_engineering_items(["Ø32 X 120"])[0]
+    tight = parse_engineering_items(["Ø32X120"])[0]
+
+    assert spaced["type"] == tight["type"] == "diameter"
+    assert spaced["value"] == tight["value"] == 32.0
+    assert spaced["extra_values"] == tight["extra_values"] == [120.0]
+
+
+def test_uppercase_x_with_spaces_keeps_multi_dimension_together():
+    """`30 X 40 X 4 DEEP` 是一个槽的多维标注，不能拆成三个裸数字。"""
+
+    items = parse_engineering_items(["30 X 40 X 4 DEEP"], [{"allow_bare_number": True}])
+
+    assert len(items) == 1
+    assert items[0]["value"] == 30.0
+    assert items[0]["extra_values"] == [40.0, 4.0]

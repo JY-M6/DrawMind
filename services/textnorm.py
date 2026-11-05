@@ -10,7 +10,9 @@ import re
 import unicodedata
 
 # 直径符号的常见 OCR 变体，统一归一到 Ø。
-DIAMETER_SYMBOLS = ("Φ", "φ", "∅", "ø", "Ø", "%%c", "%%C")
+# ⌀（U+2300 DIAMETER SIGN）是 CAD/机械制图的常用写法，与 Ø（U+00D8）同义但不同码位；
+# 漏掉它会让「⌀3」既不被识别为直径，符号也会在 raw_text 里丢失。
+DIAMETER_SYMBOLS = ("Φ", "φ", "∅", "ø", "Ø", "⌀", "Ɑ", "%%c", "%%C")
 
 # 全角减号、短横等归一为半角减号，便于公差拆分。
 _DASH_VARIANTS = ("－", "–", "—", "−")
@@ -25,9 +27,11 @@ def normalize_line(line: str) -> str:
     for dash in _DASH_VARIANTS:
         line = line.replace(dash, "-")
     # 只在数字之间把 x/X/* 归一化为乘号，避免破坏图号、材料号中的字母。
-    # 小写 x / * 允许两侧有空格（Φ20 x 30）；大写 X 只在不带空格时转，
-    # 避免把配合代号 “50 X7” 写成 “50×7”。
+    # 小写 x / * 允许两侧有空格（Φ20 x 30）；大写 X 分两种情形，见下两行。
     line = re.sub(r"(?<=\d)\s*[x*]\s*(?=\d)", "×", line)
+    # 大写 X 两侧都带空格时才是乘号（`30 X 40`、`SLOT 3 X 7.5`）；
+    # `50 X7` 这类配合代号 X 后没有空格，不能被改成 `50×7`。
+    line = re.sub(r"(?<=\d)\s+X\s+(?=\d)", "×", line)
     line = re.sub(r"(?<=\d)X(?=\d)", "×", line)
     line = re.sub(r"[ \t]+", " ", line)
     return line.strip()

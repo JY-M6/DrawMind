@@ -20,47 +20,92 @@ DIMENSION_LABEL_RE = re.compile(
 )
 
 # 4-Ø10、4×M8、2-R5 中的数量前缀；排除负偏差的负号。
+# 注意：主体模式的前视保护写成 (?<![A-WYZa-wyz])，**故意放行 x/X**——
+# `3xR5`、`8xM6`、`4xC2` 的 x 是数量乘号，紧贴主体字母时若被当成单词的一部分，
+# 整条标注会直接丢失（技术区）或退化成两个假条目（视图区）。数量由本模式负责吃掉。
 QUANTITY_PREFIX_RE = re.compile(
-    r"(?<![\d.])(?P<quantity>\d{1,3})\s*[-×]\s*(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
+    r"(?<![\d.])(?P<quantity>\d{1,3})\s*[-×Xx*]\s*"
+    r"(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
 )
 
 THREAD_RE = re.compile(
-    r"(?<![A-Za-z])M\s*(?P<diameter>\d+(?:\.\d+)?)"
-    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+)?))?"
-    r"(?P<suffix>(?:\s*(?:LH|RH))?"
+    # 前缀必填：普通公制螺纹写 M8×1.25，梯形螺纹按 GB/T 5796 写 Tr16×4。
+    # 前缀缺失时不能当螺纹，否则「16×4」这类普通尺寸会被误判成螺纹。
+    r"(?<![A-WYZa-wyz])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
+    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))))?"
+    r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
-    r"(?:\s*(?:LH|RH))?)",
+    # 旋合长度组别 S/N/L 写在公差带之后（GB/T 197），例如 M10-6H-S。
+    r"(?:[-/\s]*(?P<engagement>[SNL])(?![A-Za-z0-9=:：]))?"
+    r"(?:[-/\s]*(?:LH|RH))?)",
 )
 
 ROUGHNESS_RE = re.compile(
-    r"(?<![A-Za-z])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:\.\d+)?)",
+    r"(?<![A-WYZa-wyz])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))",
     re.IGNORECASE,
 )
 
-CHAMFER_RE = re.compile(r"(?<![A-Za-z0-9])C\s*(?P<value>\d+(?:\.\d+)?)(?![A-Za-z0-9])")
+CHAMFER_RE = re.compile(r"(?<![A-WYZa-wyz0-9])C\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![A-Za-z0-9])")
 
-DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+)?)")
+DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
 
-RADIUS_RE = re.compile(r"(?<![A-Za-z])R\s*(?P<value>\d+(?:\.\d+)?)")
+# 形位公差帧：⌀0.05 A、⌀0.05 |A|B、⌀0.05 A-B。
+# 形位公差值按 GB/T 1182 通常远小于 1 mm，且后面跟基准字母；
+# 只有「小数值 + 基准字母」同时成立才判为公差帧，避免把 ⌀10 A 这类真实尺寸误伤。
+# 判为公差帧时不产出尺寸条目——它是形位公差要求，不是零件的直径，
+# 产出一个直径 0.05 的条目属于凭空多出的假阳性。
+GDT_FRAME_RE = re.compile(
+    r"Ø\s*(?P<value>0\.\d+)"
+    r"\s*(?:\|[A-Za-z]\|?|\|\|)?\s*"
+    r"(?:(?P<datum1>[A-Za-z])(?:\s*[-|]\s*(?P<datum2>[A-Za-z]))?)"
+    r"(?![A-Za-z0-9])"
+)
 
-ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+)?)\s*°")
+RADIUS_RE = re.compile(r"(?<![A-WYZa-wyz])R\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
 
-LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+)?)(?![\d.])")
+ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*°")
+
+LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![\d.])")
 
 # 管螺纹：G1/2、Rc1/2、NPT 1/2。只保留原文与系列，不推算螺距。
 PIPE_THREAD_RE = re.compile(
-    r"(?<![A-Za-z])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:\.\d+)?(?:/\d+)?)"
+    r"(?<![A-WYZa-wyz])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))(?:/\d+)?)"
     r"\s*(?P<class>[A-Za-z]?)(?![A-Za-z0-9])"
 )
 
 # 主体之后紧跟的第二种数值，如 Ø32×120 的 120。
-EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:\.\d+)?)")
+# 乘号后的第二个数值。后面紧跟 ° 时不算直径附加值：
+# 「⌵⌀12 × 82°」的 82 是锥角，吞成直径附加值会把角度整条丢掉。
+EXTRA_VALUE_RE = re.compile(
+    r"\s*×\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
+    r"(?![\d.])(?!,\d)(?!\s*°)"
+)
 
-SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:\.\d+)?)")
+# 跟在数值/主体之后、表示同一工程表达附加信息的标记。
+# 只用于把原文完整带进 raw_text，不参与分类，也不从中推断数值。
+#   ↧ 深度、⌵ 锥度、⌴ 沉孔、Ø 后续直径
+#   THRU 通孔、DEEP 深孔、EQUALLY/EQ/SP 分布、PCD 分布圆、SF 参考、A/F 形状公差
+#   H5 这类配合代号（无公差数值时也要带出）
+#
+# PCD/EQ/SP 这类分布标记后面可以跟一个数值（分布圆直径、等分数量、节距），
+# 截断它会让 raw_text 丢掉图上真实写出的值：raw_text 是评测的比对基准，
+# 「5×Ø8 PCD 100」被截成「5×Ø8 PCD」后，100 就不在基准里了。
+TRAILING_MARKER_RE = re.compile(
+    r"\s*(?:"
+    r"[↧⌵⌴]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))"              # 深度/锥度/沉孔
+    r"|[ØΦφ⌀]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))"            # 后续直径（沉孔第二段）
+    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))?"  # 通孔/深孔/分布标记（可带数值）
+    r"|[A-F]/[A-F]"                        # A/F 形状公差
+    r"|(?<![A-Za-z0-9])[Hh]\d{1,2}(?![A-Za-z0-9])"  # 配合代号 H5/h6
+    r")(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+
+SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
 
 DEVIATION_TOLERANCE_RE = re.compile(
-    r"\s*\(?\s*(?P<upper>[+\-]?\d+(?:\.\d+)?)\s*(?:/|\s)\s*"
-    r"(?P<lower>[+\-]?\d+(?:\.\d+)?)\s*\)?"
+    r"\s*\(?\s*(?P<upper>[+\-]?\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*(?:/|\s)\s*"
+    r"(?P<lower>[+\-]?\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*\)?"
 )
 
 # 配合代号只接受形位公差带常用字母，且排除 M（螺纹）与 R/C 开头的粗糙度、倒角写法。
@@ -73,7 +118,7 @@ UNIT_RE = re.compile(r"\s*(?P<unit>mm|MM|毫米)")
 
 # 公差或分隔符后缺少数值，例如 “120±”“Φ50 +0.02/”。
 INCOMPLETE_TAIL_HINT_RE = re.compile(
-    r"\s*(?:±\s*$|[+\-]?\s*\d+(?:\.\d+)?\s*/\s*$|[+\-]?\s*/\s*$|[+\-]\s*$)"
+    r"\s*(?:±\s*$|[+\-]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))\s*/\s*$|[+\-]?\s*/\s*$|[+\-]\s*$)"
 )
 
 # 按优先级排列的强符号模式；同一区间只归一个类型。
@@ -94,8 +139,10 @@ GEOMETRY_TYPES = ("thread", "diameter", "radius", "angle", "linear")
 def _to_float(value: str | None) -> float | None:
     if value is None:
         return None
+    # ISO 图纸常用小数逗号（22,5）；逗号只在这里当小数点处理，
+    # raw_text 仍保留图上原样，归一留给评分比对。
     try:
-        return float(value)
+        return float(str(value).replace(",", "."))
     except (TypeError, ValueError):
         return None
 
@@ -168,6 +215,25 @@ def _quantity_before(text: str, start: int) -> tuple[int | None, int]:
     return int(best.group("quantity")), best.start()
 
 
+def _extend_with_trailing_markers(line: str, end: int) -> int:
+    """把主体之后连续的附加标记并入 raw_text 的结束位置。
+
+    只向前吞并紧邻的标记，遇到别的内容立即停；标记本身不参与解析，
+    因此不会把「⌀3 ↧10」里的 10 当成直径值。
+    """
+
+    position = end
+    while True:
+        match = TRAILING_MARKER_RE.match(line, position)
+        if not match:
+            return position
+        # 标记与主体之间只能有空白或连接符，不跨越其它词。
+        between = line[position : match.start()].strip()
+        if between not in ("", "-", "–", "—", "×", "x", "*", "/", ","):
+            return position
+        position = match.end()
+
+
 def _build_item(
     *,
     item_type: str,
@@ -205,6 +271,13 @@ def _build_item(
         end += grade.end()
     unit, end = _parse_unit(line, end)
 
+    # 角度公差的尾部单位符号要留下：「30°±0.5°」里的第二个 ° 写明了公差也是角度，
+    # 截掉后 raw_text 与图上原文不一致，评测基准也对不上。
+    if item_type == "angle":
+        degree = re.match(r"\s*(?P<symbol>°)", line[end:])
+        if degree:
+            end += degree.end()
+
     # 公差符号后没有数值时保留残缺原文，交给校核提示，禁止补猜。
     incomplete_tail = False
     if tolerance is None:
@@ -212,6 +285,12 @@ def _build_item(
         if tail:
             incomplete_tail = True
             end = tail.end()
+
+    # 保留原文尾缀：深度 ↧、通孔 THRU、沉孔 ⌴、配合代号 H5、A/F 等。
+    # 这些后缀是图上真实存在的内容，raw_text 是「原文与比对基准」，
+    # 丢掉它们会让「⌀3 ±0.05 ↧10」被截成「Ø3 ±0.05」——原文没丢，
+    # 但评测基准与真值对不上，也让人看不到图纸上写的完整表达。
+    end = _extend_with_trailing_markers(line, end)
 
     raw_text = line[start:end].strip()
     item: dict[str, Any] = {
@@ -255,11 +334,17 @@ def _build_item(
         )
         item["value"] = _to_float(match.group("diameter"))
         item["value_text"] = match.group("diameter")
+        series = (match.group("series") or "M").upper()
         item["thread"] = {
             "nominal_diameter": _to_float(match.group("diameter")),
             "pitch": _to_float(match.group("pitch")),
             "tolerance_class": class_match.group(0).strip() if class_match else None,
             "hand": "LH" if "LH" in suffix.upper() else None,
+            # S/N/L：短/中等/长旋合长度；没有写就是 null，不替图纸补默认组别。
+            "engagement": (match.group("engagement") or "").upper() or None,
+            # M 是公制普通螺纹；Tr 是 GB/T 5796 梯形螺纹，两者不能混。
+            "series": series,
+            "kind": "trapezoidal" if series == "TR" else "metric",
         }
     elif item_type == "roughness":
         item["value"] = _to_float(match.group("value"))
@@ -272,6 +357,33 @@ def _build_item(
     return item, start, end
 
 
+# 标识符里的数字段：图号、件号、材料牌号等。“DWG-001”“JX-2024-001”“45钢”里的数字
+# 不是尺寸。判据：数字紧前面是字母或连字符，且再往前是标识符字符。
+IDENTIFIER_PREFIX_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*[-_]?$")
+
+
+def _looks_like_identifier_number(line: str, start: int, end: int) -> bool:
+    """判断这段数字是否属于图号/件号一类的标识符。"""
+
+    before = line[:start]
+    if not before:
+        return False
+    stripped = before.rstrip()
+    if not stripped:
+        return False
+    tail = stripped[-1]
+    if tail.isalpha():
+        # 纯字母后直接跟数字（“H5”“M8” 这类已被符号模式接管）不按标识符处理。
+        return False
+    if tail not in "-_":
+        return False
+    # 连字符前必须是标识符字符（字母或数字），否则 “10-0.05” 这种偏差写法会被误伤。
+    prefix = stripped[:-1]
+    if not prefix:
+        return False
+    return prefix[-1].isalnum()
+
+
 def parse_engineering_items(
     lines: list[str],
     line_meta: list[dict[str, Any]] | None = None,
@@ -280,6 +392,11 @@ def parse_engineering_items(
 
     line_meta 与 lines 等长，提供每行的 block_ids 和 confidence，用于证据绑定。
     返回条目按出现顺序编号 E01、E02……，不合并不同位置的同值标注。
+
+    line_meta 里的 `allow_bare_number` 决定该行是否允许把裸数字当尺寸：
+    视图区的尺寸标注常写成「25」「22.5」而没有符号，但标题栏与技术要求区里的
+    裸数字（图号、比例、日期、序号）不是尺寸。由调用方按区域判定后传入，
+    解析器本身不猜。
     """
 
     items: list[dict[str, Any]] = []
@@ -303,6 +420,15 @@ def parse_engineering_items(
         for _start, match, item_type in candidates:
             if any(match.start() < end and start < match.end() for start, end in occupied):
                 continue
+            # 形位公差帧（⌀0.05 A）不是零件尺寸：不产出条目。
+            # 机械校核会通过 gdt_unparsed 显式声明「未校核」，
+            # 凭空多出一个直径 0.05 的条目只会制造假阳性。
+            # 但要占住整段区间，否则裸数字路径会把帧里的 0.05 捡成线性尺寸。
+            if item_type == "diameter":
+                gdt = GDT_FRAME_RE.match(line, match.start())
+                if gdt:
+                    occupied.append((gdt.start(), gdt.end()))
+                    continue
             item, start, end = _build_item(
                 item_type=item_type,
                 match=match,
@@ -317,14 +443,23 @@ def parse_engineering_items(
 
         # 裸数字必须有局部工程上下文：尺寸标签，或紧邻 ±/×/°/公差符号；
         # 不能因为行内别处有 × 就把螺纹后的 “6H” 数字也当尺寸。
+        # 视图区的裸数字是真实尺寸标注（「25」「22.5」），由调用方按区域放行；
+        # 标题栏与技术要求区不放行，避免把图号、比例、日期当尺寸。
         label_line = bool(DIMENSION_LABEL_RE.search(line))
+        bare_allowed = bool(meta.get("allow_bare_number"))
         for match in LINEAR_RE.finditer(line):
             before = line[: match.start()].rstrip()
             after = line[match.end() :].lstrip()
             local = before.endswith(("±", "×", "°", "+", "-", "/", "Ø")) or after.startswith(
                 ("±", "×", "°", "+", "-", "/")
             )
-            if not label_line and not local:
+            if not label_line and not local and not bare_allowed:
+                continue
+            # 图号/件号里的数字段（“DWG-001”“JX-2024-001”）不是尺寸：
+            # 数字紧跟字母或连字符且前面是标识符时，不按尺寸处理。
+            if not label_line and not bare_allowed and _looks_like_identifier_number(
+                line, match.start(), match.end()
+            ):
                 continue
             if any(match.start() < end and start < match.end() for start, end in occupied):
                 continue

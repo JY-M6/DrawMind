@@ -36,16 +36,22 @@ Precision=TP/(TP+FP)，Recall=TP/(TP+FN)，F1=2PR/(P+R)。零分母记不适用�
 
 在测试封存前根据基线确认目标，最终列实际值和差距。字段完整度是适用必要字段命中比例，confidence是OCR服务分数，二者不等于系统准确率。报告总量、失败、逐类TP FP FN、分层规模及边界。
 
+区域级条目指标按 [T06 区域级评测口径](tasks/T06.md#区域级评测口径2026-11-02-补充) 执行：
+按真值/预测的 `region` 分桶，未标注与退化区域单列，各桶计数之和必须等于全局计数。
+评分器已输出 `items.regions`；真实区域标注未到，当前没有区域成绩。
+
 ## 当前实现（2026年11月2日）
 
 | 环节 | 工具 | 状态 |
 | --- | --- | --- |
 | 分组 | `tools/seal_dataset.py plan` | 按 `group` 切分，同组不跨 split，种子固定可复现 |
 | 封存 | `tools/seal_dataset.py build/verify` | 清单、SHA256、像素摘要、许可、分组、真值、证据框；拒绝泄漏、重复图、许可未核实、合成真实混用、坐标不可换算、声明尺寸与真实图片不符、跨 group 的近重复变体、带证据框的 EXIF 方向图 |
-| 评分 | `tools/score.py` | 字段与条目的 TP/FP/FN、逐类与微宏 F1、逐样本报告、代码与规则版本冻结；条目除原文外还核对数量/公差/螺纹等结构化字段 |
+| 评分 | `tools/score.py` | 字段与条目的 TP/FP/FN、逐类与微宏 F1、逐样本报告、代码与规则版本冻结；条目除原文外还核对数量/公差/螺纹等结构化字段；真值与预测的 type 按**语义族**归一后再比对（两套词表不同，按 type 精确相等会让文本一字不差也匹配不上） |
 | 证据定位 | `tools/score.py --iou 0.5` | 只对已匹配条目算框 IoU，且只在同一匹配键、结构化兼容的条目内配框；缺框单列 `untracked`，不混进成功率 |
-| 分层指标 | `tools/score.py` | 按模板/零件家族/清晰度分别输出，空值标「未标注」 |
+| 分层指标 | `tools/score.py` | 按模板/零件家族/清晰度分别输出，空值标「未标注」；区域级条目指标输出在 `items.regions` |
 | 版本对照 | `tools/compare_reports.py` | 拒绝不同封存摘要/split/样本集/OCR 输入指纹；按错误数、字段/条目 F1、定位成功率多指标判定改善/退化/分歧/未验证 |
+| 真实输出转预测 | `tools/cloud_output_to_predictions.py` | 把 `outputs/{job_id}.json`（真实识别结果）转成评分预测：按 `source_block_ids` 回查文字块补 `box`，对云端原响应算 SHA-256 作 `input_sha256`，并带上来预测来源 `mode`（live/replay/demo，缺失或非法记「未标记」） |
+| 预测来源 | `tools/score.py` | 报告输出 `predictions.modes`、`predictions.mixed`；含非实时预测时声明里明确「不能作为真实云识别成绩」，markdown 的「预测来源」行标注来源混合 |
 | Cadsy 接入 | `tools/cadsy_to_seal.py` | 把 `examples/cadsy_to_truth.py` 的输出转成封存数据集，保留原值与框 |
 
 口径实现见 [T14](tasks/T14.md)，封存规则见 [T08](tasks/T08.md)。

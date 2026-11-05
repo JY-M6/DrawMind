@@ -161,7 +161,10 @@ class HuaweiOCRProvider(OCRProvider):
 
         image_base64 = base64.b64encode(image_bytes).decode("ascii")
         request = RecognizeGeneralTextRequest()
-        request.body = GeneralTextRequestBody(image=image_base64)
+        # 显式关闭方向校正：开启后云端会旋转图片，返回的坐标属于旋转后的坐标系，
+        # 与原图宽高不是同一空间，后续的区域先验与证据框会整体错位。
+        # 当前产品不做自动旋转，因此固定传 false。
+        request.body = GeneralTextRequestBody(image=image_base64, detect_direction=False)
 
         try:
             response = self._client.recognize_general_text(request)
@@ -170,6 +173,29 @@ class HuaweiOCRProvider(OCRProvider):
 
         payload = _to_plain_value(response)
         self.raw_response = payload
+        error = _response_error(payload)
+        if error:
+            # 云端明确报了错（400 时 body 是 {"error_code","error_msg"}，不在 result 里）。
+            # 直接报云端原因，别让使用者去查「返回结构」这种误导性说法。
+            raise RuntimeError(
+                f"华为云 OCR 调用被拒绝：{error['code']} {error['message']}".strip()
+            )
+        direction = _response_direction(payload)
+        if direction is None:
+            # 拿不到方向信息就无法确认坐标还在原图坐标系里。
+            # 服务端做了倾斜校正时坐标会静默错位，而越界校验未必能发现。
+            # 宁可失败也不要错证据——这里必须 fail-closed。
+            raise RuntimeError(
+                "华为云 OCR 响应里没有可用的 direction 字段，无法确认坐标是否仍在原图坐标系，"
+                "已拒绝使用。请检查接口版本与返回结构。"
+            )
+        if direction != DIRECTION_UNCORRECTED:
+            # 服务端做了倾斜校正，坐标已不在原图坐标系里。继续用会让证据框与原图错位，
+            # 而越界校验未必能发现（旋转后的图尺寸接近原图）。宁可失败也不要错证据。
+            raise RuntimeError(
+                f"华为云 OCR 返回了方向校正后的坐标（direction={direction}），"
+                "与原图坐标系不一致，已拒绝使用。请确认请求未开启 detect_direction。"
+            )
         blocks = _parse_ocr_payload(payload)
         if not blocks:
             raise RuntimeError(
@@ -177,6 +203,44 @@ class HuaweiOCRProvider(OCRProvider):
                 "请检查服务区域、接口版本和返回结构。"
             )
         return blocks
+
+
+DIRECTION_UNCORRECTED = -1.0
+
+
+def _response_error(payload: Any) -> dict[str, str] | None:
+    """识别云端返回的错误体（400 时是 {"error_code","error_msg"}，不在 result 里）。"""
+
+    if not isinstance(payload, Mapping):
+        return None
+    code = payload.get("error_code")
+    message = payload.get("error_msg")
+    if code is None and message is None:
+        return None
+    return {"code": str(code or ""), "message": str(message or "")}
+
+
+def _response_direction(payload: Any) -> float | None:
+    """取响应里的 direction（图片朝向）。
+
+    未开启方向校正时服务端返回 -1；开启后返回逆时针旋转角度（0~359）。
+    返回 None 表示响应里没有可用的方向信息（字段缺失、值为 null 或不是数值），
+    调用方必须据此拒绝——方向未知时无法确认坐标还在原图坐标系里。
+    """
+
+    if not isinstance(payload, Mapping):
+        return None
+    result = payload.get("result")
+    if not isinstance(result, Mapping):
+        return None
+    direction = result.get("direction")
+    if direction is None:
+        return None
+    try:
+        value = float(direction)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
 
 
 def _to_plain_value(value: Any) -> Any:
@@ -235,6 +299,11 @@ def _find_words_results(value: Any) -> list[dict[str, Any]]:
 def _as_confidence(value: Any) -> float | None:
     if value is None:
         return None
+    if isinstance(value, Mapping):
+        # 旧接口把置信度包在 {"confidence": 0.99, "words": [...]} 里。
+        value = value.get("confidence")
+        if value is None:
+            return None
     if isinstance(value, (list, tuple)):
         if not value:
             return None

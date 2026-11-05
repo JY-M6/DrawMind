@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from collections import Counter
 from datetime import datetime
@@ -45,17 +46,23 @@ class ScoringError(Exception):
 
 
 def normalize_value(value: Any) -> str:
-    """与产品同一套契约归一：直径符号、数字间乘号、全半角与空白。"""
+    """与产品同一套契约归一：直径符号、数字间乘号、全半角与空白。
 
-    return normalize_line(str(value if value is not None else ""))
+    小数逗号（ISO 图纸常用 `22,5`）在**比对时**归一为小数点：
+    `raw_text` 保留图上原样，但真值写逗号、预测写点时不能因此判成两条不同条目。
+    """
+
+    text = normalize_line(str(value if value is not None else ""))
+    return re.sub(r"(?<=\d),(?=\d{1,2}(?!\d))", ".", text)
 
 
 def _field_key(field: Mapping[str, Any]) -> tuple[str, str]:
     return (str(field.get("type") or ""), normalize_value(field.get("value")))
 
 
-def _item_key(item: Mapping[str, Any]) -> tuple[str, str]:
-    item_type = str(item.get("type") or item.get("hint") or "unknown")
+def _item_text(item: Mapping[str, Any]) -> str:
+    """条目的规范化原文：缺 raw_text 时退回结构化表达。"""
+
     text = item.get("raw_text")
     if not str(text or "").strip():
         # 真值或预测缺 raw_text 时退回到结构化表达，避免把两条不同条目都算成空串。
@@ -68,7 +75,69 @@ def _item_key(item: Mapping[str, Any]) -> tuple[str, str]:
             )
             if part not in (None, "")
         )
-    return (item_type, normalize_value(text))
+    return normalize_value(text)
+
+
+def _item_key(item: Mapping[str, Any]) -> tuple[str, str]:
+    return (_item_family(item), _item_text(item))
+
+
+# 真值与预测的类型词表不同：真值按「标注语义」给（unclassified/tolerance/radius…），
+# 预测按「解析产物」给（linear/diameter/thread…）。同一个工程条目在两边会落在不同词表上，
+# 直接按 type 相等分组会把「文本一字不差」的条目判成不匹配——评测数字会直接归零。
+#
+# 这里把两边都折到「语义族」再比对：
+#   dimension 尺寸类（线性/直径/半径/角度/倒角）
+#   tolerance 公差类、thread 螺纹类、roughness 粗糙度类、fit_code 配合代号、gdt 形位公差
+#   any 未分类（真值侧的兜底 hint）——通配族，与任何族都可匹配
+#
+# 折族不是丢掉类型：不同族的条目仍然互不匹配，跨类型换框的保护能力保留。
+# 未分类之所以是通配而不是 dimension：它表示「标注时没判定类型」，
+# 不能反过来断言这条是尺寸——否则螺纹真值会被尺寸预测冒领。
+ITEM_TYPE_FAMILIES: dict[str, str] = {
+    # 真值侧词表（标注语义）
+    "unclassified": "any",
+    "unknown": "any",
+    "dimension": "dimension",
+    "callout": "dimension",
+    "linear": "dimension",
+    "diameter": "dimension",
+    "radius": "dimension",
+    "angle": "dimension",
+    "chamfer": "dimension",
+    "thickness": "dimension",
+    "tolerance": "tolerance",
+    "deviation": "tolerance",
+    "symmetric": "tolerance",
+    "thread": "thread",
+    "pipe_thread": "thread",
+    "roughness": "roughness",
+    "fit_code": "fit_code",
+    "gdt": "gdt",
+}
+
+# 通配族：与任何族都能匹配，用于「未分类」的真值条目。
+ANY_FAMILY = "any"
+
+
+def _item_family(item: Mapping[str, Any]) -> str:
+    """把条目类型折到语义族；未知类型保留原值，不静默并入尺寸类。"""
+
+    raw_type = str(item.get("type") or item.get("hint") or "unknown").strip()
+    return ITEM_TYPE_FAMILIES.get(raw_type.lower(), raw_type.lower() or "unknown")
+
+
+def _report_type(item: Mapping[str, Any]) -> str:
+    """逐类报告用的类型名：保留原始 type，不折族，便于定位是哪一类出错。"""
+
+    return str(item.get("type") or item.get("hint") or "unknown").strip() or "unknown"
+
+
+def _item_region(item: Mapping[str, Any]) -> str:
+    """条目所在版面区域；没标注或不认识的值进「未标注」，不猜位置。"""
+
+    region = str(item.get("region") or "").strip()
+    return region if region in ITEM_REGIONS else REGION_UNLABELED
 
 
 def _counts(truth: Counter, predicted: Counter) -> tuple[int, int, int]:
@@ -81,8 +150,8 @@ def _counts(truth: Counter, predicted: Counter) -> tuple[int, int, int]:
 
 
 # 条目除了 raw_text，还带结构化解析结果。原文抄对、但数量/公差/螺纹解析错的预测
-# 不能算 TP——否则“识别正确”会被解析错误污染。只有两边都提供同一字段时才比较，
-# 预测省略结构化字段仍按原文判对（兼容只交 raw_text 的预测）。
+# 不能算 TP——否则“识别正确”会被解析错误污染。真值提出结构化要求时，预测必须给出
+# 且给对；漏字段同样按整条错误处理。预测多出的键不判错（真值可能没标这部分）。
 STRUCTURED_ITEM_KEYS = ("quantity", "value", "tolerance", "thread", "fit_code", "unit")
 
 
@@ -103,18 +172,62 @@ def _canonical_value(value: Any) -> Any:
 
 
 def _values_compatible(first: Any, second: Any) -> bool:
+    """比较真值与预测的结构化值：预测必须满足真值提出的要求。
+
+    嵌套字典按**真值的键**逐项检查，而不是只比双方共有的键：
+    只比共有键会把「真值要求 6H、预测没给」当成一致——契约 §6 明确
+    「精度代号任一错误即整条错误」，漏字段同样是错。
+    预测多出的键不判错：真值可能没标这部分。
+
+    布尔与数字必须区分：Python 里 bool 是 int 的子类，`True == 1`。
+    不显式区分的话，真值把数量写成 true 会与预测的数量 1 判成一致，
+    真值里的布尔笔误会静默变成合法数值。
+    """
+
+    if isinstance(first, bool) != isinstance(second, bool):
+        return False
     if isinstance(first, Mapping) and isinstance(second, Mapping):
-        common = set(first) & set(second)
-        return all(_values_compatible(first[key], second[key]) for key in common)
+        for key, truth_value in first.items():
+            if truth_value in (None, ""):
+                continue
+            if key not in second:
+                return False
+            if not _values_compatible(truth_value, second[key]):
+                return False
+        return True
     return _canonical_value(first) == _canonical_value(second)
 
 
 def _item_conflict(truth: Mapping[str, Any], pred: Mapping[str, Any]) -> bool:
+    """真值提出结构化要求时，预测必须给出且给对。
+
+    契约把 `value`/`tolerance`/`thread` 等定为「规范化比较字段」：真值要求了，
+    预测没给就不能算 TP——否则漏解析字段会被当成识别正确，指标被悄悄抬高。
+    预测多出的键不判错（真值可能没标这部分）。
+
+    区分两种「预测没给」：
+    - 预测**含该键但值为空**：说明这次解析明确没解析出来，按整条错误处理；
+    - 预测**完全不含该键**：该字段不参与本次比对，保留「只交 raw_text 的
+      简化预测也能评分」的兼容约定。
+    用 `key in pred` 区分，不能靠值为 None 判断——两种情况的 get() 结果相同。
+
+    注意：`_values_compatible` 内部是「按真值的键逐项检查」，外层若把缺失的
+    键整体跳过，那段逐项检查对嵌套缺失键（如真值要求 6H、预测给了 thread
+    但没有 tolerance_class）就永远不会生效。
+    """
+
     for key in STRUCTURED_ITEM_KEYS:
         truth_value = truth.get(key)
-        pred_value = pred.get(key)
-        if truth_value in (None, "") or pred_value in (None, ""):
+        if truth_value in (None, ""):
+            # 真值没提要求，预测给什么都不算错。
             continue
+        if key not in pred:
+            # 预测未提交该字段，不参与本次比对。
+            continue
+        pred_value = pred.get(key)
+        if pred_value in (None, ""):
+            # 真值提了要求，预测提交了但值为空：漏解析，按整条错误处理。
+            return True
         if not _values_compatible(truth_value, pred_value):
             return True
     return False
@@ -147,14 +260,19 @@ def _match_items(
     truth_items: list[Mapping[str, Any]],
     pred_items: list[Mapping[str, Any]],
 ) -> list[tuple[int, int]]:
-    """按「类型 + 规范化原文」分组，再在组内做结构化兼容的最大匹配。"""
+    """按「规范化原文」分组，组内按类型族与结构化字段做最大匹配。
 
-    truth_groups: dict[tuple[str, str], list[int]] = {}
-    pred_groups: dict[tuple[str, str], list[int]] = {}
+    分组只用原文：两边的类型词表不同（真值按标注语义、预测按解析产物），
+    按 type 分组会把文本一字不差的条目判成不匹配。类型族在组内作为兼容条件：
+    不同族不能配对；真值侧的「未分类」是通配族，可与任一族配对。
+    """
+
+    truth_groups: dict[str, list[int]] = {}
+    pred_groups: dict[str, list[int]] = {}
     for index, item in enumerate(truth_items):
-        truth_groups.setdefault(_item_key(item), []).append(index)
+        truth_groups.setdefault(_item_text(item), []).append(index)
     for index, item in enumerate(pred_items):
-        pred_groups.setdefault(_item_key(item), []).append(index)
+        pred_groups.setdefault(_item_text(item), []).append(index)
 
     pairs: list[tuple[int, int]] = []
     for key in sorted(set(truth_groups) & set(pred_groups)):
@@ -164,11 +282,24 @@ def _match_items(
             (left, right)
             for left, truth_index in enumerate(truth_group)
             for right, pred_index in enumerate(pred_group)
-            if not _item_conflict(truth_items[truth_index], pred_items[pred_index])
+            if _families_compatible(truth_items[truth_index], pred_items[pred_index])
+            and not _item_conflict(truth_items[truth_index], pred_items[pred_index])
         ]
         for left, right in _max_matching(edges, len(truth_group)):
             pairs.append((truth_group[left], pred_group[right]))
     return sorted(pairs)
+
+
+def _families_compatible(
+    truth: Mapping[str, Any], pred: Mapping[str, Any]
+) -> bool:
+    """类型族是否允许配对：同族可以；真值侧的「未分类」通配。"""
+
+    truth_family = _item_family(truth)
+    pred_family = _item_family(pred)
+    if ANY_FAMILY in (truth_family, pred_family):
+        return True
+    return truth_family == pred_family
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -204,6 +335,29 @@ LOCALIZATION_THRESHOLD = 0.5
 STRATA = ("template", "part_family", "clarity")
 DIMENSION_LABELS = {"template": "模板", "part_family": "零件家族", "clarity": "清晰度"}
 UNLABELED = "未标注"
+
+# 区域级条目指标：按条目所在版面区域分桶。
+# TP/FN 用真值的 region，FP 用预测的 region——预测区域不同不能改写「这条真值属于哪」，
+# 否则错位的预测会把自己算进正确区域的成绩里。
+ITEM_REGIONS = ("title_block", "technical_notes", "drawing_area")
+REGION_UNLABELED = "未标注"
+# 区域判定退化（缺原图尺寸、演示占位坐标）的样本整体进这个桶：
+# 不能把退化区域当成真实区域去凑分母，但也不能让它们从总数里消失。
+REGION_UNKNOWN_BASIS = "区域未判定"
+REGION_BASIS_IMAGE = "image_canvas"
+REGION_BASIS_VALUES = ("image_canvas", "keyword_only", "not_applicable")
+
+# 预测来源标记：line=实时云识别，replay=回放既有云响应，demo=演示/固定响应。
+# 三者的分数含义完全不同——混在一起报一个数，等于把演示成绩当真实效果。
+PREDICTION_MODES = ("live", "replay", "demo")
+PREDICTION_MODE_UNKNOWN = "未标记"
+REGION_LABELS = {
+    "title_block": "标题栏",
+    "technical_notes": "技术要求区",
+    "drawing_area": "视图区",
+    REGION_UNLABELED: "未标注",
+    REGION_UNKNOWN_BASIS: "区域未判定",
+}
 
 
 def _unit_box(
@@ -327,7 +481,7 @@ def _localize(
     """对**已经匹配上的条目**配框，只在同一匹配键内、且结构化兼容的条目之间比位置。
 
     两条文本都匹配、但框互换时，不能因为「同在一个配对集合里」互相顶替：
-    分组键是 `_item_key`（类型 + 规范化原文），组内还要求结构化字段兼容
+    分组键是规范化原文，组内还要求类型族与结构化字段兼容
     （数量/公差/螺纹…），否则 `4-Ø10` 数量 2 的框会被数量 4 的框冒领。
 
     组内按「覆盖优先、达标其次」求配对：每条已匹配的真值都必须有归属，
@@ -340,9 +494,11 @@ def _localize(
     if not pairs:
         return stats, by_type
 
-    groups: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
+    groups: dict[str, tuple[list[int], list[int]]] = {}
     for truth_index, pred_index in pairs:
-        truth_group, pred_group = groups.setdefault(_item_key(truth_items[truth_index]), ([], []))
+        truth_group, pred_group = groups.setdefault(
+            _item_text(truth_items[truth_index]), ([], [])
+        )
         truth_group.append(truth_index)
         pred_group.append(pred_index)
 
@@ -361,6 +517,10 @@ def _localize(
         good: set[tuple[int, int]] = set()
         for left, truth_index in enumerate(truth_group):
             for right, pred_index in enumerate(pred_group):
+                if not _families_compatible(
+                    truth_items[truth_index], pred_items[pred_index]
+                ):
+                    continue
                 if _item_conflict(truth_items[truth_index], pred_items[pred_index]):
                     continue
                 allowed[left].append(right)
@@ -510,6 +670,16 @@ def read_predictions(path: Path) -> dict[str, dict[str, Any]]:
     return predictions
 
 
+def _prediction_mode(prediction: Mapping[str, Any]) -> str:
+    """预测来源：live / replay / demo / 未标记。
+
+    旧预测文件没有这个字段，不能当成 live——那会把演示成绩算成真实云成绩。
+    """
+
+    value = str(prediction.get("mode") or "").strip().lower()
+    return value if value in PREDICTION_MODES else PREDICTION_MODE_UNKNOWN
+
+
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -575,6 +745,13 @@ def score(
     if box_problems:
         raise ScoringError(box_problems)
 
+    # 只统计本次评分范围内的样本，避免把不相干的预测来源算进报告。
+    prediction_modes: Counter[str] = Counter()
+    for sample in samples:
+        prediction = predictions.get(str(sample.get("sample_id")))
+        if prediction is not None:
+            prediction_modes[_prediction_mode(prediction)] += 1
+
     field_totals: dict[str, dict[str, int]] = {}
     item_totals: dict[str, dict[str, int]] = {}
     field_micro = {"tp": 0, "fp": 0, "fn": 0}
@@ -588,6 +765,9 @@ def score(
     localization_total = {"evaluated": 0, "located": 0, "untracked": 0}
     localization_by_type: dict[str, dict[str, int]] = {}
     strata: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in STRATA}
+    # 区域级条目桶：TP/FN 按真值区域，FP 按预测区域；退化样本整体进「区域未判定」。
+    region_totals: dict[str, dict[str, int]] = {}
+    region_annotated = False
 
     for sample in samples:
         sample_id = str(sample.get("sample_id"))
@@ -646,19 +826,47 @@ def score(
             field_totals[key[0]]["fp"] -= matched
             field_totals[key[0]]["tp"] += matched
 
+        # 逐类统计按**原始 type** 分组（报告要能看出是哪一类错），
+        # 匹配分组按语义族（见 _item_family）——两套词表不同，各司其职。
         for truth_index, pred_index in item_pairs:
-            item_type = _item_key(truth_items[truth_index])[0]
+            item_type = _report_type(truth_items[truth_index])
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["tp"] += 1
         for truth_index, item in enumerate(truth_items):
             if truth_index in matched_truth:
                 continue
-            item_type = _item_key(item)[0]
+            item_type = _report_type(item)
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["fn"] += 1
         for pred_index, item in enumerate(pred_items):
             if pred_index in matched_pred:
                 continue
-            item_type = _item_key(item)[0]
+            item_type = _report_type(item)
             item_totals.setdefault(item_type, {"tp": 0, "fp": 0, "fn": 0})["fp"] += 1
+
+        # 区域级条目指标：只有 image_canvas 的样本按真实区域分桶；
+        # 区域判定退化的样本整体进「区域未判定」，不冒充任何真实区域，
+        # 也不从总数里消失——所有桶的 TP+FP+FN 之和必须等于条目微平均。
+        region_basis = str(sample.get("region_basis") or REGION_BASIS_IMAGE).strip().lower()
+        region_is_canvas = region_basis == REGION_BASIS_IMAGE
+        # 只认真值的区域标注：预测自带的 region 不能把区域表「点亮」。
+        # 否则真值完全没标区域时，只要预测标了，就会生成一张所有具名区域都是 0 命中的表，
+        # 看起来像「区域级成绩」，实际无法评价任何东西。
+        for item in truth_items:
+            if _item_region(item) in ITEM_REGIONS:
+                region_annotated = True
+                break
+
+        def _region_bucket(item: Mapping[str, Any]) -> dict[str, int]:
+            label = _item_region(item) if region_is_canvas else REGION_UNKNOWN_BASIS
+            return region_totals.setdefault(label, {"tp": 0, "fp": 0, "fn": 0})
+
+        for truth_index, pred_index in item_pairs:
+            _region_bucket(truth_items[truth_index])["tp"] += 1
+        for truth_index, item in enumerate(truth_items):
+            if truth_index not in matched_truth:
+                _region_bucket(item)["fn"] += 1
+        for pred_index, item in enumerate(pred_items):
+            if pred_index not in matched_pred:
+                _region_bucket(item)["fp"] += 1
 
         _add(field_micro, field_tp, field_fp, field_fn)
         _add(item_micro, item_tp, item_fp, item_fn)
@@ -785,6 +993,12 @@ def score(
             "schema_versions": sorted(schema_versions),
         },
         "synthetic": kinds == {"synthetic"},
+        "predictions": {
+            "modes": dict(sorted(prediction_modes.items())),
+            # 混合来源不能互相印证：一个数里既有实时云结果又有回放/演示，语义不成立。
+            "mixed": len(prediction_modes) > 1,
+            "live_only": set(prediction_modes) == {"live"},
+        },
         "fields": {
             "by_type": fields_by_type,
             "micro": _metrics(**field_micro),
@@ -795,6 +1009,14 @@ def score(
             "micro": _metrics(**item_micro),
             "macro_f1": round(sum(macro_values) / len(macro_values), 4) if macro_values else None,
             "localization": localization,
+            "regions": (
+                {
+                    label: _metrics(**counts)
+                    for label, counts in sorted(region_totals.items())
+                }
+                if region_annotated
+                else None
+            ),
         },
         "strata": strata_report,
         "both_empty_samples": both_empty,
@@ -809,6 +1031,18 @@ def _render(key: tuple[str, str]) -> str:
 
 
 def _disclaimer(report: Mapping[str, Any]) -> str:
+    """报告口径声明：数据性质 + 预测来源，两者都影响这个分数能不能当成绩用。"""
+
+    text = _disclaimer_base(report)
+    modes = (report.get("predictions") or {}).get("modes") or {}
+    non_live = {name: count for name, count in modes.items() if name != "live"}
+    if non_live:
+        detail = "、".join(f"{name} {count}" for name, count in sorted(non_live.items()))
+        text = f"预测来源含非实时数据（{detail}），不能作为真实云识别成绩。{text}"
+    return text
+
+
+def _disclaimer_base(report: Mapping[str, Any]) -> str:
     if report.get("synthetic"):
         return (
             "本报告基于合成数据，只能验证评分流程与规则行为，不能作为真实识别准确率。"
@@ -841,6 +1075,12 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines.append(f"| 数据类型 | {'、'.join(seal.get('kind') or [])} |")
     lines.append(f"| 范围 | split={scope.get('split')}，样本 {scope.get('samples')} |")
     lines.append(f"| 预测覆盖 | {scope.get('predicted')}/{scope.get('samples')}（缺预测 {scope.get('missing_predictions')}） |")
+    modes = (report.get("predictions") or {}).get("modes") or {}
+    if modes:
+        detail = "、".join(f"{name} {count}" for name, count in modes.items())
+        if (report.get("predictions") or {}).get("mixed"):
+            detail += "（**来源混合**，不能互相印证）"
+        lines.append(f"| 预测来源 | {detail} |")
     lines.append(f"| 代码提交 | `{report.get('code', {}).get('commit')}` |")
     lines.append(f"| 规则版本 | {'、'.join(report.get('code', {}).get('rule_versions') or ['未提供'])} |")
     lines.append("")
@@ -918,6 +1158,21 @@ def render_markdown(report: Mapping[str, Any]) -> str:
 
     lines.append("## 分层")
     lines.append("")
+    region_entries = (report.get("items") or {}).get("regions") or {}
+    if region_entries:
+        lines.append("### 区域级条目指标")
+        lines.append("")
+        lines.append("TP/FN 按真值区域归桶，FP 按预测区域归桶；退化区域单列。")
+        lines.append("")
+        lines.append("| 区域 | TP | FP | FN | 精确率 | 召回率 | F1 |")
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+        for label, entry in region_entries.items():
+            lines.append(
+                f"| {REGION_LABELS.get(label, label)} | {entry['tp']} | {entry['fp']} | "
+                f"{entry['fn']} | {_fmt(entry['precision'])} | {_fmt(entry['recall'])} | "
+                f"{_fmt(entry['f1'])} |"
+            )
+        lines.append("")
     for dimension in STRATA:
         entries = report.get("strata", {}).get(dimension) or {}
         if not entries:

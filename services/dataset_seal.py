@@ -23,7 +23,7 @@ from array import array
 from datetime import datetime
 from operator import mul
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from PIL import Image
 
@@ -31,6 +31,13 @@ SCHEMA_VERSION = "dataset-seal/1"
 
 SPLITS = ("dev", "validation", "test")
 KINDS = ("synthetic", "real")
+
+# 条目所在版面区域（可选真值）：区域级评测按它分桶。
+# 不写就进「未标注」，不从坐标反推——反推出来的区域不能当真值用。
+ITEM_REGIONS = ("title_block", "technical_notes", "drawing_area")
+# 区域判定依据；只有 image_canvas 的样本计入区域级指标，其余单列「区域未判定」。
+REGION_BASIS_IMAGE = "image_canvas"
+REGION_BASIS_VALUES = ("image_canvas", "keyword_only", "not_applicable")
 
 # 证据框坐标空间：pixel 为原图像素（left, top, right, bottom），normalized 为 0—1 归一化。
 # 像素框必须随样本给出原图宽高，否则无法和归一化预测比较，定位指标会算不准。
@@ -293,6 +300,11 @@ def _normalize_fields(raw: Any, sample_id: str) -> tuple[list[dict[str, str]], l
             problems.append(f"{sample_id}：fields[{index}] 不是对象")
             continue
         field_type = str(entry.get("type") or "").strip()
+        # NaN/Infinity 会在 str() 后变成 "nan"/"inf" 字面量混进真值，
+        # 与其让脏数据进封存件，不如在源头拒绝。
+        if _non_finite_paths(entry.get("value"), "value"):
+            problems.append(f"{sample_id}：fields[{index}] 的 value 含 NaN/Infinity")
+            continue
         value = str(entry.get("value") or "").strip()
         status = str(entry.get("status") or "").strip()
         if field_type not in FIELD_TYPES:
@@ -357,6 +369,54 @@ def _normalize_box(
     return [left, top, right, bottom], problems
 
 
+def _non_finite_paths(value: Any, prefix: str = "") -> list[str]:
+    """找出结构化值里的 NaN/Infinity 路径。
+
+    NaN 与 Infinity 能通过 JSON 解析进入封存件（Python 的 json 默认接受
+    NaN/Infinity），写到评分报告时会抛未捕获异常。它们也永远比不出大小，
+    属于必须拒绝的输入，不能带着进封存件。
+    """
+
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, (int, float)):
+        return [prefix] if not math.isfinite(float(value)) else []
+    if isinstance(value, Mapping):
+        found: list[str] = []
+        for key, item in value.items():
+            found.extend(_non_finite_paths(item, f"{prefix}.{key}" if prefix else str(key)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_non_finite_paths(item, f"{prefix}[{index}]"))
+        return found
+    return []
+
+
+def _boolean_paths(value: Any, prefix: str = "") -> list[str]:
+    """找出结构化值里的布尔值路径。
+
+    Python 里 bool 是 int 的子类，`True == 1`。真值把 `quantity` 写成 `true`
+    时，它会变成数量 1，与预测的 `quantity: 1` 兼容——真值里的布尔笔误会
+    静默变成合法数值。数值字段上出现布尔值一律是输入错误。
+    """
+
+    if isinstance(value, bool):
+        return [prefix]
+    if isinstance(value, Mapping):
+        found: list[str] = []
+        for key, item in value.items():
+            found.extend(_boolean_paths(item, f"{prefix}.{key}" if prefix else str(key)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_boolean_paths(item, f"{prefix}[{index}]"))
+        return found
+    return []
+
+
 def _normalize_items(
     raw: Any,
     sample_id: str,
@@ -391,6 +451,13 @@ def _normalize_items(
         if not item_type:
             problems.append(f"{sample_id}：engineering_items[{index}] 缺少 type")
             continue
+        region = str(entry.get("region") or "").strip()
+        if region and region not in ITEM_REGIONS:
+            problems.append(
+                f"{sample_id}：engineering_items[{index}] 的 region={region!r} "
+                f"不在 {ITEM_REGIONS}"
+            )
+            region = ""
         box, box_problems = _normalize_box(
             entry.get("box"),
             sample_id,
@@ -412,6 +479,7 @@ def _normalize_items(
         item: dict[str, Any] = {
             "type": item_type,
             "raw_text": str(raw_text).strip(),
+            "region": region or None,
             "quantity": entry.get("quantity"),
             "tolerance": entry.get("tolerance"),
             "thread": entry.get("thread"),
@@ -420,15 +488,46 @@ def _normalize_items(
             "unit": entry.get("unit"),
             "box": box,
         }
+        # 结构化字段里的 NaN/Infinity 必须拒绝：它们能通过 JSON 解析进来，
+        # 写进报告时会抛未捕获异常，而且永远比不出大小。
+        # 布尔值同样要拒绝：Python 里 bool 是 int 的子类，True == 1，
+        # 真值把 quantity 写成 true 会变成数量 1，与预测的 quantity: 1 兼容。
+        for key in ("quantity", "value", "tolerance", "thread", "fit_code", "unit"):
+            bad = _non_finite_paths(item[key], key)
+            if bad:
+                problems.append(
+                    f"{sample_id}：engineering_items[{index}] 的 {key} 含 NaN/Infinity"
+                )
+            booleans = _boolean_paths(item[key], key)
+            if booleans:
+                problems.append(
+                    f"{sample_id}：engineering_items[{index}] 的 {key} 含布尔值"
+                    f"（{'、'.join(booleans)}），数值字段不能写 true/false"
+                )
         items.append(item)
     return items, problems
 
 
 
 def _normalize_group(value: Any) -> str:
-    """分组键必须归一，否则大小写/尾斜杠会让同组检查空转。"""
+    """分组键必须归一，否则大小写/分隔符差异会让同组检查空转。
 
-    return " ".join(str(value or "").split()).casefold().strip("/\\")
+    分隔符差异（`/`、`_`、`-`、空格）常常只是写法不同，指向同一个零件家族；
+    全角字符也要折成半角，否则同一组会因输入法差异被拆成两组。
+    归一后仍不同名的分组，按设计放行——宁可漏拦，也不能把无关的图误判成同组。
+    """
+
+    text = str(value or "")
+    # 全角 → 半角（含全角空格与全角字母）
+    text = "".join(
+        chr(ord(char) - 0xFEE0) if 0xFF01 <= ord(char) <= 0xFF5E else char
+        for char in text
+    )
+    text = text.replace("\u3000", " ")
+    # 分隔符统一成一种，其余压成单空格
+    for separator in ("/", "\\", "_", "-", "–", "—", ".", ":"):
+        text = text.replace(separator, " ")
+    return " ".join(text.split()).casefold()
 
 
 def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]]:
@@ -483,6 +582,13 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
     if box_space not in BOX_SPACES:
         problems.append(f"{sample_id}：box_space={box_space!r} 不在 {BOX_SPACES}")
 
+    region_basis = str(entry.get("region_basis") or REGION_BASIS_IMAGE).strip().lower()
+    if region_basis not in REGION_BASIS_VALUES:
+        problems.append(
+            f"{sample_id}：region_basis={region_basis!r} 不在 {REGION_BASIS_VALUES}"
+        )
+        region_basis = REGION_BASIS_IMAGE
+
     image_width = entry.get("image_width")
     image_height = entry.get("image_height")
     for name, value in (("image_width", image_width), ("image_height", image_height)):
@@ -520,6 +626,7 @@ def _normalize_sample(entry: Any, index: int) -> tuple[dict[str, Any], list[str]
         # 人工确认「与这些样本不是同一张图」后，可跳过感知近重复拦截；决定写进封存件备查。
         "distinct_from": distinct_from,
         "box_space": box_space,
+        "region_basis": region_basis,
         "image_width": image_width if isinstance(image_width, int) else None,
         "image_height": image_height if isinstance(image_height, int) else None,
         "fields": fields,
@@ -553,7 +660,10 @@ def assign_splits(
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise SealError([f"第 {index + 1} 行不是对象"])
-        group = str(entry.get("group") or "").strip()
+        # 必须用归一后的 group 分组：build 阶段用的是归一 group，
+        # 这里用原始 group 切分会让「Template-A」与「template-a」被当成两组，
+        # 同组样本因此可能跨 split 分布——防泄漏在这条路径上是空转的。
+        group = _normalize_group(entry.get("group"))
         if not group:
             raise SealError([f"第 {index + 1} 行缺少 group，无法按组切分"])
         groups.setdefault(group, []).append(index)
