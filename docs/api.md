@@ -64,7 +64,7 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.11-b0.5`（T09 起），均未冻结 |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.11-b0.6`（T09 起），均未冻结 |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |

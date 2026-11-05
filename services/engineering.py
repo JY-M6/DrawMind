@@ -21,14 +21,15 @@ DIMENSION_LABEL_RE = re.compile(
 
 # 4-Ø10、4×M8、2-R5 中的数量前缀；排除负偏差的负号。
 QUANTITY_PREFIX_RE = re.compile(
-    r"(?<![\d.])(?P<quantity>\d{1,3})\s*[-×]\s*(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
+    r"(?<![\d.])(?P<quantity>\d{1,3})\s*[-×Xx*]\s*"
+    r"(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
 )
 
 THREAD_RE = re.compile(
     # 前缀必填：普通公制螺纹写 M8×1.25，梯形螺纹按 GB/T 5796 写 Tr16×4。
     # 前缀缺失时不能当螺纹，否则「16×4」这类普通尺寸会被误判成螺纹。
-    r"(?<![A-Za-z])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:\.\d+)?)"
-    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+)?))?"
+    r"(?<![A-Za-z])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:[.,]\d+)?)"
+    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:[.,]\d+)?))?"
     r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
     # 旋合长度组别 S/N/L 写在公差带之后（GB/T 197），例如 M10-6H-S。
@@ -37,13 +38,13 @@ THREAD_RE = re.compile(
 )
 
 ROUGHNESS_RE = re.compile(
-    r"(?<![A-Za-z])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:\.\d+)?)",
+    r"(?<![A-Za-z])R(?P<kind>a|z|max|min|sm|mr|sk)\s*(?P<value>\d+(?:[.,]\d+)?)",
     re.IGNORECASE,
 )
 
-CHAMFER_RE = re.compile(r"(?<![A-Za-z0-9])C\s*(?P<value>\d+(?:\.\d+)?)(?![A-Za-z0-9])")
+CHAMFER_RE = re.compile(r"(?<![A-Za-z0-9])C\s*(?P<value>\d+(?:[.,]\d+)?)(?![A-Za-z0-9])")
 
-DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+)?)")
+DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:[.,]\d+)?)")
 
 # 形位公差帧：⌀0.05 A、⌀0.05 |A|B、⌀0.05 A-B。
 # 形位公差值按 GB/T 1182 通常远小于 1 mm，且后面跟基准字母；
@@ -57,20 +58,20 @@ GDT_FRAME_RE = re.compile(
     r"(?![A-Za-z0-9])"
 )
 
-RADIUS_RE = re.compile(r"(?<![A-Za-z])R\s*(?P<value>\d+(?:\.\d+)?)")
+RADIUS_RE = re.compile(r"(?<![A-Za-z])R\s*(?P<value>\d+(?:[.,]\d+)?)")
 
-ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+)?)\s*°")
+ANGLE_RE = re.compile(r"(?P<value>\d+(?:[.,]\d+)?)\s*°")
 
-LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+)?)(?![\d.])")
+LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:[.,]\d+)?)(?![\d.])")
 
 # 管螺纹：G1/2、Rc1/2、NPT 1/2。只保留原文与系列，不推算螺距。
 PIPE_THREAD_RE = re.compile(
-    r"(?<![A-Za-z])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:\.\d+)?(?:/\d+)?)"
+    r"(?<![A-Za-z])(?P<series>G|Rc|Rp|NPT)\s*(?P<size>\d+(?:[.,]\d+)?(?:/\d+)?)"
     r"\s*(?P<class>[A-Za-z]?)(?![A-Za-z0-9])"
 )
 
 # 主体之后紧跟的第二种数值，如 Ø32×120 的 120。
-EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:\.\d+)?)")
+EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:[.,]\d+)?)")
 
 # 跟在数值/主体之后、表示同一工程表达附加信息的标记。
 # 只用于把原文完整带进 raw_text，不参与分类，也不从中推断数值。
@@ -83,20 +84,20 @@ EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:\.\d+)?)")
 # 「5×Ø8 PCD 100」被截成「5×Ø8 PCD」后，100 就不在基准里了。
 TRAILING_MARKER_RE = re.compile(
     r"\s*(?:"
-    r"[↧⌵⌴]\s*\d+(?:\.\d+)?"              # 深度/锥度/沉孔
-    r"|[ØΦφ⌀]\s*\d+(?:\.\d+)?"            # 后续直径（沉孔第二段）
-    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+)?)?"  # 通孔/深孔/分布标记（可带数值）
+    r"[↧⌵⌴]\s*\d+(?:[.,]\d+)?"              # 深度/锥度/沉孔
+    r"|[ØΦφ⌀]\s*\d+(?:[.,]\d+)?"            # 后续直径（沉孔第二段）
+    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b(?:\s*[-×xX*]?\s*\d+(?:[.,]\d+)?)?"  # 通孔/深孔/分布标记（可带数值）
     r"|[A-F]/[A-F]"                        # A/F 形状公差
     r"|(?<![A-Za-z0-9])[Hh]\d{1,2}(?![A-Za-z0-9])"  # 配合代号 H5/h6
     r")(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 
-SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:\.\d+)?)")
+SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:[.,]\d+)?)")
 
 DEVIATION_TOLERANCE_RE = re.compile(
-    r"\s*\(?\s*(?P<upper>[+\-]?\d+(?:\.\d+)?)\s*(?:/|\s)\s*"
-    r"(?P<lower>[+\-]?\d+(?:\.\d+)?)\s*\)?"
+    r"\s*\(?\s*(?P<upper>[+\-]?\d+(?:[.,]\d+)?)\s*(?:/|\s)\s*"
+    r"(?P<lower>[+\-]?\d+(?:[.,]\d+)?)\s*\)?"
 )
 
 # 配合代号只接受形位公差带常用字母，且排除 M（螺纹）与 R/C 开头的粗糙度、倒角写法。
@@ -109,7 +110,7 @@ UNIT_RE = re.compile(r"\s*(?P<unit>mm|MM|毫米)")
 
 # 公差或分隔符后缺少数值，例如 “120±”“Φ50 +0.02/”。
 INCOMPLETE_TAIL_HINT_RE = re.compile(
-    r"\s*(?:±\s*$|[+\-]?\s*\d+(?:\.\d+)?\s*/\s*$|[+\-]?\s*/\s*$|[+\-]\s*$)"
+    r"\s*(?:±\s*$|[+\-]?\s*\d+(?:[.,]\d+)?\s*/\s*$|[+\-]?\s*/\s*$|[+\-]\s*$)"
 )
 
 # 按优先级排列的强符号模式；同一区间只归一个类型。
@@ -130,8 +131,10 @@ GEOMETRY_TYPES = ("thread", "diameter", "radius", "angle", "linear")
 def _to_float(value: str | None) -> float | None:
     if value is None:
         return None
+    # ISO 图纸常用小数逗号（22,5）；逗号只在这里当小数点处理，
+    # raw_text 仍保留图上原样，归一留给评分比对。
     try:
-        return float(value)
+        return float(str(value).replace(",", "."))
     except (TypeError, ValueError):
         return None
 

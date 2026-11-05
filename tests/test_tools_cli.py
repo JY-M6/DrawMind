@@ -581,3 +581,4 @@ def test_cli_cloud_output_keeps_null_structured_field(tmp_path):
     assert "tolerance" in item and item["tolerance"] is None
     # 有值的字段照常转发，别把整条结构化字段都丢掉。
     assert item["unit"] == "mm"
+

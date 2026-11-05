@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from collections import Counter
 from datetime import datetime
@@ -45,9 +46,14 @@ class ScoringError(Exception):
 
 
 def normalize_value(value: Any) -> str:
-    """与产品同一套契约归一：直径符号、数字间乘号、全半角与空白。"""
+    """与产品同一套契约归一：直径符号、数字间乘号、全半角与空白。
 
-    return normalize_line(str(value if value is not None else ""))
+    小数逗号（ISO 图纸常用 `22,5`）在**比对时**归一为小数点：
+    `raw_text` 保留图上原样，但真值写逗号、预测写点时不能因此判成两条不同条目。
+    """
+
+    text = normalize_line(str(value if value is not None else ""))
+    return re.sub(r"(?<=\d),(?=\d)", ".", text)
 
 
 def _field_key(field: Mapping[str, Any]) -> tuple[str, str]:
