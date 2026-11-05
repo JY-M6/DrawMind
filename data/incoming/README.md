@@ -1,0 +1,95 @@
+# 工程图标注实验数据 · System76 Thelio Mega R1（25 张）
+
+本目录是 B 侧「真实工程图预标注 → 人工复核」试点的**完整可复现材料**：
+矢量 PDF 原件、渲染底图、机器草案、人工标注草案、校准版、标注工作台、以及生成与校验工具。
+
+> **这不是数据集，也不能算成绩。**
+> 25 份标注全部是 `human_draft`、`label_version=0`、`reviewers=[]`、`review_status=unreviewed`。
+> `tools/annotation_draft.py gate` 对每一份都会阻断。它们只能作为「预标注校准集」，
+> 不能进 test split、不能计入识别准确率。
+
+## 为什么这些图片和 HTML 会进 Git
+
+仓库的 `data/.gitignore` 是 `*`，默认不让数据进库；本目录是**显式强制加入**的白名单，
+目的是让队友 `clone` 后不用再下载 25 份 PDF、不用重新生成 25 个工作台就能直接核对。
+新增到 `data/incoming/` 的其他文件仍然按原规则忽略。
+
+代价是仓库多了约 28 MB 且 HTML 是生成物（重生成会产生新版本）。如果团队不想要这个代价，
+可以整目录删除，改用 `python pilot_s76/build_workbench.py --manifest ...` 本地重建。
+
+## 目录结构
+
+```
+data/incoming/
+├── screen/
+│   ├── pdfs/                      25 份矢量 PDF 原件（CC BY-SA 4.0）
+│   ├── candidate_pool.json        候选池元数据：零件号、Commons 链接、PDF sha256
+│   └── batch/
+│       ├── manifest.json          25 张的零件号 / 底图 / 草案 / sha256 / 条目数
+│       ├── img/                   25 张 2400px 底图（由 PDF 渲染）
+│       ├── drafts/                25 份机器草案（来自 PDF 文字层，未人工核对）
+│       ├── overlay/               25 张编号叠加图（核对用）
+│       ├── index.html             25 张总览
+│       ├── 工作台_<零件号>.html    25 个单图工作台（已预载对应草案）
+│       └── 通用工作台_25图.html    一个页面切换 25 张（内嵌全部底图）
+├── generic/通用标注工作台.html      通用版（任意图纸、任意草案、多人各自署名，69 KB）
+├── pilot_s76/                     试点：工具源码 + 001001 的 AI 草案 + 原始导出 + 测试
+├── calibrated/                    25 份补过框校准留痕的草案（coarse → manual）
+├── provenance.json                许可链与取图记录（含 clarity 教训）
+├── 复核人指引.md                   给两名复核人的操作说明
+├── ATTRIBUTION.md                 署名与许可
+└── README.md                      本文件
+```
+
+## 快速开始
+
+```bash
+# 1. 看总览，选一张
+start data/incoming/screen/batch/index.html
+
+# 2. 单张标注（已预载草案，核对/改框/导出）
+start "data/incoming/screen/batch/工作台_MGAALU-001001.html"
+
+# 3. 只有一个文件、要标任意图纸（发给队友用这个）
+start "data/incoming/generic/通用标注工作台.html"
+
+# 4. 校验某份草案（结构）
+python tools/annotation_draft.py check --draft data/incoming/calibrated/MGAALU-001001_标注草案.jsonl
+
+# 5. 真值闸门（会阻断，这是设计）
+python tools/annotation_draft.py gate --draft data/incoming/calibrated/MGAALU-001001_标注草案.jsonl
+```
+
+## 这批数据是怎么来的
+
+1. **来源**：System76 公开发布的 Thelio Mega R1 生产图纸（2020），Commons 上 CC BY-SA 4.0；
+   `screen/candidate_pool.json` 记录了每份 PDF 的原始链接与 sha256。
+2. **取框**：不用视觉识别、不用云 OCR，直接读 PDF 内嵌文字层的逐词 bbox（`pdftotext -bbox`），
+   再按版面规则聚类。这样做是为了**避免真值与预测同源**——被测解析器不参与生成框。
+3. **人工**：标注者 `teammateB` 逐条核对原文/类型/字段，并在会话中确认框已复核；
+   `calibrated/*.jsonl` 的 `calibration.via` 如实写明是批次工具代写（非逐条点击）。
+4. **签字**：尚未进行。需要两名与标注者不同的人 `promote`，见 `复核人指引.md`。
+
+## 已知限制
+
+- **25 张同产品、同模板、同绘制人**，必须整批一个 `group`，不能拆 train/test；
+- 文字层比栅格 OCR 干净，用它当人工标注基准会**高估**识别成绩；
+- `MGAALU-018004` 有三份导出（`标注草案` 14 条 / `标注end` 18 条 / `标注草案zhongban`
+  内容其实是 019002），本目录保留原始记录供追溯，**采用哪份由复核人定**；
+- 生成 2400px 底图时 `pilot_s76/sample_2400.png` 是 001001 的底图，其余在 `screen/batch/img/`。
+
+## 测试
+
+`pilot_s76/test_*.cjs` 共 10 组 Playwright 端到端测试（工作台交互、导出、存储降级、
+换图绑定、框拖动、通用模式等），依赖本机 Edge/Chromium：
+
+```bash
+cd data/incoming/pilot_s76
+node test_drag_box.cjs      # 单组
+for t in test_*.cjs; do node "$t"; done   # 全部
+```
+
+## 许可
+
+图纸与基于图纸的衍生图（`img/`、`overlay/`、工作台内嵌底图）为 **CC BY-SA 4.0**，
+署名与条款见 `ATTRIBUTION.md`。工具源码沿用仓库自身许可。

@@ -1,0 +1,1087 @@
+{
+  "generated_at": "2026-11-05",
+  "method": "poppler pdftotext -bbox + 版面规则聚类",
+  "annotation_source": "agent_textlayer_draft",
+  "group": "s76-thelio-mega-r1",
+  "source": "System76 / Thelio Mega R1 production drawings (2020)",
+  "license": "CC BY-SA 4.0",
+  "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "count": 25,
+  "items": [
+    {
+      "part_number": "MGAALU-001001",
+      "rank": 1,
+      "pdf": "01.pdf",
+      "pdf_sha256": "9ad7b856623bffcf5df49337e176166fe6dd2a93cd8272f0a31b7699bc25a591",
+      "image": "img/MGAALU-001001.png",
+      "image_sha256": "f6da83b47c90dc64f634405552cb19e314c7d633cc3cf2e9ecefea59f4e8acbb",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-001001.jsonl",
+      "overlay": "overlay/MGAALU-001001.png",
+      "engineering_items": 7,
+      "extra_observations": 21,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-001001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": true,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-001001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-002001",
+      "rank": 2,
+      "pdf": "02.pdf",
+      "pdf_sha256": "9c5f33fe2ddb4659a040bd7d900a4ee21bf417792ac2ff71160f2db4cef4a221",
+      "image": "img/MGAALU-002001.png",
+      "image_sha256": "3bc68ea5bae43760b967d371108d7d272c49881f96e1e6d46deae82519a51bd5",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-002001.jsonl",
+      "overlay": "overlay/MGAALU-002001.png",
+      "engineering_items": 7,
+      "extra_observations": 22,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-002001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-002001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-003001",
+      "rank": 3,
+      "pdf": "03.pdf",
+      "pdf_sha256": "8f84c4405a72f3fb5b6a4448c5d6945d7cec1dadef13ea06ac766f8eb50ffd2a",
+      "image": "img/MGAALU-003001.png",
+      "image_sha256": "3b78db40426d27665541d95936d434990a5c433b94c7aa733266936a0d6bb8b3",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-003001.jsonl",
+      "overlay": "overlay/MGAALU-003001.png",
+      "engineering_items": 6,
+      "extra_observations": 20,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-003001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-003001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-004001",
+      "rank": 4,
+      "pdf": "04.pdf",
+      "pdf_sha256": "7ecd78b815e418941184e26ca3e8db537acbb940f3656e3db70f33eabe8d0b4d",
+      "image": "img/MGAALU-004001.png",
+      "image_sha256": "c506c646949e186cfc843e5c64599e79d9ac8653dc16c085a0ca4f09e54b5923",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-004001.jsonl",
+      "overlay": "overlay/MGAALU-004001.png",
+      "engineering_items": 6,
+      "extra_observations": 20,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-004001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-004001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-009005",
+      "rank": 5,
+      "pdf": "05.pdf",
+      "pdf_sha256": "be7fe8e8a556f7ccf0f0254805a30409d33774238bfca92e7d07c61387c7d103",
+      "image": "img/MGAALU-009005.png",
+      "image_sha256": "b241c0791a03d43820640cb7a0bcebf87aad635e68598512cec27c65176e845c",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-009005.jsonl",
+      "overlay": "overlay/MGAALU-009005.png",
+      "engineering_items": 11,
+      "extra_observations": 44,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-009005",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:5",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-009005_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-011003",
+      "rank": 6,
+      "pdf": "06.pdf",
+      "pdf_sha256": "eccef834a7daa0e9d95991defa7875fde456ef65c1e80c80c32de528173add35",
+      "image": "img/MGAALU-011003.png",
+      "image_sha256": "e69b594feaa8aa3f37fa95228744d2833fe6001fba7773fbccf8a25daf0c9b9b",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-011003.jsonl",
+      "overlay": "overlay/MGAALU-011003.png",
+      "engineering_items": 12,
+      "extra_observations": 45,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-011003",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:5",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-011003_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-012010",
+      "rank": 7,
+      "pdf": "07.pdf",
+      "pdf_sha256": "e9c1a8d5e39a557773dcb3d1782d126b5f01921fe711ee70c325a0f1f9b373d4",
+      "image": "img/MGAALU-012010.png",
+      "image_sha256": "e77299c2ba2286a6145fa04365a95d7641f926a1ceb010bc29c7862e187aa1b3",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-012010.jsonl",
+      "overlay": "overlay/MGAALU-012010.png",
+      "engineering_items": 13,
+      "extra_observations": 49,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-012010",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-012010_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-014005",
+      "rank": 8,
+      "pdf": "08.pdf",
+      "pdf_sha256": "0e7cded403fd0d4f85f6392e98e08a65f11b789685c20d5e3549b0599f3f16b0",
+      "image": "img/MGAALU-014005.png",
+      "image_sha256": "62eb574534377c1fcba3f43ee7ab8b51b062bf50a455cb5be772e07a01a934f6",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-014005.jsonl",
+      "overlay": "overlay/MGAALU-014005.png",
+      "engineering_items": 12,
+      "extra_observations": 46,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-014005",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-014005_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-017005",
+      "rank": 9,
+      "pdf": "09.pdf",
+      "pdf_sha256": "dd4ac788d020f663150807e9e0bf2021eb55fc22f86f679fb49ed32d92b9ae47",
+      "image": "img/MGAALU-017005.png",
+      "image_sha256": "402935763c75bd7fd36cc2843f925e924f91c97002dc68dc5578e1d5979639ce",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-017005.jsonl",
+      "overlay": "overlay/MGAALU-017005.png",
+      "engineering_items": 14,
+      "extra_observations": 48,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-017005",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-017005_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-018004",
+      "rank": 10,
+      "pdf": "10.pdf",
+      "pdf_sha256": "a9d7860e50de6c0da900bd8858b454001eb6afd6e3bc7df82a73af1557515ab1",
+      "image": "img/MGAALU-018004.png",
+      "image_sha256": "89086a09cbc0f29aebb205feca53013337b5c5b3cac3a63b9745c7cb64a9e901",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-018004.jsonl",
+      "overlay": "overlay/MGAALU-018004.png",
+      "engineering_items": 14,
+      "extra_observations": 49,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-018004",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-018004_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-019002",
+      "rank": 11,
+      "pdf": "11.pdf",
+      "pdf_sha256": "619f308e751c2588891be68289261a0891f6272f7818b263b2613ab9e47981cd",
+      "image": "img/MGAALU-019002.png",
+      "image_sha256": "18663bedd8c8ea03935529b3d3562d92e7f051a689d9b33c765c31ad6a91aadb",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-019002.jsonl",
+      "overlay": "overlay/MGAALU-019002.png",
+      "engineering_items": 10,
+      "extra_observations": 39,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-019002",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:1",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-019002_r1.pdf"
+    },
+    {
+      "part_number": "MGAALU-020002",
+      "rank": 12,
+      "pdf": "12.pdf",
+      "pdf_sha256": "a8acb4a694701064fe3639c0397736eefd40c7d75a081e3444499b994a19532f",
+      "image": "img/MGAALU-020002.png",
+      "image_sha256": "7fd4bed9be02f069e9d6ff2545158a81ff8104d09f948cae8221858b95ca9741",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-020002.jsonl",
+      "overlay": "overlay/MGAALU-020002.png",
+      "engineering_items": 10,
+      "extra_observations": 26,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-020002",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:1",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-020002_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-021003",
+      "rank": 13,
+      "pdf": "13.pdf",
+      "pdf_sha256": "6051cd1b97637bd52850e04aa321cb164cabfe3e9393f9ee2dc1a11d50be06fc",
+      "image": "img/MGAALU-021003.png",
+      "image_sha256": "996ddd3c83e9b9633bf907a422be46edba2a3722e592121afaf08b72029219a3",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-021003.jsonl",
+      "overlay": "overlay/MGAALU-021003.png",
+      "engineering_items": 8,
+      "extra_observations": 33,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-021003",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-021003_r1.pdf"
+    },
+    {
+      "part_number": "MGAALU-022002",
+      "rank": 14,
+      "pdf": "14.pdf",
+      "pdf_sha256": "aadcbbfff2f3f8813855bc705058ded96a48433ad25ba15eb71be69bac0fb92e",
+      "image": "img/MGAALU-022002.png",
+      "image_sha256": "8e9b28d267fecefbacc330251aef9550c6932ffe999da516d5946a8f51d9c615",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-022002.jsonl",
+      "overlay": "overlay/MGAALU-022002.png",
+      "engineering_items": 8,
+      "extra_observations": 30,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-022002",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": null,
+          "status": "absent",
+          "note": "图上 Scale 栏本身为空（已放大原图目视确认，仅有 MM 单位小字）；标 absent 不是漏识别"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-022002_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-023001",
+      "rank": 15,
+      "pdf": "15.pdf",
+      "pdf_sha256": "d40c7106d057dccc87dc92f6e02b24a2d788aff270a52c7c774da864ad13a534",
+      "image": "img/MGAALU-023001.png",
+      "image_sha256": "a0bf07edf81771a067dbcb4a1e138fd8ed857b0ab6b4e91482a9b4d6ec2802f7",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-023001.jsonl",
+      "overlay": "overlay/MGAALU-023001.png",
+      "engineering_items": 16,
+      "extra_observations": 53,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-023001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-023001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-024001",
+      "rank": 16,
+      "pdf": "16.pdf",
+      "pdf_sha256": "5f476b33bc8338fe76b66523a40fd2ee90b2d08c59295fbbf8d910b4f5d6aab6",
+      "image": "img/MGAALU-024001.png",
+      "image_sha256": "4f1babd712c9e98da5f2e9bbb159f99a2b060b4cf2c329eb9ab323b0b9fa1f62",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-024001.jsonl",
+      "overlay": "overlay/MGAALU-024001.png",
+      "engineering_items": 18,
+      "extra_observations": 31,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-024001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-024001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-025002",
+      "rank": 17,
+      "pdf": "17.pdf",
+      "pdf_sha256": "e80b5a384122d15c57754b043374e20c36189577b5791d8dccb510ca03aeaa05",
+      "image": "img/MGAALU-025002.png",
+      "image_sha256": "99077a78b7162c7cbbed6e238266417a5400da6f2051c28d88ae29333004e20a",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-025002.jsonl",
+      "overlay": "overlay/MGAALU-025002.png",
+      "engineering_items": 11,
+      "extra_observations": 24,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-025002",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-025002_v1.pdf"
+    },
+    {
+      "part_number": "MGAALU-026001",
+      "rank": 18,
+      "pdf": "18.pdf",
+      "pdf_sha256": "3abcf3dd1b02bf310f7084b4d4326f076bbcf40407eb62b83c0899a96a50aa72",
+      "image": "img/MGAALU-026001.png",
+      "image_sha256": "8696dea8a0dc5be78c0120ea8f45316cef12d3ca727cabc2fa32a1ae14bdd49e",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-026001.jsonl",
+      "overlay": "overlay/MGAALU-026001.png",
+      "engineering_items": 18,
+      "extra_observations": 31,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-026001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-026001_R1.pdf"
+    },
+    {
+      "part_number": "MGAALU-027001",
+      "rank": 19,
+      "pdf": "19.pdf",
+      "pdf_sha256": "f2fca20e0e941c88b240a5db9b3b5af990a1d1ccba1ad7e53b18c8645aa92328",
+      "image": "img/MGAALU-027001.png",
+      "image_sha256": "9fb9401d5bf0a0b81eab526693257b31e21845dddb9fe7ac20259b593be4e45b",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAALU-027001.jsonl",
+      "overlay": "overlay/MGAALU-027001.png",
+      "engineering_items": 9,
+      "extra_observations": 33,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAALU-027001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:1",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-027001_R1.pdf"
+    },
+    {
+      "part_number": "MGAEXTALU-001001",
+      "rank": 20,
+      "pdf": "20.pdf",
+      "pdf_sha256": "b9c28bbdbef3772bd67010da023674b7f12c5b26ec0c0d77e15c54a763976cf9",
+      "image": "img/MGAEXTALU-001001.png",
+      "image_sha256": "fb3e9bef304d748b9ddfafa50ef69fbacf149771e8462a341724ddc0870b8fe1",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAEXTALU-001001.jsonl",
+      "overlay": "overlay/MGAEXTALU-001001.png",
+      "engineering_items": 12,
+      "extra_observations": 24,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAEXTALU-001001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:1",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAEXTALU-001001_R1.pdf"
+    },
+    {
+      "part_number": "MGAEXTALU-002001",
+      "rank": 21,
+      "pdf": "21.pdf",
+      "pdf_sha256": "472b491a4c43c62261bea06bd6e2883976d10e9f6c1de825d6520ca5fce7f4c8",
+      "image": "img/MGAEXTALU-002001.png",
+      "image_sha256": "233a89bbd880a6ad235dc32719484ce64359e8236e7a23f9ce5df53d5f462f2b",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAEXTALU-002001.jsonl",
+      "overlay": "overlay/MGAEXTALU-002001.png",
+      "engineering_items": 12,
+      "extra_observations": 26,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAEXTALU-002001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:1",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAEXTALU-002001_R1.pdf"
+    },
+    {
+      "part_number": "MGAEXTALU-003001",
+      "rank": 22,
+      "pdf": "22.pdf",
+      "pdf_sha256": "dc3d4d056e7c781913ccfe761aeb8169dc38547762de743c7ef3d73090861d8d",
+      "image": "img/MGAEXTALU-003001.png",
+      "image_sha256": "8e43b9136afe50980e9bac94ecc262824c8aa43204e2b6db6320861935ef8afb",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAEXTALU-003001.jsonl",
+      "overlay": "overlay/MGAEXTALU-003001.png",
+      "engineering_items": 11,
+      "extra_observations": 20,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAEXTALU-003001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:3",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAEXTALU-003001_R1.pdf"
+    },
+    {
+      "part_number": "MGAFIL-001003",
+      "rank": 23,
+      "pdf": "23.pdf",
+      "pdf_sha256": "e927f2c0f7c47cce07f90d78a86d02a1871b77fc2d929efc55d0a1c7e18eaff8",
+      "image": "img/MGAFIL-001003.png",
+      "image_sha256": "2251fa5013ec5aa670305423e885165a661c9256f9b044c42c3f5c068b86ef7e",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAFIL-001003.jsonl",
+      "overlay": "overlay/MGAFIL-001003.png",
+      "engineering_items": 7,
+      "extra_observations": 23,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAFIL-001003",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAFIL-001003_R1.pdf"
+    },
+    {
+      "part_number": "MGAFIL-002001",
+      "rank": 24,
+      "pdf": "24.pdf",
+      "pdf_sha256": "6d034e6095e2c305cc4941b1aca370bc78cd636c2d6faefc8a7cbbd3a0f2ff83",
+      "image": "img/MGAFIL-002001.png",
+      "image_sha256": "80042dfaae5967d120fb64e7bc7f313c5c8c29fc02145667ba825dcf2b027453",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAFIL-002001.jsonl",
+      "overlay": "overlay/MGAFIL-002001.png",
+      "engineering_items": 13,
+      "extra_observations": 27,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAFIL-002001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAFIL-002001_R1.pdf"
+    },
+    {
+      "part_number": "MGAMSH-001001",
+      "rank": 25,
+      "pdf": "25.pdf",
+      "pdf_sha256": "6a55457e843c5fe38b82920363c30bbc7c0094fe6c067ddcc43c388be2bd345d",
+      "image": "img/MGAMSH-001001.png",
+      "image_sha256": "62051cffc8a7f2926ca8693979f71f9649b2ae2f5942a7a93b90c275a95f54a3",
+      "image_width": 2400,
+      "image_height": 1755,
+      "draft": "drafts/MGAMSH-001001.jsonl",
+      "overlay": "overlay/MGAMSH-001001.png",
+      "engineering_items": 8,
+      "extra_observations": 20,
+      "fields": {
+        "drawing_number": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无独立图号栏；Part Number 是零件号不是图号，不自动代填"
+        },
+        "part_number": {
+          "value": "MGAMSH-001001",
+          "status": "present",
+          "note": "标题栏 Part Number 行；与图号分开保存"
+        },
+        "title": {
+          "value": null,
+          "status": "absent",
+          "note": "图上只有 Project: Thelio Mega（项目名），不是零件名称；留空不代填"
+        },
+        "material": {
+          "value": null,
+          "status": "absent",
+          "note": "图上无材料牌号"
+        },
+        "scale": {
+          "value": "1:2",
+          "status": "present",
+          "note": "标题栏 Scale 行"
+        }
+      },
+      "human_visually_reviewed": false,
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAMSH-001001_R1.pdf"
+    }
+  ]
+}

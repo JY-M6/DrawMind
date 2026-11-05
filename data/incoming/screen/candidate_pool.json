@@ -1,0 +1,739 @@
+{
+  "screened_at": "2026-11-04",
+  "criteria": [
+    "≥3000px 或矢量源可无损放大",
+    "正式标题栏",
+    "单零件视图（非装配/BOM）",
+    "尺寸数字可读",
+    "许可链可追溯"
+  ],
+  "summary": {
+    "categories_scanned": 14,
+    "files_collected": 820,
+    "over_2000px": 468,
+    "visually_checked_samples": 6,
+    "tier_a_candidates": 25,
+    "excluded_assemblies": 3,
+    "original_pdfs_downloaded": 25,
+    "original_pdfs_pending": 0
+  },
+  "tier_a": [
+    {
+      "rank": 1,
+      "part_number": "MGAALU-001001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-001001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-001001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/b/bf/Thelio_Mega_R1_drawing_MGAALU-001001_R1.pdf",
+      "pdf_local": "01.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "9ad7b856623bffcf5df49337e176166fe6dd2a93cd8272f0a31b7699bc25a591",
+      "preview_local": "01.jpg",
+      "visually_checked": true,
+      "judgement": "目视确认：单零件图 + 正式标题栏（Part Number / Scale / Rev / Date / Sheet）+ 通用公差表 + 清晰尺寸",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 2,
+      "part_number": "MGAALU-002001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-002001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-002001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/4/43/Thelio_Mega_R1_drawing_MGAALU-002001_R1.pdf",
+      "pdf_local": "02.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "9c5f33fe2ddb4659a040bd7d900a4ee21bf417792ac2ff71160f2db4cef4a221",
+      "preview_local": "02.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 3,
+      "part_number": "MGAALU-003001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-003001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-003001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/9/9b/Thelio_Mega_R1_drawing_MGAALU-003001_R1.pdf",
+      "pdf_local": "03.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "8f84c4405a72f3fb5b6a4448c5d6945d7cec1dadef13ea06ac766f8eb50ffd2a",
+      "preview_local": "03.jpg",
+      "visually_checked": true,
+      "judgement": "目视确认：单零件图 + 正式标题栏（Part Number / Scale / Rev / Date / Sheet）+ 通用公差表 + 清晰尺寸",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 4,
+      "part_number": "MGAALU-004001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-004001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-004001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/3/35/Thelio_Mega_R1_drawing_MGAALU-004001_R1.pdf",
+      "pdf_local": "04.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "7ecd78b815e418941184e26ca3e8db537acbb940f3656e3db70f33eabe8d0b4d",
+      "preview_local": "04.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 5,
+      "part_number": "MGAALU-009005",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-009005 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-009005_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/1/1d/Thelio_Mega_R1_drawing_MGAALU-009005_R1.pdf",
+      "pdf_local": "05.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "be7fe8e8a556f7ccf0f0254805a30409d33774238bfca92e7d07c61387c7d103",
+      "preview_local": "05.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 6,
+      "part_number": "MGAALU-011003",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-011003 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-011003_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/2/28/Thelio_Mega_R1_drawing_MGAALU-011003_R1.pdf",
+      "pdf_local": "06.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "eccef834a7daa0e9d95991defa7875fde456ef65c1e80c80c32de528173add35",
+      "preview_local": "06.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 7,
+      "part_number": "MGAALU-012010",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-012010 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-012010_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/b/b7/Thelio_Mega_R1_drawing_MGAALU-012010_R1.pdf",
+      "pdf_local": "07.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "e9c1a8d5e39a557773dcb3d1782d126b5f01921fe711ee70c325a0f1f9b373d4",
+      "preview_local": "07.jpg",
+      "visually_checked": true,
+      "judgement": "目视确认：单零件图 + 正式标题栏（Part Number / Scale / Rev / Date / Sheet）+ 通用公差表 + 清晰尺寸",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 8,
+      "part_number": "MGAALU-014005",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-014005 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-014005_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/b/b9/Thelio_Mega_R1_drawing_MGAALU-014005_R1.pdf",
+      "pdf_local": "08.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "0e7cded403fd0d4f85f6392e98e08a65f11b789685c20d5e3549b0599f3f16b0",
+      "preview_local": "08.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 9,
+      "part_number": "MGAALU-017005",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-017005 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-017005_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/0/0a/Thelio_Mega_R1_drawing_MGAALU-017005_R1.pdf",
+      "pdf_local": "09.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "dd4ac788d020f663150807e9e0bf2021eb55fc22f86f679fb49ed32d92b9ae47",
+      "preview_local": "09.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 10,
+      "part_number": "MGAALU-018004",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-018004 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-018004_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/1/18/Thelio_Mega_R1_drawing_MGAALU-018004_R1.pdf",
+      "pdf_local": "10.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "a9d7860e50de6c0da900bd8858b454001eb6afd6e3bc7df82a73af1557515ab1",
+      "preview_local": "10.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 11,
+      "part_number": "MGAALU-019002",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-019002 r1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-019002_r1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/4/45/Thelio_Mega_R1_drawing_MGAALU-019002_r1.pdf",
+      "pdf_local": "11.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "619f308e751c2588891be68289261a0891f6272f7818b263b2613ab9e47981cd",
+      "preview_local": "11.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 12,
+      "part_number": "MGAALU-020002",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-020002 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-020002_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/c/c5/Thelio_Mega_R1_drawing_MGAALU-020002_R1.pdf",
+      "pdf_local": "12.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "a8acb4a694701064fe3639c0397736eefd40c7d75a081e3444499b994a19532f",
+      "preview_local": "12.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 13,
+      "part_number": "MGAALU-021003",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-021003 r1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-021003_r1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/f/f6/Thelio_Mega_R1_drawing_MGAALU-021003_r1.pdf",
+      "pdf_local": "13.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "6051cd1b97637bd52850e04aa321cb164cabfe3e9393f9ee2dc1a11d50be06fc",
+      "preview_local": "13.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 14,
+      "part_number": "MGAALU-022002",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-022002 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-022002_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/c/c4/Thelio_Mega_R1_drawing_MGAALU-022002_R1.pdf",
+      "pdf_local": "14.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "aadcbbfff2f3f8813855bc705058ded96a48433ad25ba15eb71be69bac0fb92e",
+      "preview_local": "14.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 15,
+      "part_number": "MGAALU-023001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-023001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-023001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/f/fe/Thelio_Mega_R1_drawing_MGAALU-023001_R1.pdf",
+      "pdf_local": "15.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "d40c7106d057dccc87dc92f6e02b24a2d788aff270a52c7c774da864ad13a534",
+      "preview_local": "15.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 16,
+      "part_number": "MGAALU-024001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-024001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-024001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/d/da/Thelio_Mega_R1_drawing_MGAALU-024001_R1.pdf",
+      "pdf_local": "16.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "5f476b33bc8338fe76b66523a40fd2ee90b2d08c59295fbbf8d910b4f5d6aab6",
+      "preview_local": "16.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 17,
+      "part_number": "MGAALU-025002",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-025002 v1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-025002_v1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/2/2c/Thelio_Mega_R1_drawing_MGAALU-025002_v1.pdf",
+      "pdf_local": "17.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "e80b5a384122d15c57754b043374e20c36189577b5791d8dccb510ca03aeaa05",
+      "preview_local": "17.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 18,
+      "part_number": "MGAALU-026001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-026001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-026001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/d/de/Thelio_Mega_R1_drawing_MGAALU-026001_R1.pdf",
+      "pdf_local": "18.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "3abcf3dd1b02bf310f7084b4d4326f076bbcf40407eb62b83c0899a96a50aa72",
+      "preview_local": "18.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 19,
+      "part_number": "MGAALU-027001",
+      "commons_file": "Thelio Mega R1 drawing MGAALU-027001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-027001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/8/8d/Thelio_Mega_R1_drawing_MGAALU-027001_R1.pdf",
+      "pdf_local": "19.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "f2fca20e0e941c88b240a5db9b3b5af990a1d1ccba1ad7e53b18c8645aa92328",
+      "preview_local": "19.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 20,
+      "part_number": "MGAEXTALU-001001",
+      "commons_file": "Thelio Mega R1 drawing MGAEXTALU-001001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAEXTALU-001001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/0/0a/Thelio_Mega_R1_drawing_MGAEXTALU-001001_R1.pdf",
+      "pdf_local": "20.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "b9c28bbdbef3772bd67010da023674b7f12c5b26ec0c0d77e15c54a763976cf9",
+      "preview_local": "20.jpg",
+      "visually_checked": true,
+      "judgement": "目视确认：单零件图 + 正式标题栏（Part Number / Scale / Rev / Date / Sheet）+ 通用公差表 + 清晰尺寸",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 21,
+      "part_number": "MGAEXTALU-002001",
+      "commons_file": "Thelio Mega R1 drawing MGAEXTALU-002001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAEXTALU-002001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/3/3c/Thelio_Mega_R1_drawing_MGAEXTALU-002001_R1.pdf",
+      "pdf_local": "21.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "472b491a4c43c62261bea06bd6e2883976d10e9f6c1de825d6520ca5fce7f4c8",
+      "preview_local": "21.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 22,
+      "part_number": "MGAEXTALU-003001",
+      "commons_file": "Thelio Mega R1 drawing MGAEXTALU-003001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAEXTALU-003001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/9/90/Thelio_Mega_R1_drawing_MGAEXTALU-003001_R1.pdf",
+      "pdf_local": "22.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "dc3d4d056e7c781913ccfe761aeb8169dc38547762de743c7ef3d73090861d8d",
+      "preview_local": "22.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 23,
+      "part_number": "MGAFIL-001003",
+      "commons_file": "Thelio Mega R1 drawing MGAFIL-001003 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAFIL-001003_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/1/1d/Thelio_Mega_R1_drawing_MGAFIL-001003_R1.pdf",
+      "pdf_local": "23.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "e927f2c0f7c47cce07f90d78a86d02a1871b77fc2d929efc55d0a1c7e18eaff8",
+      "preview_local": "23.jpg",
+      "visually_checked": true,
+      "judgement": "目视确认：单零件图 + 正式标题栏（Part Number / Scale / Rev / Date / Sheet）+ 通用公差表 + 清晰尺寸",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 24,
+      "part_number": "MGAFIL-002001",
+      "commons_file": "Thelio Mega R1 drawing MGAFIL-002001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAFIL-002001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/c/ce/Thelio_Mega_R1_drawing_MGAFIL-002001_R1.pdf",
+      "pdf_local": "24.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "6d034e6095e2c305cc4941b1aca370bc78cd636c2d6faefc8a7cbbd3a0f2ff83",
+      "preview_local": "24.jpg",
+      "visually_checked": false,
+      "judgement": "同系列推定：命名与模板一致，尚未逐张目视，入库前需逐张确认",
+      "group": "system76-thelio-mega-r1"
+    },
+    {
+      "rank": 25,
+      "part_number": "MGAMSH-001001",
+      "commons_file": "Thelio Mega R1 drawing MGAMSH-001001 R1.pdf",
+      "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAMSH-001001_R1.pdf",
+      "license": "CC BY-SA 4.0",
+      "license_meta": {
+        "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+        "usage_terms": "Creative Commons Attribution-Share Alike 4.0",
+        "attribution": "",
+        "credit": "https://github.com/system76/thelio/tree/master/Thelio%20Mega/N1_US000677/R1/Drawings"
+      },
+      "source": "System76 / Thelio Mega R1 production drawings (2020)",
+      "page_px": [
+        2481,
+        1754
+      ],
+      "vector_pdf": true,
+      "original_url": "https://upload.wikimedia.org/wikipedia/commons/a/a3/Thelio_Mega_R1_drawing_MGAMSH-001001_R1.pdf",
+      "pdf_local": "25.pdf",
+      "pdf_status": "已取原件",
+      "pdf_sha256": "6a55457e843c5fe38b82920363c30bbc7c0094fe6c067ddcc43c388be2bd345d",
+      "preview_local": "25.jpg",
+      "visually_checked": true,
+      "judgement": "目视确认：单零件图 + 正式标题栏（Part Number / Scale / Rev / Date / Sheet）+ 通用公差表 + 清晰尺寸",
+      "group": "system76-thelio-mega-r1"
+    }
+  ],
+  "excluded_assemblies": [
+    {
+      "file": "Thelio Mega Case Dwg R1.pdf",
+      "reason": "Bill of Materials 装配图，无尺寸标注，不是单零件视图"
+    },
+    {
+      "file": "Thelio Mega GPU Duct Production Dwg R1.pdf",
+      "reason": "Bill of Materials 装配图，无尺寸标注，不是单零件视图"
+    },
+    {
+      "file": "Thelio Mega Internal Production Dwg r1.pdf",
+      "reason": "Bill of Materials 装配图，无尺寸标注，不是单零件视图"
+    }
+  ],
+  "tier_b": [
+    {
+      "source": "System76 Launch 键盘零件图 18 份（GPLv3）",
+      "note": "同样是带标题栏和公差的现代单零件图（含 M3X0.5 螺纹标注），但 GPLv3 是软件许可，用于硬件图纸的条款不明确，优先级低"
+    },
+    {
+      "source": "Mechanical drawing for trade schools (1909) 24 张图版（No restrictions）",
+      "note": "Carnegie Technical Schools 教学图版，有学校式标题栏与英制分数尺寸；但混杂字帖/几何作图/装配图，需逐张挑，且英制与老画法有域偏移"
+    },
+    {
+      "source": "K1 drawing.jpg（Public domain，3000×1200）",
+      "note": "真实工厂总装图，数字清晰，但无标题栏、无单零件视图"
+    }
+  ],
+  "rejected_sources": [
+    "Technical drawing worksheets（72 张）：考试几何作图解答，无零件、无尺寸、无标题栏",
+    "NARA 历史技术图 / 炮弹剖面：示意图，无尺寸数字",
+    "Nikon F-mount mechDwg.png：CAD 尺寸图，无标题栏、黑底彩线非标准版式",
+    "Cockerill Yards / NARA 大图：船舶与建筑总图，非机械零件图",
+    "Wikimedia 尺寸标注教学 SVG/小图：分辨率不足"
+  ],
+  "blocking_risks": [
+    "同源泄漏：25 张全部来自 Thelio Mega R1 同一产品、同一模板、同一绘制人（Lindsey Cross），必须整批归入同一 group，不能拆成 train/test，否则评测虚高",
+    "许可：CC BY-SA 4.0 含相同方式共享，派生的标注数据若公开需采用同许可，入库前需确认与项目许可兼容",
+    "这些不是路线图要求的「20 张授权开发图 + 三人交叉标注」，仍缺独立 test split、真实云 OCR 输出与失败证据",
+    "同系列推定的 19 张尚未逐张目视，不能写成「已核验 25 张」",
+    "原件完整性：25 张中 20 张已取原始 PDF 并记录 SHA-256，5 张因 Wikimedia 429 限流未取到（清单标「原件待补」，直链保留），入库前须补齐并重算摘要"
+  ]
+}

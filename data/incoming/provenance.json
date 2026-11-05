@@ -1,0 +1,70 @@
+{
+  "retrieved_at": "2026-11-04",
+  "network": "用户开启本地代理 127.0.0.1:7897；Commons API 与 upload.wikimedia.org 均返回 200",
+  "verification": "许可、作者、来源经 Commons MediaWiki API imageinfo/extmetadata 核实，非页面描述臆测",
+  "important_note": "四张图许可链均可追溯，但都不是「20 张授权开发图」。低清样本只作 clarity 反例；高清 K1 是真实工厂图纸但属总装图、无标题栏。两者都不能据此写真实识别成绩。",
+  "files": [
+    {
+      "sample_id": "commons-exemple-cote",
+      "page": "https://commons.wikimedia.org/wiki/File:Exemple_cote.jpg",
+      "author": "S.Carpentier (Wikimedia Commons user)",
+      "license": "CC BY-SA 3.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+      "decision": "低清反例（不再作为标注主对象）",
+      "reason": "三视图 + 正式标题栏 + 粗糙度 Ra 3.2 + 一般公差 ISO 2768mK + 形位公差框，最贴合 fields/engineering_items 契约",
+      "caveat": "CC BY-SA 3.0 含相同方式共享条款，派生标注数据入库前需确认许可兼容；人工绘制的教学示例零件图，不是工业生产现场图；clarity=低清晰度：840×585 放大 6x 仍读不出小尺寸数字，按 annotation.md 不应进入真值集",
+      "file": "commons_exemple_cote.jpg",
+      "sha256": "cc3060dd78ce1b991332c3a9c11f06519d5ffda047938d10265ce380aea1a92c",
+      "width": 840,
+      "height": 585,
+      "bytes": 44248
+    },
+    {
+      "sample_id": "commons-examen-2025-4",
+      "page": "https://commons.wikimedia.org/wiki/File:Examen_selectividad_dibujo_tecnico_madrid_julio_coincidentes_2025_4.jpg",
+      "author": "Natalia Sanchez Prieto",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "decision": "备选（未标注）",
+      "reason": "2480x3509 清晰、许可最宽松，但整页是考试试卷（题干 + 红色解答线），没有正式标题栏",
+      "caveat": "属教学考试图，不是标准零件图；含题目文字会干扰 OCR 评测",
+      "file": "commons_examen_2025_4.jpg",
+      "sha256": "e2c6362c39d8a7a3b3530b493f8a985c531e404e460402422ffa8a7fff07158f",
+      "width": 2480,
+      "height": 3509,
+      "bytes": 1123383
+    },
+    {
+      "sample_id": "commons-acotacio",
+      "page": "https://commons.wikimedia.org/wiki/File:Acotaci%C3%B3.png",
+      "author": "Va_de_ciencia (Wikimedia Commons user)",
+      "license": "Public domain（Commons 标注）",
+      "license_url": "https://commons.wikimedia.org/wiki/File:Acotaci%C3%B3.png",
+      "decision": "不采用",
+      "reason": "只有尺寸标注规则示意图（110/85/25/80/60/20），无零件视图、无标题栏",
+      "caveat": "不是机械零件图",
+      "file": "commons_acotacio.png",
+      "sha256": "c26e1f9603e953b790732858b13bd449776f085f431878eca38a59ab2664aebe",
+      "width": 606,
+      "height": 474,
+      "bytes": 37041
+    },
+    {
+      "sample_id": "commons-k1-drawing",
+      "file": "commons_k1_drawing.jpg",
+      "page": "https://commons.wikimedia.org/wiki/File:K1_drawing.jpg",
+      "credit": "Beyer Peacock engineering drawing",
+      "author": "Anonymous / unknown author",
+      "date": "1909",
+      "license": "Public domain（Commons 标注）",
+      "license_url": "https://commons.wikimedia.org/wiki/File:K1_drawing.jpg",
+      "sha256": "b574797de30818ed67e0471e0073e11d429ef15bb954271ed83621dfe0a5818b",
+      "width": 3000,
+      "height": 1200,
+      "decision": "高清替代图（新的标注主对象）",
+      "reason": "真实工厂工程图纸，1909 Beyer Peacock K1 Garratt 机车总装侧视图；3000×1200，1.8x 即可逐字读出 6934/1372/1219/762/305/1000/1880/1784/3277 等尺寸；Commons 注明单位为毫米",
+      "caveat": "无标题栏、无单零件视图、无材料/比例栏，fields 契约几乎全 absent；不是 20 张授权开发图，也没有 test split"
+    }
+  ],
+  "clarity_lesson": "clarity 是选图硬条件：840×585 的源图放大无法补回已丢失的像素信息；应优先取 >=3000px 宽或矢量原图"
+}
