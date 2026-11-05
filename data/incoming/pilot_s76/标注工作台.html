@@ -175,6 +175,7 @@ padding:8px 10px;font:11.5px/1.6 Consolas,monospace;max-height:230px;overflow:au
     <div id="queue-bar" class="imgbar" style="display:none;border-color:#d8d8e6;background:#f7f7fb">
       <span>通用模式</span>
       <button id="pick-images" style="padding:3px 9px">选择图纸…</button>
+      <select id="lib-pick" style="display:none;max-width:230px" title="内置图纸：直接切换，不用导入草案"></select>
       <span class="name" id="queue-name">未选择</span>
       <span class="spacer"></span>
       <label style="margin:0;font-size:12px;white-space:nowrap">本图 sample_id</label>
@@ -490,11 +491,41 @@ function syncGenericUi(){
   const lic = (state.dataset||{}).license || "";
   $("license-note").textContent = lic ? "许可 " + lic : "许可未填（见右侧数据集信息）";
 }
+/* 内置图纸选择器：有图库时直接切图，不必先导入草案（盲标必须能空手切图） */
+function initLibPicker(){
+  const sel = $("lib-pick");
+  if(!sel) return;
+  const keys = Object.keys(IMAGE_LIBRARY || {});
+  if(!keys.length){ sel.style.display = "none"; return; }
+  sel.innerHTML = keys.map(k=>`<option value="${k}">${k}</option>`).join("");
+  sel.style.display = "inline-block";
+  sel.value = (CURRENT.part || keys[0]).toUpperCase();
+  sel.onchange = ()=>{
+    const want = sel.value, entry = IMAGE_LIBRARY[want];
+    if(!entry) return;
+    if(state.items.length && !confirm("切到 " + want + " 会替换当前未导出的 " + state.items.length
+        + " 条，继续？\n（建议先点「导出进度」留底）")){
+      sel.value = (CURRENT.part || "").toUpperCase();
+      return;
+    }
+    state.items = []; state.selected = null;
+    state.prelabel_source = null; state.calibration = null; state.box_adjustments = [];
+    setCurrentImage(entry);
+    syncGenericUi(); save(); render();
+    flash("已切到 " + want + "：从空白开始，未载入任何草案","ok");
+  };
+  // 盲标页没有任何预载，启动时先把第一张摆上来，否则画布是空的
+  if(!CURRENT.image && keys.length){
+    setCurrentImage(IMAGE_LIBRARY[keys[0]]);
+    syncGenericUi();
+  }
+}
 function initGeneric(){
   if(!GENERIC) return;
   $("queue-bar").style.display = "flex";
   $("dataset-box").style.display = "block";
   $("image-bar").style.display = "none";   // 通用模式用「选择图纸」，不显示内置底图条
+  initLibPicker();
 
   const d = state.dataset || {};
   $("ds-source").value = d.source || "";
