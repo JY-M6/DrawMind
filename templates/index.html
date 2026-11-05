@@ -22,11 +22,23 @@
     <div class="appbar-divider" aria-hidden="true"></div>
     <div id="workspace" class="appbar-path">工程图纸 / 识别与复核</div>
     <div class="appbar-right">
+      <button id="library-button" class="appbar-button" type="button">图纸库</button>
       <span class="mode-chip" data-demo="{{ 'true' if ocr_mode in ['demo', 'mock', 'offline'] else 'false' }}">
         <i class="dot" aria-hidden="true"></i>{{ '演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else '在线识别' }}
       </span>
     </div>
   </header>
+
+  <nav class="mobile-pane-nav" aria-label="工作区切换">
+    <button type="button" class="mobile-pane-button active" data-pane-target="left" aria-pressed="true">任务</button>
+    <button type="button" class="mobile-pane-button" data-pane-target="center" aria-pressed="false">图纸</button>
+    <button type="button" class="mobile-pane-button" data-pane-target="right" aria-pressed="false">检查器</button>
+  </nav>
+
+  <div id="page-alert" class="page-alert" role="alert" hidden>
+    <span id="page-alert-text"></span>
+    <button id="page-alert-close" class="page-alert-close" type="button" title="关闭提示">×</button>
+  </div>
 
   <div class="layout">
 
@@ -47,9 +59,9 @@
         </div>
 
         <label id="drop-zone" class="drop-zone" for="file-input">
-          <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" hidden>
+          <input id="file-input" name="file" type="file" accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" multiple hidden>
           <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
-          <strong>选择或拖入图纸</strong>
+          <strong>选择或拖入图纸（可多选）</strong>
           <span>PNG / JPG / BMP / TIFF / WEBP</span>
         </label>
 
@@ -61,6 +73,18 @@
           <img id="preview" alt="图纸预览">
           <div class="preview-meta"><strong id="file-name">未选择文件</strong><span id="file-size"></span></div>
         </div>
+
+        <section id="batch-panel" class="batch-panel" hidden aria-labelledby="batch-title">
+          <div class="batch-head">
+            <strong id="batch-title">批量任务</strong>
+            <div class="batch-head-meta">
+              <span id="batch-summary" role="status" aria-live="polite">0 项</span>
+              <button id="batch-clear" class="btn" type="button">清空</button>
+              <button id="batch-export" class="btn" type="button" disabled>导出汇总</button>
+            </div>
+          </div>
+          <ol id="batch-list" class="batch-list"></ol>
+        </section>
 
         <section class="block">
           <div class="block-head"><h3>示例图纸</h3><span>点击载入</span></div>
@@ -106,7 +130,7 @@
             <span class="button-spinner hidden"></span>
           </button>
         </form>
-        <p id="form-message" class="form-message" role="status"></p>
+        <p id="form-message" class="form-message" role="status" aria-live="polite"></p>
       </div>
     </aside>
 
@@ -140,7 +164,14 @@
               <strong id="result-file-name">-</strong>
               <span id="result-title">-</span>
             </div>
-                      </div>
+            <div class="doc-meta" aria-label="结果元数据">
+              <span class="doc-meta-item" title="任务编号">任务 <code id="result-task-id">—</code></span>
+              <span class="doc-meta-item">版本 <b id="result-version">—</b></span>
+              <button type="button" id="doc-issue-summary" class="doc-issue-summary" title="查看校核问题">
+                校核 <b id="doc-issue-count">0</b>
+              </button>
+            </div>
+          </div>
 
           <section class="evidence" aria-labelledby="evidence-title">
             <div class="evidence-head">
@@ -176,20 +207,25 @@
           </section>
 
           <section class="dock">
-            <div class="result-tabs" role="tablist">
-              <button class="tab active" type="button" data-tab="structured">结构化数据</button>
-              <button class="tab" type="button" data-tab="raw">原始文本</button>
-              <button class="tab" type="button" data-tab="json">JSON</button>
+            <div class="result-tabs" role="tablist" aria-label="结果视图">
+              <button class="tab active" id="tab-structured" type="button" role="tab" aria-selected="true" aria-controls="panel-structured" tabindex="0" data-tab="structured">结构化数据</button>
+              <button class="tab" id="tab-issues" type="button" role="tab" aria-selected="false" aria-controls="panel-issues" tabindex="-1" data-tab="issues">校核问题 <span id="issue-tab-count" class="tab-count">0</span></button>
+              <button class="tab" id="tab-raw" type="button" role="tab" aria-selected="false" aria-controls="panel-raw" tabindex="-1" data-tab="raw">原始文本</button>
+              <button class="tab" id="tab-json" type="button" role="tab" aria-selected="false" aria-controls="panel-json" tabindex="-1" data-tab="json">数据快照</button>
             </div>
             <div class="tab-panels">
-              <div class="tab-panel active" data-panel="structured">
+              <div class="tab-panel active" id="panel-structured" role="tabpanel" aria-labelledby="tab-structured" data-panel="structured">
                 <div class="table-wrap">
                   <table><thead><tr><th>字段</th><th>提取结果</th><th>状态</th></tr></thead>
                   <tbody id="result-table-body"></tbody></table>
                 </div>
               </div>
-              <div class="tab-panel" data-panel="raw"><pre id="raw-text"></pre></div>
-              <div class="tab-panel" data-panel="json"><pre id="json-text"></pre></div>
+              <div class="tab-panel issue-panel" id="panel-issues" role="tabpanel" aria-labelledby="tab-issues" data-panel="issues">
+                <div class="issue-summary" id="issue-summary">页面未显示校核问题。</div>
+                <div class="issue-list" id="issue-list"></div>
+              </div>
+              <div class="tab-panel" id="panel-raw" role="tabpanel" aria-labelledby="tab-raw" data-panel="raw"><pre id="raw-text"></pre></div>
+              <div class="tab-panel" id="panel-json" role="tabpanel" aria-labelledby="tab-json" data-panel="json"><pre id="json-text"></pre></div>
             </div>
           </section>
         </div>
@@ -205,17 +241,50 @@
           <h3>字段</h3>
           <span class="inspector-count" id="field-count">0</span>
         </div>
+        <div class="field-tools">
+          <label class="field-search">
+            <span class="sr-only">搜索字段</span>
+            <input id="field-search" type="search" placeholder="搜索字段或值" autocomplete="off">
+          </label>
+          <div class="field-summary">
+            <div id="review-progress" class="review-progress">已复核 0/0 · 待处理 0</div>
+            <div class="field-quality" aria-label="字段质量摘要">
+              <span class="field-quality-item is-missing">缺失 <b id="field-missing-count">0</b></span>
+              <span class="field-quality-item is-warning">疑点 <b id="field-warning-count">0</b></span>
+            </div>
+            <button id="field-next" class="field-next" type="button" disabled>下一项待办</button>
+          </div>
+          <div class="field-filters" role="group" aria-label="字段状态筛选">
+            <button type="button" class="field-filter active" data-field-filter="all" aria-pressed="true">全部 <span id="filter-all-count">0</span></button>
+            <button type="button" class="field-filter" data-field-filter="needs_review" aria-pressed="false">待复核 <span id="filter-needs-count">0</span></button>
+            <button type="button" class="field-filter" data-field-filter="unreviewed" aria-pressed="false">未复核 <span id="filter-unreviewed-count">0</span></button>
+            <button type="button" class="field-filter" data-field-filter="confirmed" aria-pressed="false">已确认 <span id="filter-confirmed-count">0</span></button>
+            <button type="button" class="field-filter" data-field-filter="not_applicable" aria-pressed="false">不适用 <span id="filter-na-count">0</span></button>
+          </div>
+        </div>
         <div id="field-list" class="field-list"></div>
       </section>
 
       <section class="inspector-block review-block" id="review-block" hidden>
         <div class="inspector-head">
-          <h3>复核</h3>
-          <span class="review-state" id="review-state" data-status="unreviewed">未选择字段</span>
+          <div class="review-heading">
+            <h3>字段复核</h3>
+            <span id="review-field-target" class="review-field-target">未选择字段</span>
+          </div>
+          <span class="review-dirty" id="review-dirty" hidden>未保存</span>
+          <span class="review-state" id="review-state" data-status="unreviewed">待选择</span>
         </div>
         <div class="review-body">
-          <label class="review-label" for="review-value">字段值</label>
-          <input id="review-value" class="review-input" type="text" autocomplete="off">
+          <div class="review-context" aria-label="复核依据">
+            <div><span>字段编号</span><strong id="review-field-id">—</strong></div>
+            <div><span>OCR 原值</span><strong id="review-original">—</strong></div>
+            <div><span>识别原文</span><strong id="review-raw">—</strong></div>
+            <div><span>当前来源</span><strong id="review-origin">—</strong></div>
+            <div><span>来源块</span><strong id="review-source">—</strong></div>
+            <div><span>单位</span><strong id="review-unit">—</strong></div>
+          </div>
+          <label class="review-label" for="review-value">当前字段值</label>
+          <input id="review-value" class="review-input" type="text" autocomplete="off" maxlength="4096">
           <div class="review-actions">
             <button id="review-confirm" class="btn" type="button">确认</button>
             <button id="review-save" class="btn btn-primary" type="button">保存修订</button>
@@ -223,7 +292,7 @@
             <button id="review-cancel" class="btn" type="button">取消</button>
             <button id="review-reload" class="btn" type="button" hidden>重新加载</button>
           </div>
-          <p id="review-message" class="review-message" role="status"></p>
+          <p id="review-message" class="review-message" role="status" aria-live="polite"></p>
         </div>
       </section>
 
@@ -259,6 +328,47 @@
   </footer>
 
   <div id="toast" class="toast" role="status"></div>
+
+  <section id="library-dialog" class="library-dialog" role="dialog" aria-modal="true" aria-labelledby="library-title" hidden>
+    <div class="library-panel">
+      <header class="library-head">
+        <div>
+          <h2 id="library-title">图纸库</h2>
+          <p>按任务最新成功版本查询；载入后使用条目所示版本。</p>
+        </div>
+        <button id="library-close" class="icon-button" type="button" title="关闭图纸库">×</button>
+      </header>
+      <form id="library-filters" class="library-filters">
+        <label>图号<input id="library-drawing-number" type="search" autocomplete="off"></label>
+        <label>名称<input id="library-name" type="search" autocomplete="off"></label>
+        <label>材料<input id="library-material" type="search" autocomplete="off"></label>
+        <label>每页
+          <select id="library-page-size">
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+        <button class="btn btn-primary" type="submit">查询</button>
+        <button id="library-reset" class="btn" type="button">重置</button>
+      </form>
+      <div id="library-status" class="library-status" role="status"></div>
+      <div class="library-table-wrap">
+        <table class="library-table">
+          <thead><tr><th>图号</th><th>名称</th><th>材料</th><th>版本</th><th>模式</th><th>创建时间</th><th>操作</th></tr></thead>
+          <tbody id="library-body"></tbody>
+        </table>
+      </div>
+      <footer class="library-foot">
+        <span id="library-total">共 0 条</span>
+        <div class="library-pager">
+          <button id="library-prev" class="btn" type="button">上一页</button>
+          <span id="library-page">第 1 页</span>
+          <button id="library-next" class="btn" type="button">下一页</button>
+        </div>
+      </footer>
+    </div>
+  </section>
 </div>
 
 <script>

@@ -28,6 +28,10 @@
 | `node tests/browser/ui.cjs` | Playwright | 页面结构、8 项指标、字段/证据联动、坐标映射精度、四档宽度溢出 |
 | `node tests/browser/regressions.cjs` | Playwright | 评审提出的 3 个问题 + 旋转四点，共 4 个反向场景 |
 | `node tests/browser/contract.cjs` | Playwright | 契约消费：`fields[]` 驱动字段清单、`review_status` 标签、按 `source_block_ids` 精确高亮 |
+| `node tests/browser/details.cjs` | Playwright | 产品细节：校核问题、任务/版本身份、字段分组、复核依据、筛选、键盘与窄屏切换 |
+| `node tests/browser/library.cjs` | Playwright | 图纸库查询、材料筛选、分页、同版本载入、原图未载入边界与键盘焦点 |
+| `node tests/browser/library_race.cjs` | Playwright | 历史载入/筛选逆序、切任务意图、未保存和保存中切换保护 |
+| `node tests/browser/batch.cjs` | Playwright | 多文件队列、顺序处理、逐项失败、重试、清空、打开成功项与 CSV 汇总导出 |
 
 也可用 `npm run test:quad` / `test:ui` / `test:regressions`。
 

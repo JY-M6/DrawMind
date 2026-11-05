@@ -67,6 +67,18 @@ def test_index_renders():
     # 原图证据视图必须挂载，否则页面无法定位证据
     assert "evidence-viewport" in html
     assert "js/evidence.js" in html
+    # 产品化细节入口必须存在：校核问题、结果版本身份和图纸库。
+    assert "tab-issues" in html
+    assert "result-version" in html
+    assert "library-button" in html
+    assert "library-dialog" in html
+    assert "library-page-size" in html
+    assert "batch-panel" in html
+    assert "batch-export" in html
+    assert "batch-clear" in html
+    assert "page-alert" in html
+    assert "field-search" in html
+    assert 'type="file"' in html and "multiple" in html
 
 
 def test_health():

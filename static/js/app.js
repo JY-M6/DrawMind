@@ -10,9 +10,13 @@
     payload: null,
     sampleId: "",
     document: null,
-    review: { field: null },
+    review: { field: null, baseline: "" },
+    fieldFilter: "all",
+    fieldQuery: "",
     snapshot: null,
     region: { value: null },
+    batch: { items: [], busy: false, runId: 0 },
+    library: { page: 1, pageSize: 20, total: 0, items: [] },
     evidence: { viewer: null, items: [], indexById: {}, sourceKind: "unknown", sourceLabel: "" },
   };
 
@@ -23,6 +27,12 @@
   let reviewRequestSeq = 0;      // 每次复核保存 +1，用于丢弃同任务并发旧响应
   let regionRequestSeq = 0;      // 每次区域提交 +1
   let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
+  let reviewBusy = false;        // 复核 PATCH 在途时锁定动作
+  let libraryQuerySeq = 0;       // 图纸库筛选/分页请求代次
+  let archiveLoadSeq = 0;        // 历史任务载入请求代次
+  let taskIntentSeq = 0;         // 用户发起新识别/切换任务的意图代次
+  let batchRunSeq = 0;           // 每轮批量识别递增，拒绝旧批次回写
+  let libraryReturnFocus = null; // 图纸库关闭后恢复焦点
 
   const form = document.getElementById("recognize-form");
   const fileInput = document.getElementById("file-input");
@@ -37,6 +47,11 @@
   const buttonSpinner = submitButton.querySelector(".button-spinner");
   const formMessage = document.getElementById("form-message");
   const clearButton = document.getElementById("clear-button");
+  const batchPanel = document.getElementById("batch-panel");
+  const batchSummary = document.getElementById("batch-summary");
+  const batchList = document.getElementById("batch-list");
+  const batchExport = document.getElementById("batch-export");
+  const batchClear = document.getElementById("batch-clear");
   const sampleButtons = Array.from(document.querySelectorAll("[data-sample-id]"));
   const progressItems = Array.from(document.querySelectorAll(".progress-item"));
   const processStrip = document.getElementById("process-strip");
@@ -47,6 +62,13 @@
   const resultPanel = document.getElementById("result-panel");
   const resultFileName = document.getElementById("result-file-name");
   const resultTitle = document.getElementById("result-title");
+  const resultTaskId = document.getElementById("result-task-id");
+  const resultVersion = document.getElementById("result-version");
+  const docIssueCount = document.getElementById("doc-issue-count");
+  const docIssueSummary = document.getElementById("doc-issue-summary");
+  const issueTabCount = document.getElementById("issue-tab-count");
+  const issueSummary = document.getElementById("issue-summary");
+  const issueList = document.getElementById("issue-list");
   const qualityScore = document.getElementById("quality-score");
   const qualityBar = document.getElementById("quality-bar");
   const metricProvider = document.getElementById("metric-provider");
@@ -58,11 +80,25 @@
   const metricEvidence = document.getElementById("metric-evidence");
   const fieldList = document.getElementById("field-list");
   const fieldCount = document.getElementById("field-count");
+  const fieldFilters = Array.from(document.querySelectorAll("[data-field-filter]"));
+  const fieldSearch = document.getElementById("field-search");
+  const reviewProgress = document.getElementById("review-progress");
+  const fieldMissingCount = document.getElementById("field-missing-count");
+  const fieldWarningCount = document.getElementById("field-warning-count");
+  const fieldNext = document.getElementById("field-next");
   const evidenceCount = document.getElementById("evidence-count");
   const resultStatus = document.getElementById("result-status");
   const reviewBlock = document.getElementById("review-block");
+  const reviewFieldTarget = document.getElementById("review-field-target");
+  const reviewFieldId = document.getElementById("review-field-id");
   const reviewState = document.getElementById("review-state");
+  const reviewDirty = document.getElementById("review-dirty");
   const reviewValue = document.getElementById("review-value");
+  const reviewOriginal = document.getElementById("review-original");
+  const reviewRaw = document.getElementById("review-raw");
+  const reviewOrigin = document.getElementById("review-origin");
+  const reviewSource = document.getElementById("review-source");
+  const reviewUnit = document.getElementById("review-unit");
   const reviewMessage = document.getElementById("review-message");
   const reviewReload = document.getElementById("review-reload");
   const reviewConfirm = document.getElementById("review-confirm");
@@ -91,6 +127,27 @@
   const copyButton = document.getElementById("copy-button");
   const exportButton = document.getElementById("export-button");
   const toast = document.getElementById("toast");
+  const pageAlert = document.getElementById("page-alert");
+  const pageAlertText = document.getElementById("page-alert-text");
+  const pageAlertClose = document.getElementById("page-alert-close");
+  const resultTabs = Array.from(document.querySelectorAll(".result-tabs [role=tab]"));
+  const mobilePaneButtons = Array.from(document.querySelectorAll("[data-pane-target]"));
+  const panes = Array.from(document.querySelectorAll(".layout > .pane"));
+  const libraryButton = document.getElementById("library-button");
+  const libraryDialog = document.getElementById("library-dialog");
+  const libraryClose = document.getElementById("library-close");
+  const libraryFilters = document.getElementById("library-filters");
+  const libraryReset = document.getElementById("library-reset");
+  const libraryDrawingNumber = document.getElementById("library-drawing-number");
+  const libraryName = document.getElementById("library-name");
+  const libraryMaterial = document.getElementById("library-material");
+  const libraryPageSize = document.getElementById("library-page-size");
+  const libraryStatus = document.getElementById("library-status");
+  const libraryBody = document.getElementById("library-body");
+  const libraryTotal = document.getElementById("library-total");
+  const libraryPage = document.getElementById("library-page");
+  const libraryPrev = document.getElementById("library-prev");
+  const libraryNext = document.getElementById("library-next");
 
   const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
   const PROVIDER_TEXT = { demo: "内置样例", "huaweicloud-ocr": "华为云 OCR" };
@@ -126,9 +183,24 @@
     toastTimer = window.setTimeout(() => toast.classList.remove("show"), 2200);
   }
 
+  function showPageAlert(message, kind = "error") {
+    if (!pageAlert || !pageAlertText || !message) return;
+    pageAlertText.textContent = message;
+    pageAlert.className = "page-alert is-" + kind;
+    pageAlert.hidden = false;
+  }
+
+  function hidePageAlert() {
+    if (!pageAlert) return;
+    pageAlert.hidden = true;
+  }
+
   function setMessage(message, isError = true) {
     formMessage.textContent = message || "";
     formMessage.style.color = isError ? "#d75868" : "#20a46b";
+    if (!message) hidePageAlert();
+    else if (isError) showPageAlert(message, "error");
+    else hidePageAlert();
   }
 
   function humanSize(bytes) {
@@ -151,6 +223,32 @@
     });
   }
 
+  function markTaskIntent() {
+    taskIntentSeq += 1;
+  }
+
+  function guardTaskSwitch() {
+    if (state.batch.busy) {
+      const message = "批量识别正在进行，请等待完成后再切换任务。";
+      showPageAlert(message, "error");
+      if (libraryDialog && !libraryDialog.hidden) setLibraryStatusText(message, "error");
+      return false;
+    }
+    if (reviewBusy) {
+      const message = "当前字段正在保存，请等待完成后再切换任务。";
+      showPageAlert(message, "error");
+      if (libraryDialog && !libraryDialog.hidden) setLibraryStatusText(message, "error");
+      return false;
+    }
+    if (isReviewDirty()) {
+      const message = "当前字段有未保存修改，请先保存或取消后再切换任务。";
+      showPageAlert(message, "error");
+      if (libraryDialog && !libraryDialog.hidden) setLibraryStatusText(message, "error");
+      return false;
+    }
+    return true;
+  }
+
   function showFile(file, sampleId = "") {
     if (!file) return;
     const allowed = /\.(png|jpe?g|bmp|tiff?|webp)$/i.test(file.name);
@@ -159,7 +257,9 @@
       setMessage("仅支持 PNG、JPG、BMP、TIFF、WEBP 图片。");
       return;
     }
-
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
+    if (state.batch.items.length) clearBatch();
     state.file = file;
     state.sampleId = sampleId;
     setSampleActive(sampleId);
@@ -171,6 +271,247 @@
     state.previewUrl = URL.createObjectURL(file);
     preview.src = state.previewUrl;
     setMessage("");
+  }
+
+  function clearBatch() {
+    batchRunSeq += 1;
+    state.batch.items = [];
+    state.batch.busy = false;
+    state.batch.runId = 0;
+    if (batchList) batchList.replaceChildren();
+    if (batchPanel) batchPanel.hidden = true;
+    if (batchSummary) batchSummary.textContent = "0 项";
+    if (batchExport) batchExport.disabled = true;
+    setLoading(false);
+  }
+
+  function renderBatch() {
+    const items = state.batch.items;
+    if (!batchPanel || !batchList) return;
+    batchPanel.hidden = items.length < 2;
+    batchList.replaceChildren();
+    const counts = items.reduce((acc, item) => {
+      acc.total += 1;
+      acc[item.status] = (acc[item.status] || 0) + 1;
+      return acc;
+    }, { total: 0, queued: 0, processing: 0, success: 0, failed: 0 });
+    if (batchSummary) {
+      batchSummary.textContent = "共 " + counts.total + " 项 · 成功 " + counts.success +
+        " · 失败 " + counts.failed + " · 待处理 " + (counts.queued + counts.processing);
+    }
+    if (batchExport) batchExport.disabled = counts.success === 0;
+    if (batchClear) batchClear.disabled = state.batch.busy;
+    syncLibraryBatchState();
+    const statusText = { queued: "待处理", processing: "识别中", success: "已完成", failed: "失败" };
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "batch-item";
+      li.dataset.status = item.status;
+      li.dataset.batchId = item.id;
+      const main = document.createElement("span");
+      main.className = "batch-item-main";
+      const name = document.createElement("strong");
+      name.textContent = item.file.name;
+      const meta = document.createElement("small");
+      meta.textContent = humanSize(item.file.size) + (item.error ? " · " + item.error : "");
+      main.append(name, meta);
+      const status = document.createElement("span");
+      status.className = "batch-item-status";
+      status.textContent = statusText[item.status] || item.status;
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "btn batch-item-action";
+      if (item.status === "success") {
+        action.textContent = "打开";
+        action.addEventListener("click", () => openBatchItem(item));
+      } else if (item.status === "failed") {
+        action.textContent = "重试";
+        action.addEventListener("click", () => runBatch());
+      } else {
+        action.hidden = true;
+      }
+      li.append(main, status, action);
+      batchList.appendChild(li);
+    });
+  }
+
+  function batchFieldValue(payload, type) {
+    if (!payload) return "";
+    const fields = Array.isArray(payload.fields)
+      ? payload.fields
+      : (payload.result && Array.isArray(payload.result.fields) ? payload.result.fields : []);
+    const field = fields.find((item) => item.type === type && item.value !== null && item.value !== undefined);
+    return field ? String(field.value) : "";
+  }
+
+  function csvCell(value) {
+    const text = value === null || value === undefined ? "" : String(value);
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  function exportBatchSummary() {
+    const items = state.batch.items.filter((item) => item.status === "success");
+    if (!items.length) return;
+    const rows = [[
+      "序号", "文件名", "处理状态", "任务编号", "结果版本", "图号", "名称", "材料", "完整度", "问题数", "错误原因",
+    ]];
+    state.batch.items.forEach((item, index) => {
+      const payload = item.payload || {};
+      const task = payload.task || {};
+      const completeness = payload.completeness || (payload.result && payload.result.completeness) || {};
+      const issues = Array.isArray(payload.issues)
+        ? payload.issues
+        : (payload.result && Array.isArray(payload.result.issues) ? payload.result.issues : []);
+      rows.push([
+        String(index + 1),
+        item.file.name,
+        item.status === "success" ? "已完成" : (item.status === "failed" ? "失败" : "待处理"),
+        payload.job_id || task.task_id || "",
+        payload.result_version || task.result_version || "",
+        batchFieldValue(payload, "drawing_number"),
+        batchFieldValue(payload, "title"),
+        batchFieldValue(payload, "material"),
+        (completeness.numerator === undefined ? "" : completeness.numerator) + "/" +
+          (completeness.denominator === undefined ? "" : completeness.denominator),
+        String(issues.length),
+        item.error || "",
+      ]);
+    });
+    const csv = "\ufeff" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    link.href = url;
+    link.download = "DrawMind_批量汇总_" + stamp + ".csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function showFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
+    const valid = list.filter((file) => /\.(png|jpe?g|bmp|tiff?|webp)$/i.test(file.name));
+    const invalid = list.length - valid.length;
+    if (!valid.length) {
+      setMessage("仅支持 PNG、JPG、BMP、TIFF、WEBP 图片。");
+      return;
+    }
+    if (valid.length === 1) {
+      showFile(valid[0]);
+      if (invalid) setMessage("已忽略 " + invalid + " 个不支持的文件。");
+      return;
+    }
+    clearBatch();
+    state.file = null;
+    state.sampleId = "";
+    setSampleActive("");
+    resetPreviewUrl();
+    if (previewWrap) previewWrap.classList.add("hidden");
+    state.batch.items = valid.map((file, index) => ({
+      id: "batch-" + Date.now() + "-" + index,
+      file,
+      status: "queued",
+      payload: null,
+      error: "",
+    }));
+    renderBatch();
+    setMessage("已选择 " + valid.length + " 张图纸，将按顺序识别。" +
+      (invalid ? " 已忽略 " + invalid + " 个不支持的文件。" : ""), false);
+    setLoading(false);
+  }
+
+  function openBatchItem(item) {
+    if (!item || item.status !== "success" || !item.payload) return false;
+    if (!guardTaskSwitch()) return false;
+    markTaskIntent();
+    const snapshot = {
+      id: ++requestSeq,
+      objectUrl: URL.createObjectURL(item.file),
+      sampleId: "",
+      fileName: item.file.name,
+      demoText: demoText ? demoText.value : "",
+    };
+    state.file = item.file;
+    state.sampleId = "";
+    closeReview();
+    clearRegion();
+    renderResult(item.payload, snapshot);
+    setMobilePane("center");
+    setMessage("已打开：" + item.file.name, false);
+    return true;
+  }
+
+  async function recognizeBatchItem(item) {
+    const formData = new FormData();
+    formData.append("file", item.file);
+    const demo = demoText ? demoText.value : "";
+    if (demo) formData.append("demo_text", demo);
+    const response = await fetch("/api/recognize", { method: "POST", body: formData });
+    const payload = await response.json().catch(function () { return {}; });
+    if (!response.ok) throw new Error(payload.error || "识别失败");
+    return payload;
+  }
+
+  async function runBatch() {
+    if (state.batch.busy || state.batch.items.length < 2) return;
+    const queueItems = state.batch.items;
+    const targets = queueItems.filter((item) => item.status !== "success");
+    if (!targets.length) {
+      setMessage("批量任务已全部完成。", false);
+      return;
+    }
+    const runId = ++batchRunSeq;
+    const intentSeq = taskIntentSeq;
+    const isCurrentRun = () => state.batch.runId === runId &&
+      state.batch.items === queueItems && taskIntentSeq === intentSeq;
+    state.batch.runId = runId;
+    state.batch.busy = true;
+    setLoading(true);
+    setMessage("正在按顺序识别 " + targets.length + " 张图纸…", false);
+    startProcessAnimation();
+    renderBatch();
+    let lastSuccess = null;
+    for (const item of targets) {
+      if (!isCurrentRun()) return;
+      item.status = "processing";
+      item.error = "";
+      renderBatch();
+      try {
+        const payload = await recognizeBatchItem(item);
+        // 队列被清空、任务意图变化或另一轮批量启动后，旧响应只能丢弃。
+        if (!isCurrentRun()) return;
+        item.payload = payload;
+        item.status = "success";
+        lastSuccess = item;
+      } catch (error) {
+        if (!isCurrentRun()) return;
+        item.status = "failed";
+        item.error = error.message || "识别失败";
+      }
+      renderBatch();
+    }
+    if (!isCurrentRun()) return;
+    state.batch.busy = false;
+    state.batch.runId = 0;
+    renderBatch();
+    setLoading(false);
+    const failed = queueItems.filter((item) => item.status === "failed").length;
+    if (lastSuccess) {
+      completeProcessAnimation();
+      const opened = openBatchItem(lastSuccess);
+      const summary = "批量完成：" + (queueItems.length - failed) + " 成功，" + failed + " 失败。";
+      if (opened) setMessage(summary, failed > 0);
+      else setMessage("批量识别已完成，但当前复核未保存或仍在处理中，结果未切换。", true);
+    } else {
+      processToken += 1;
+      processStrip.classList.add("hidden");
+      setMessage("批量识别未成功，请查看逐项错误后重试。");
+    }
   }
 
   async function loadSample(sampleId) {
@@ -218,9 +559,19 @@
     if (processNote) processNote.textContent = "识别完成。";
   }
 
+  function defaultSubmitLabel() {
+    if (state.batch.items.length > 1) {
+      const pending = state.batch.items.filter((item) => item.status !== "success").length;
+      return pending ? "开始批量识别（" + pending + "）" : "重新处理失败项";
+    }
+    return "开始智能识别";
+  }
+
   function setLoading(loading) {
     submitButton.disabled = loading;
-    buttonLabel.textContent = loading ? "正在解析图纸..." : "开始智能识别";
+    buttonLabel.textContent = loading
+      ? (state.batch.items.length > 1 ? "批量识别中…" : "正在解析图纸...")
+      : defaultSubmitLabel();
     buttonSpinner.classList.toggle("hidden", !loading);
   }
 
@@ -276,43 +627,169 @@
   // 字段清单：点一行即回看该字段在原图中的证据。
   // 当前按原文匹配，待 B 交付 source_block_ids 后改为按来源 ID 精确关联。
   const REVIEW_TEXT = { unreviewed: "未复核", needs_review: "待复核", confirmed: "已确认", not_applicable: "不适用" };
+  const ORIGIN_TEXT = { ocr: "OCR 识别", manual: "人工录入", annotation: "示例标注", unknown: "未知来源" };
+  const ISSUE_SEVERITY = {
+    error: ["严重", "high"], critical: ["严重", "high"], high: ["严重", "high"],
+    warning: ["需关注", "medium"], warn: ["需关注", "medium"], medium: ["需关注", "medium"],
+    needs_review: ["需关注", "medium"],
+    info: ["提示", "low"], low: ["提示", "low"],
+  };
+  const FIELD_GROUPS = [
+    { id: "base", label: "基础信息", types: ["drawing_number", "part_number", "title", "material", "scale"] },
+    { id: "geometry", label: "尺寸与几何", types: ["linear_dimension", "linear", "diameter", "radius", "angle", "chamfer"] },
+    { id: "engineering", label: "工程要求", types: ["thread", "roughness", "tolerance", "fit_code", "technical_requirement"] },
+    { id: "annotation", label: "说明与数量", types: ["remarks", "quantity", "surface_treatment"] },
+  ];
+
+  function fieldGroup(field) {
+    return FIELD_GROUPS.find((group) => group.types.includes(field.type)) || { id: "other", label: "其他字段" };
+  }
+
+  function suspiciousFieldReason(field) {
+    const label = labelOf(field);
+    const value = String(field.value === null || field.value === undefined ? "" : field.value).trim();
+    if (/尺寸|直径|半径|角度/.test(label) && /^\d{3,4}$/.test(value)) {
+      return "纯数字值缺少尺寸符号或单位，可能把图号、标准号误当尺寸。";
+    }
+    return "";
+  }
+
+  function updateReviewProgress(fields) {
+    const counts = fields.reduce((acc, field) => {
+      const status = field.review_status || "unreviewed";
+      acc[status] = (acc[status] || 0) + 1;
+      return acc;
+    }, {});
+    const reviewed = (counts.confirmed || 0) + (counts.not_applicable || 0);
+    const pending = (counts.needs_review || 0) + (counts.unreviewed || 0);
+    if (reviewProgress) {
+      reviewProgress.textContent = "已复核 " + reviewed + "/" + fields.length + " · 待处理 " + pending;
+    }
+    if (fieldMissingCount) {
+      fieldMissingCount.textContent = String(fields.filter((field) => emptyValue(field.value)).length);
+    }
+    if (fieldWarningCount) {
+      fieldWarningCount.textContent = String(fields.filter((field) => suspiciousFieldReason(field)).length);
+    }
+    if (fieldNext) {
+      fieldNext.disabled = pending === 0;
+      fieldNext.textContent = pending ? "下一项待办 " + pending : "复核完成";
+      fieldNext.title = pending ? "定位下一项尚未复核的字段" : "当前字段已全部复核";
+    }
+    const setCount = (id, value) => {
+      const node = document.getElementById(id);
+      if (node) node.textContent = String(value);
+    };
+    setCount("filter-all-count", fields.length);
+    setCount("filter-needs-count", counts.needs_review || 0);
+    setCount("filter-unreviewed-count", counts.unreviewed || 0);
+    setCount("filter-confirmed-count", counts.confirmed || 0);
+    setCount("filter-na-count", counts.not_applicable || 0);
+  }
 
   function renderFieldList(fields) {
     fieldList.replaceChildren();
-    if (fieldCount) fieldCount.textContent = String(fields.length);
-    fields.forEach((field) => {
-      const meta = CARD_META[field.type_label] || CARD_META[field.type] || ["数", "#246bfd", "#edf3ff"];
-      const empty = emptyValue(field.value);
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "field-row" + (empty ? " is-empty" : "");
-
-      const dot = document.createElement("span");
-      dot.className = "field-row-dot";
-      dot.style.setProperty("--dot", meta[1]);
-
-      const name = document.createElement("span");
-      name.className = "field-row-name";
-      name.textContent = labelOf(field) || field.field_id;
-
-      const value = document.createElement("span");
-      value.className = "field-row-value";
-      value.textContent = empty ? "未识别" : String(field.value);
-      if (!empty) value.title = field.raw_text || String(field.value);
-
-      const status = document.createElement("span");
-      status.className = "field-row-status";
-      status.dataset.status = field.review_status || "unreviewed";
-      status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
-      status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
-
-      item.append(dot, name, value, status);
-      item.addEventListener("click", () => {
-        linkFieldEvidence(field);
-        openReview(field);
-      });
-      fieldList.appendChild(item);
+    updateReviewProgress(fields);
+    fieldFilters.forEach((button) => {
+      const active = button.dataset.fieldFilter === state.fieldFilter;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
     });
+
+    const query = String(state.fieldQuery || "").trim().toLowerCase();
+    const visible = fields.filter((field) => {
+      if (state.fieldFilter !== "all" && (field.review_status || "unreviewed") !== state.fieldFilter) return false;
+      if (!query) return true;
+      return [labelOf(field), field.value, field.raw_text, field.field_id, field.type]
+        .filter((value) => value !== null && value !== undefined)
+        .some((value) => String(value).toLowerCase().includes(query));
+    });
+    if (fieldCount) {
+      fieldCount.textContent = visible.length === fields.length
+        ? String(fields.length)
+        : visible.length + "/" + fields.length;
+    }
+    if (!visible.length) {
+      const empty = document.createElement("p");
+      empty.className = "field-empty";
+      empty.textContent = "当前筛选或搜索下没有字段。";
+      fieldList.appendChild(empty);
+      return;
+    }
+
+    const grouped = new Map();
+    const ordered = [];
+    visible.forEach((field) => {
+      const group = fieldGroup(field);
+      if (!grouped.has(group.id)) {
+        grouped.set(group.id, { label: group.label, fields: [] });
+        ordered.push(group);
+      }
+      grouped.get(group.id).fields.push(field);
+    });
+    ordered.forEach((group) => {
+      const data = grouped.get(group.id);
+      fieldList.appendChild(createFieldGroup(data.label, data.fields));
+    });
+  }
+  function createFieldGroup(label, fields) {
+    const section = document.createElement("section");
+    section.className = "field-group";
+    const head = document.createElement("div");
+    head.className = "field-group-head";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const count = document.createElement("b");
+    count.textContent = String(fields.length);
+    head.append(name, count);
+    const body = document.createElement("div");
+    body.className = "field-group-rows";
+    fields.forEach((field) => body.appendChild(createFieldRow(field)));
+    section.append(head, body);
+    return section;
+  }
+
+  function createFieldRow(field) {
+    const meta = CARD_META[field.type_label] || CARD_META[field.type] || ["数", "#246bfd", "#edf3ff"];
+    const empty = emptyValue(field.value);
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "field-row" + (empty ? " is-empty" : "");
+    item.dataset.fieldId = field.field_id;
+    item.title = "字段编号 " + field.field_id;
+
+    const dot = document.createElement("span");
+    dot.className = "field-row-dot";
+    dot.style.setProperty("--dot", meta[1]);
+
+    const name = document.createElement("span");
+    name.className = "field-row-name";
+    name.textContent = labelOf(field) || field.field_id;
+    const warning = suspiciousFieldReason(field);
+    if (warning) {
+      const mark = document.createElement("i");
+      mark.className = "field-row-warning";
+      mark.textContent = "疑点";
+      mark.title = warning;
+      name.appendChild(mark);
+    }
+
+    const value = document.createElement("span");
+    value.className = "field-row-value";
+    value.textContent = empty ? "未识别" : String(field.value);
+    if (!empty) value.title = field.raw_text || String(field.value);
+
+    const status = document.createElement("span");
+    status.className = "field-row-status";
+    status.dataset.status = field.review_status || "unreviewed";
+    status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+    status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
+
+    item.append(dot, name, value, status);
+    item.setAttribute("aria-label", (labelOf(field) || field.field_id) + "，" +
+      (empty ? "未识别" : String(field.value)) + "，" + status.textContent + "，字段编号 " + field.field_id);
+    item.addEventListener("click", () => selectReviewField(field));
+    return item;
   }
 
   function renderTable(fields) {
@@ -322,15 +799,100 @@
       const name = document.createElement("td");
       const value = document.createElement("td");
       const status = document.createElement("td");
+      const empty = emptyValue(field.value);
       name.textContent = labelOf(field) || field.field_id;
-      value.className = "value-cell";
-      value.textContent = emptyValue(field.value) ? "未识别" : String(field.value);
+      name.title = "字段编号 " + field.field_id;
+      value.className = "value-cell" + (empty ? " is-empty" : "");
+      value.textContent = empty ? "未识别" : String(field.value);
       status.className = "status-cell";
+      status.dataset.status = field.review_status || "unreviewed";
       status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
       tr.append(name, value, status);
       tr.classList.add("is-clickable");
-      tr.addEventListener("click", () => linkFieldEvidence(field));
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-label", "复核字段 " + (labelOf(field) || field.field_id) +
+        "，当前值 " + (empty ? "未识别" : String(field.value)) + "，" + status.textContent);
+      const openField = () => {
+        selectReviewField(field);
+        activateResultTab("structured");
+      };
+      tr.addEventListener("click", openField);
+      tr.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        openField();
+      });
       resultTableBody.appendChild(tr);
+    });
+  }
+
+  function severityOf(issue) {
+    return ISSUE_SEVERITY[String(issue.severity || "").toLowerCase()] || ["提示", "low"];
+  }
+
+  function renderIssues(doc) {
+    const issues = Array.isArray(doc.issues) ? doc.issues : [];
+    const counts = { high: 0, medium: 0, low: 0 };
+    issues.forEach((issue) => { counts[severityOf(issue)[1]] += 1; });
+    const level = counts.high ? "high" : (counts.medium ? "medium" : (issues.length ? "low" : "none"));
+    if (docIssueCount) docIssueCount.textContent = String(issues.length);
+    if (issueTabCount) issueTabCount.textContent = String(issues.length);
+    if (docIssueSummary) {
+      docIssueSummary.dataset.level = level;
+      docIssueSummary.title = issues.length
+        ? "严重 " + counts.high + " · 需关注 " + counts.medium + " · 提示 " + counts.low
+        : "未发现校核问题";
+    }
+    if (issueSummary) {
+      issueSummary.textContent = issues.length
+        ? "共 " + issues.length + " 项：严重 " + counts.high + " · 需关注 " + counts.medium + " · 提示 " + counts.low
+        : "未发现校核问题。";
+    }
+    if (!issueList) return;
+    issueList.replaceChildren();
+    if (!issues.length) {
+      const empty = document.createElement("p");
+      empty.className = "issue-empty";
+      empty.textContent = "本次结果未触发校核问题。";
+      issueList.appendChild(empty);
+      return;
+    }
+    issues.forEach((issue) => {
+      const severity = severityOf(issue);
+      let fieldId = issue.field_id || issue.item_id || "";
+      let field = fieldId ? doc.fields.find((item) => item.field_id === fieldId) : null;
+      if (!field) {
+        const typeMatch = /必要字段\s+([a-z_]+)/i.exec(issue.message || "");
+        if (typeMatch) field = doc.fields.find((item) => item.type === typeMatch[1]);
+      }
+      if (field) fieldId = field.field_id;
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "issue-row";
+      row.dataset.severity = severity[1];
+      row.dataset.fieldId = fieldId;
+      const badge = document.createElement("span");
+      badge.className = "issue-severity";
+      badge.textContent = severity[0];
+      const copy = document.createElement("span");
+      copy.className = "issue-copy";
+      const message = document.createElement("strong");
+      message.textContent = issue.message || "未提供问题说明";
+      const meta = document.createElement("small");
+      meta.textContent = [issue.rule_id, field ? labelOf(field) : (issue.item_id || "")].filter(Boolean).join(" · ");
+      copy.append(message, meta);
+      const action = document.createElement("span");
+      action.className = "issue-action";
+      action.textContent = field ? "定位字段 →" : (issue.suggested_action || "查看详情");
+      row.append(badge, copy, action);
+      if (field) {
+        row.addEventListener("click", () => {
+          selectReviewField(field);
+          activateResultTab("structured");
+          setMobilePane("right");
+        });
+      }
+      issueList.appendChild(row);
     });
   }
 
@@ -575,6 +1137,15 @@
 
     resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
+    const taskId = String(doc.task.task_id || state.jobId || "");
+    if (typeof resultTaskId !== "undefined" && resultTaskId) {
+      resultTaskId.textContent = taskId ? taskId.slice(0, 8) + "…" : "—";
+      resultTaskId.title = taskId || "未提供任务编号";
+    }
+    if (typeof resultVersion !== "undefined" && resultVersion) {
+      resultVersion.textContent = "v" + (doc.task.result_version || "?");
+    }
+    if (typeof renderIssues === "function") renderIssues(doc);
     metricProvider.textContent = PROVIDER_TEXT[provider] || provider || "未返回";
     metricMode.textContent = MODE_TEXT[mode] || mode;
     metricBlocks.textContent = doc.blocks.length;
@@ -627,6 +1198,8 @@
     if (!reviewMessage) return;
     reviewMessage.textContent = text || "";
     reviewMessage.className = "review-message" + (kind ? " is-" + kind : "");
+    if (kind === "error") showPageAlert(text, "error");
+    else if (kind === "ok") hidePageAlert();
   }
 
   function missingTargetMessage(data, action) {
@@ -636,26 +1209,153 @@
     return action + "未保存，请确认服务状态后重试。";
   }
 
+  function displayValue(value) {
+    return value === null || value === undefined || value === "" ? "—" : String(value);
+  }
+
+  function originalValueOf(field) {
+    if (field.original_value !== null && field.original_value !== undefined) return field.original_value;
+    return field.value_origin === "ocr" ? field.value : field.raw_text;
+  }
+
+  function updateReviewContext(field) {
+    if (!field) return;
+    if (reviewFieldId) {
+      reviewFieldId.textContent = field.field_id || "—";
+      reviewFieldId.title = field.field_id || "";
+    }
+    if (reviewOriginal) reviewOriginal.textContent = displayValue(originalValueOf(field));
+    if (reviewRaw) reviewRaw.textContent = displayValue(field.raw_text);
+    if (reviewOrigin) reviewOrigin.textContent = ORIGIN_TEXT[field.value_origin] || field.value_origin || "未知来源";
+    if (reviewSource) {
+      const ids = Array.isArray(field.source_block_ids) ? field.source_block_ids.filter(Boolean) : [];
+      reviewSource.textContent = ids.length ? ids.join("、") : "未关联";
+      reviewSource.title = ids.join("、");
+    }
+    if (reviewUnit) reviewUnit.textContent = displayValue(field.unit);
+  }
+
+  function updateReviewDirtyState() {
+    if (!reviewDirty) return;
+    reviewDirty.hidden = !isReviewDirty();
+  }
+
+  function isReviewDirty() {
+    return !!state.review.field && reviewValue.value !== state.review.baseline;
+  }
+
+  function updateReviewActions() {
+    const empty = !reviewValue || !reviewValue.value.trim();
+    if (reviewConfirm) reviewConfirm.disabled = reviewBusy || empty;
+    if (reviewSave) reviewSave.disabled = reviewBusy || empty;
+    if (reviewNa) reviewNa.disabled = reviewBusy;
+    if (reviewValue) reviewValue.disabled = reviewBusy;
+  }
+
+  function setReviewBusy(busy) {
+    reviewBusy = !!busy;
+    if (reviewSave) reviewSave.textContent = reviewBusy ? "保存中…" : "保存修订";
+    updateReviewActions();
+  }
+
+  function selectReviewField(field) {
+    if (!field) return;
+    const current = state.review.field;
+    if (current && current.field_id === field.field_id) {
+      updateReviewDirtyState();
+      reviewValue.focus();
+      return;
+    }
+    if (current && isReviewDirty()) {
+      setReviewMessage("当前修改尚未保存，请先保存或取消。", "error");
+      reviewValue.focus();
+      return;
+    }
+    linkFieldEvidence(field);
+    openReview(field);
+    if (reviewValue) reviewValue.focus();
+  }
+
+  function goToNextPendingField() {
+    const fields = (state.document && state.document.fields) || [];
+    if (!fields.length) return;
+    if (state.review.field && isReviewDirty()) {
+      setReviewMessage("当前修改尚未保存，请先保存或取消。", "error");
+      if (reviewValue) reviewValue.focus();
+      return;
+    }
+    const pending = fields.filter((field) =>
+      field.review_status !== "confirmed" && field.review_status !== "not_applicable");
+    if (!pending.length) {
+      setReviewMessage("当前字段已全部复核。", "ok");
+      return;
+    }
+    const currentId = state.review.field ? state.review.field.field_id : "";
+    const currentIndex = pending.findIndex((field) => field.field_id === currentId);
+    const target = pending[(currentIndex + 1) % pending.length];
+    state.fieldFilter = "all";
+    state.fieldQuery = "";
+    if (fieldSearch) fieldSearch.value = "";
+    renderFieldList(fields);
+    selectReviewField(target);
+    const row = Array.from(document.querySelectorAll("#field-list .field-row"))
+      .find((item) => item.dataset.fieldId === target.field_id);
+    if (row) row.scrollIntoView({ block: "nearest" });
+  }
+
+  function markActiveField(fieldId) {
+    document.querySelectorAll("#field-list .field-row").forEach((row) => {
+      const active = row.dataset.fieldId === fieldId;
+      row.classList.toggle("is-active", active);
+      if (active) {
+        row.setAttribute("aria-current", "true");
+        row.scrollIntoView({ block: "nearest" });
+      } else {
+        row.removeAttribute("aria-current");
+      }
+    });
+  }
+
   function openReview(field) {
     if (!reviewBlock || !field) return;
     state.review.field = field;
+    state.review.baseline = emptyValue(field.value) ? "" : String(field.value);
     reviewBlock.hidden = false;
+    markActiveField(field.field_id);
     if (reviewReload) reviewReload.hidden = true;
-    reviewValue.value = emptyValue(field.value) ? "" : String(field.value);
+    if (reviewFieldTarget) {
+      reviewFieldTarget.textContent = labelOf(field) || field.field_id || "未命名字段";
+      reviewFieldTarget.title = reviewFieldTarget.textContent;
+    }
+    reviewValue.value = state.review.baseline;
+    setReviewBusy(false);
     reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
     reviewState.setAttribute("data-status", field.review_status || "unreviewed");
+    updateReviewContext(field);
+    updateReviewDirtyState();
     setReviewMessage("");
   }
 
   function closeReview() {
     state.review.field = null;
+    state.review.baseline = "";
+    setReviewBusy(false);
+    if (reviewDirty) reviewDirty.hidden = true;
+    markActiveField("");
+    if (reviewFieldTarget) {
+      reviewFieldTarget.textContent = "未选择字段";
+      reviewFieldTarget.title = "";
+    }
+    if (reviewFieldId) {
+      reviewFieldId.textContent = "—";
+      reviewFieldId.title = "";
+    }
     if (reviewBlock) reviewBlock.hidden = true;
     setReviewMessage("");
   }
-
   async function patchField(patch) {
     const field = state.review.field;
-    if (!field) return;
+    if (!field || reviewBusy) return;
     const doc = state.document;
     const task = (doc && doc.task) || {};
     const taskId = task.task_id || state.jobId || "";
@@ -671,6 +1371,8 @@
              reqSeq !== reviewRequestSeq || state.review.field !== field;
     };
 
+    setReviewBusy(true);
+    setReviewMessage("正在保存…");
     try {
       const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
         method: "PATCH",
@@ -698,6 +1400,9 @@
     } catch (error) {
       if (stale()) return;
       setReviewMessage(error.message || "保存失败，请稍后重试。", "error");
+    } finally {
+      if (reqSeq === reviewRequestSeq) setReviewBusy(false);
+      updateReviewDirtyState();
     }
   }
 
@@ -717,6 +1422,8 @@
     if (!regionMessage) return;
     regionMessage.textContent = text || "";
     regionMessage.className = "region-message" + (kind ? " is-" + kind : "");
+    if (kind === "error") showPageAlert(text, "error");
+    else if (kind === "ok") hidePageAlert();
   }
 
   function clearRegion() {
@@ -965,6 +1672,10 @@
     const doc = adaptDocument(payload);
     state.document = doc;
     state.snapshot = snapshot;
+    state.fieldFilter = "all";
+    state.fieldQuery = "";
+    if (typeof fieldSearch !== "undefined" && fieldSearch) fieldSearch.value = "";
+    if (typeof activateResultTab === "function") activateResultTab("structured");
     if (typeof documentSeq === "number") documentSeq += 1;
     const completeness = doc.isContract ? completenessOfDocument(doc) : completenessOf(result);
     const provider = String(doc.task.provider || "");
@@ -983,6 +1694,15 @@
     qualityScore.textContent = percent === null ? "不适用" : percent + "%";
     resultFileName.textContent = result.file_name || doc.task.task_id || "工程图纸";
     resultTitle.textContent = result.title || "未命名图纸";
+    const taskId = String(doc.task.task_id || state.jobId || "");
+    if (typeof resultTaskId !== "undefined" && resultTaskId) {
+      resultTaskId.textContent = taskId ? taskId.slice(0, 8) + "…" : "—";
+      resultTaskId.title = taskId || "未提供任务编号";
+    }
+    if (typeof resultVersion !== "undefined" && resultVersion) {
+      resultVersion.textContent = "v" + (doc.task.result_version || "?");
+    }
+    if (typeof renderIssues === "function") renderIssues(doc);
     metricProvider.textContent = PROVIDER_TEXT[provider] || provider || "未返回";
     metricMode.textContent = MODE_TEXT[mode] || mode;
     metricBlocks.textContent = doc.blocks.length;
@@ -1012,6 +1732,8 @@
   }
 
   function clearSelection() {
+    markTaskIntent();
+    clearBatch();
     state.file = null;
     state.sampleId = "";
     fileInput.value = "";
@@ -1212,11 +1934,34 @@
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") selectEvidence(-1);
+    if (libraryDialog && !libraryDialog.hidden && event.key === "Tab") {
+      const focusable = Array.from(libraryDialog.querySelectorAll(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+      )).filter((node) => node.offsetWidth || node.offsetHeight || node.getClientRects().length);
+      if (focusable.length) {
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault(); first.focus();
+        }
+      }
+    }
+    if (event.key !== "Escape") return;
+    if (libraryDialog && !libraryDialog.hidden) {
+      closeLibrary();
+      return;
+    }
+    if (pageAlert && !pageAlert.hidden) {
+      hidePageAlert();
+      return;
+    }
+    selectEvidence(-1);
   });
 
   fileInput.addEventListener("change", (event) => {
-    showFile(event.target.files && event.target.files[0]);
+    showFiles(event.target.files);
   });
 
   ["dragenter", "dragover"].forEach((eventName) => {
@@ -1235,7 +1980,7 @@
 
   dropZone.addEventListener("drop", (event) => {
     const files = event.dataTransfer && event.dataTransfer.files;
-    if (files && files.length) showFile(files[0]);
+    if (files && files.length) showFiles(files);
   });
 
   sampleButtons.forEach((button) => {
@@ -1248,6 +1993,12 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!guardTaskSwitch()) return;
+    markTaskIntent();
+    if (state.batch.items.length > 1) {
+      runBatch();
+      return;
+    }
     if (!state.file) {
       setMessage("请先选择一张图纸。");
       showToast("还没有选择图纸");
@@ -1280,6 +2031,7 @@
       closeReview();
       clearRegion();
       renderResult(payload, snapshot);
+      setMobilePane("center");
       setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
       showToast("识别完成");
     } catch (error) {
@@ -1294,15 +2046,277 @@
     }
   });
 
-  document.querySelectorAll(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.remove("active"));
-      tab.classList.add("active");
-      const panel = document.querySelector(`[data-panel="${tab.dataset.tab}"]`);
-      if (panel) panel.classList.add("active");
+  function clearArchivedEvidence() {
+    state.evidence.items = [];
+    state.evidence.indexById = {};
+    if (state.evidence.viewer) {
+      state.evidence.viewer.setRegionMode(false);
+      state.evidence.viewer.clearRegion();
+      state.evidence.viewer.setItems([]);
+      state.evidence.viewer.setHighlights([]);
+      state.evidence.viewer.loadImage("", 0, 0);
+    }
+    evidenceImage.removeAttribute("src");
+    adoptEvidenceUrl("");
+    renderEvidenceList();
+    renderInspector(-1);
+    setEvidenceSource("none", "历史快照 · 原图未载入");
+    setEvidenceNote("历史任务已载入；查询接口不返回原图，结构化结果与指定版本导出仍可使用。");
+    if (evidenceZoom) evidenceZoom.textContent = "原图未载入";
+  }
+
+  async function openArchivedSnapshot(item) {
+    if (!guardTaskSwitch()) return;
+    const requestSeq = ++archiveLoadSeq;
+    const intentSeq = taskIntentSeq;
+    const documentAtStart = state.document;
+    const documentSeqAtStart = documentSeq;
+    setLibraryStatusText("正在载入任务快照…");
+    try {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(item.task_id) +
+        "?result_version=" + encodeURIComponent(item.result_version));
+      const payload = await response.json().catch(function () { return {}; });
+      if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
+          state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
+      if (!response.ok) throw new Error(payload.message || payload.error || "任务快照载入失败");
+      closeLibrary(false, false);
+      closeReview();
+      clearRegion();
+      clearSelection();
+      state.snapshot = null;
+      renderResult(payload, null);
+      clearArchivedEvidence();
+      if (resultStatus) {
+        resultStatus.textContent = "历史快照 · v" + item.result_version + " · 原图未载入";
+      }
+      setMobilePane("center");
+      showToast("已载入历史快照 v" + item.result_version);
+    } catch (error) {
+      if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
+          state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
+      setLibraryStatusText(error.message || "任务快照载入失败，请稍后重试。", "error");
+    }
+  }
+
+  function setLibraryStatusText(text, kind) {
+    if (!libraryStatus) return;
+    libraryStatus.textContent = text || "";
+    libraryStatus.className = "library-status" + (kind ? " is-" + kind : "");
+  }
+
+  function renderLibrary() {
+    if (!libraryBody) return;
+    libraryBody.replaceChildren();
+    const items = state.library.items;
+    if (!items.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.className = "library-empty";
+      td.textContent = "没有符合条件的图纸。";
+      tr.appendChild(td);
+      libraryBody.appendChild(tr);
+    }
+    items.forEach((item) => {
+      const tr = document.createElement("tr");
+      tr.dataset.taskId = item.task_id;
+      tr.dataset.version = String(item.result_version);
+      [item.drawing_number, item.name, item.material, "v" + item.result_version,
+       item.mode, item.created_at].forEach((value) => {
+        const td = document.createElement("td");
+        td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+        tr.appendChild(td);
+      });
+      const actions = document.createElement("td");
+      actions.className = "library-actions";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "btn library-open";
+      open.dataset.taskId = item.task_id;
+      open.dataset.version = String(item.result_version);
+      open.textContent = "载入";
+      open.disabled = state.batch.busy;
+      open.title = state.batch.busy ? "批量识别完成后可载入其他任务" : "载入该任务版本";
+      open.addEventListener("click", () => openArchivedSnapshot(item));
+      const libraryExportButton = document.createElement("button");
+      libraryExportButton.type = "button";
+      libraryExportButton.className = "btn library-export";
+      libraryExportButton.dataset.taskId = item.task_id;
+      libraryExportButton.dataset.version = String(item.result_version);
+      libraryExportButton.textContent = "导出";
+      libraryExportButton.addEventListener("click", () => {
+        window.location.href = "/api/export/" + encodeURIComponent(item.task_id) +
+          "?result_version=" + encodeURIComponent(item.result_version);
+      });
+      actions.append(open, libraryExportButton);
+      tr.appendChild(actions);
+      libraryBody.appendChild(tr);
+    });
+    const pages = Math.max(1, Math.ceil(state.library.total / state.library.pageSize));
+    if (libraryTotal) libraryTotal.textContent = "共 " + state.library.total + " 条";
+    if (libraryPage) libraryPage.textContent = "第 " + state.library.page + " / " + pages + " 页";
+    if (libraryPrev) libraryPrev.disabled = state.library.page <= 1;
+    if (libraryNext) libraryNext.disabled = state.library.page >= pages;
+  }
+
+  async function loadLibrary(resetPage) {
+    if (!libraryBody) return;
+    const requestSeq = ++libraryQuerySeq;
+    if (resetPage) state.library.page = 1;
+    const params = new URLSearchParams({
+      page: String(state.library.page),
+      page_size: String(state.library.pageSize),
+    });
+    [["drawing_number", libraryDrawingNumber], ["name", libraryName], ["material", libraryMaterial]]
+      .forEach(([key, input]) => {
+        const value = input ? input.value.trim() : "";
+        if (value) params.set(key, value);
+      });
+    setLibraryStatusText("正在查询图纸库…");
+    try {
+      const response = await fetch("/api/drawings?" + params.toString());
+      const data = await response.json().catch(function () { return {}; });
+      if (requestSeq !== libraryQuerySeq) return;
+      if (!response.ok) throw new Error(data.message || data.error || "图纸库查询失败");
+      state.library.items = Array.isArray(data.items) ? data.items : [];
+      state.library.total = Number(data.total) || 0;
+      state.library.page = Number(data.page) || state.library.page;
+      state.library.pageSize = Number(data.page_size) || state.library.pageSize;
+      renderLibrary();
+      const busyMessage = state.batch.busy ? "批量识别进行中：可查询，完成后再载入任务。" : "";
+      setLibraryStatusText(busyMessage || (data.items && data.items.length ? "" : "没有符合条件的图纸。"));
+    } catch (error) {
+      if (requestSeq !== libraryQuerySeq) return;
+      state.library.items = [];
+      state.library.total = 0;
+      renderLibrary();
+      setLibraryStatusText(error.message || "图纸库查询失败，请稍后重试。", "error");
+    }
+  }
+
+  function syncLibraryBatchState() {
+    document.querySelectorAll(".library-open").forEach((button) => {
+      button.disabled = state.batch.busy;
+      button.title = state.batch.busy ? "批量识别完成后可载入其他任务" : "载入该任务版本";
+    });
+  }
+
+  function openLibrary() {
+    if (!libraryDialog) return;
+    libraryReturnFocus = document.activeElement;
+    libraryDialog.hidden = false;
+    if (libraryPageSize) libraryPageSize.value = String(state.library.pageSize);
+    setLibraryStatusText("");
+    loadLibrary(true).then(() => {
+      if (libraryDrawingNumber) libraryDrawingNumber.focus();
+    });
+  }
+
+  function closeLibrary(cancelPending = true, restoreFocus = true) {
+    if (cancelPending) archiveLoadSeq += 1;
+    if (libraryDialog) libraryDialog.hidden = true;
+    if (restoreFocus && libraryReturnFocus && document.contains(libraryReturnFocus)) {
+      libraryReturnFocus.focus();
+    }
+    libraryReturnFocus = null;
+  }
+
+  function activateResultTab(name, focus) {
+    const selected = resultTabs.find((tab) => tab.dataset.tab === name) || resultTabs[0];
+    if (!selected) return;
+    resultTabs.forEach((tab) => {
+      const active = tab === selected;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.dataset.panel === selected.dataset.tab);
+    });
+    if (focus) selected.focus();
+  }
+
+  function setMobilePane(target) {
+    mobilePaneButtons.forEach((button) => {
+      const active = button.dataset.paneTarget === target;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    panes.forEach((pane) => {
+      const active = pane.classList.contains("pane-" + target);
+      pane.classList.toggle("is-active", active);
+    });
+  }
+
+  resultTabs.forEach((tab) => {
+    tab.addEventListener("click", () => activateResultTab(tab.dataset.tab));
+    tab.addEventListener("keydown", (event) => {
+      const index = resultTabs.indexOf(tab);
+      let next = null;
+      if (event.key === "ArrowRight") next = resultTabs[(index + 1) % resultTabs.length];
+      else if (event.key === "ArrowLeft") next = resultTabs[(index - 1 + resultTabs.length) % resultTabs.length];
+      else if (event.key === "Home") next = resultTabs[0];
+      else if (event.key === "End") next = resultTabs[resultTabs.length - 1];
+      if (next) {
+        event.preventDefault();
+        activateResultTab(next.dataset.tab, true);
+      }
     });
   });
+  if (docIssueSummary) docIssueSummary.addEventListener("click", () => activateResultTab("issues"));
+  mobilePaneButtons.forEach((button) => button.addEventListener("click", () => setMobilePane(button.dataset.paneTarget)));
+  fieldFilters.forEach((button) => button.addEventListener("click", () => {
+    state.fieldFilter = button.dataset.fieldFilter || "all";
+    if (state.document) renderFieldList(state.document.fields);
+  }));
+  if (fieldSearch) fieldSearch.addEventListener("input", () => {
+    state.fieldQuery = fieldSearch.value || "";
+    if (state.document) renderFieldList(state.document.fields);
+  });
+  if (reviewValue) reviewValue.addEventListener("input", () => {
+    updateReviewActions();
+    updateReviewDirtyState();
+    if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
+  });
+  if (fieldNext) fieldNext.addEventListener("click", goToNextPendingField);
+  if (pageAlertClose) pageAlertClose.addEventListener("click", hidePageAlert);
+  if (batchExport) batchExport.addEventListener("click", exportBatchSummary);
+  if (batchClear) batchClear.addEventListener("click", () => {
+    if (state.batch.busy) return;
+    clearSelection();
+    setMessage("已清空批量队列。", false);
+  });
+  if (libraryButton) libraryButton.addEventListener("click", openLibrary);
+  if (libraryClose) libraryClose.addEventListener("click", closeLibrary);
+  if (libraryDialog) libraryDialog.addEventListener("click", (event) => {
+    if (event.target === libraryDialog) closeLibrary();
+  });
+  if (libraryFilters) libraryFilters.addEventListener("submit", (event) => {
+    event.preventDefault();
+    loadLibrary(true);
+  });
+  if (libraryReset) libraryReset.addEventListener("click", () => {
+    [libraryDrawingNumber, libraryName, libraryMaterial].forEach((input) => { if (input) input.value = ""; });
+    loadLibrary(true);
+  });
+  if (libraryPageSize) libraryPageSize.addEventListener("change", () => {
+    state.library.pageSize = Number(libraryPageSize.value) || 20;
+    loadLibrary(true);
+  });
+  if (libraryPrev) libraryPrev.addEventListener("click", () => {
+    if (state.library.page > 1) {
+      state.library.page -= 1;
+      loadLibrary(false);
+    }
+  });
+  if (libraryNext) libraryNext.addEventListener("click", () => {
+    const pages = Math.max(1, Math.ceil(state.library.total / state.library.pageSize));
+    if (state.library.page < pages) {
+      state.library.page += 1;
+      loadLibrary(false);
+    }
+  });
+  setMobilePane("left");
 
   function documentCopyText() {
     const doc = state.document;
