@@ -466,3 +466,21 @@ def test_quantity_prefix_accepts_letter_x():
 
     # 没有数量语义的普通尺寸不能被误加数量。
     assert _items(_run("16×4"), "thread") == []
+
+
+def test_cone_angle_is_not_swallowed_as_diameter_extra_value():
+    """`⌵⌀12 × 82°` 的 82 是锥角，不是第二个直径值。
+
+    乘号后的数值如果紧跟 `°`，是角度而不是直径附加值；吞掉它会让角度整条丢失，
+    还会把 `82` 截成 `8`。`Ø32×120` 这类没有 ° 的第二段仍按 extra_values 保留。
+    """
+
+    items = parse_engineering_items(["⌵⌀12 X 82°"])
+    types = [(item["type"], item["raw_text"]) for item in items]
+
+    assert ("diameter", "Ø12") in types
+    assert ("angle", "82°") in types
+
+    plain = parse_engineering_items(["Ø32×120"])[0]
+    assert plain["value"] == 32.0
+    assert plain["extra_values"] == [120.0]

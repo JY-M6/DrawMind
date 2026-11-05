@@ -518,6 +518,61 @@ def test_cloud_conversion_maps_region_id_to_semantic_region(tmp_path):
     assert regions == ["title_block", "drawing_area", None]
 
 
+
+def test_parser_gap_report_classifies_coverage(tmp_path):
+    """规则覆盖体检要把「完全命中 / 拆分覆盖 / 未解析 / 原文不一致」分开。
+
+    这是规则覆盖体检，不是识别成绩：只喂 raw_text，不经过 OCR 与图像。
+    """
+    dataset = tmp_path / "truth.jsonl"
+    dataset.write_text("\n".join(json.dumps(entry, ensure_ascii=False) for entry in [
+        {"sample_id": "s1", "engineering_items": [
+            {"type": "diameter", "raw_text": "Ø10"},
+            {"type": "unclassified", "raw_text": "22,5"},
+            {"type": "unclassified", "raw_text": "⌀4 ↧6 ⌴⌀6.5 ↧4"},
+            {"type": "unclassified", "raw_text": "H 5"},
+            {"type": "unclassified", "raw_text": "⌀0.05 A"},
+        ]},
+    ]) + "\n", encoding="utf-8")
+    out = tmp_path / "gaps.json"
+    report = _run(
+        "tools/parser_gap_report.py",
+        "--dataset", str(dataset),
+        "--allow-bare-number",
+        "--out", str(out),
+    )
+    assert report.returncode == 0, report.stderr
+
+    totals = json.loads(out.read_text(encoding="utf-8"))["totals"]
+    assert totals["truth_items"] == 5
+    assert totals["text_match"] == 2          # Ø10、22,5
+    assert totals["covered_decomposed"] == 1  # ⌀4 ↧6 ⌴⌀6.5 ↧4 拆成两个直径
+    assert totals["text_diff"] == 1           # H 5 丢掉 H
+    assert totals["unparsed"] == 1            # ⌀0.05 A 是形位公差帧
+    assert totals["text_match"] + totals["covered_decomposed"] + totals["text_diff"] + totals["unparsed"] == 5
+
+
+def test_parser_gap_report_without_bare_number_leaves_bare_unparsed(tmp_path):
+    dataset = tmp_path / "truth.jsonl"
+    dataset.write_text(json.dumps({
+        "sample_id": "s1",
+        "engineering_items": [{"type": "unclassified", "raw_text": "22,5"}],
+    }, ensure_ascii=False) + "\n", encoding="utf-8")
+    out = tmp_path / "gaps.json"
+    report = _run(
+        "tools/parser_gap_report.py",
+        "--dataset", str(dataset),
+        "--out", str(out),
+    )
+    assert report.returncode == 0, report.stderr
+
+    totals = json.loads(out.read_text(encoding="utf-8"))["totals"]
+    assert totals["unparsed"] == 1
+    assert totals["text_match"] == 0
+
+
+
+
 def test_cli_cloud_output_keeps_null_structured_field(tmp_path):
     """解析产物里「没解析出来」是 `键: null`，转换后必须原样保留。
 
@@ -581,4 +636,3 @@ def test_cli_cloud_output_keeps_null_structured_field(tmp_path):
     assert "tolerance" in item and item["tolerance"] is None
     # 有值的字段照常转发，别把整条结构化字段都丢掉。
     assert item["unit"] == "mm"
-

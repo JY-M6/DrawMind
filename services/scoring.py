@@ -53,7 +53,7 @@ def normalize_value(value: Any) -> str:
     """
 
     text = normalize_line(str(value if value is not None else ""))
-    return re.sub(r"(?<=\d),(?=\d)", ".", text)
+    return re.sub(r"(?<=\d),(?=\d{1,2}(?!\d))", ".", text)
 
 
 def _field_key(field: Mapping[str, Any]) -> tuple[str, str]:
