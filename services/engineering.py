@@ -27,9 +27,11 @@ QUANTITY_PREFIX_RE = re.compile(
 THREAD_RE = re.compile(
     r"(?<![A-Za-z])M\s*(?P<diameter>\d+(?:\.\d+)?)"
     r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+)?))?"
-    r"(?P<suffix>(?:\s*(?:LH|RH))?"
+    r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
-    r"(?:\s*(?:LH|RH))?)",
+    # 旋合长度组别 S/N/L 写在公差带之后（GB/T 197），例如 M10-6H-S。
+    r"(?:[-/\s]*(?P<engagement>[SNL])(?![A-Za-z0-9=:：]))?"
+    r"(?:[-/\s]*(?:LH|RH))?)",
 )
 
 ROUGHNESS_RE = re.compile(
@@ -55,6 +57,22 @@ PIPE_THREAD_RE = re.compile(
 
 # 主体之后紧跟的第二种数值，如 Ø32×120 的 120。
 EXTRA_VALUE_RE = re.compile(r"\s*×\s*(?P<value>\d+(?:\.\d+)?)")
+
+# 跟在数值/主体之后、表示同一工程表达附加信息的标记。
+# 只用于把原文完整带进 raw_text，不参与分类，也不从中推断数值。
+#   ↧ 深度、⌵ 锥度、⌴ 沉孔、Ø 后续直径
+#   THRU 通孔、DEEP 深孔、EQUALLY/EQ/SP 分布、PCD 分布圆、SF 参考、A/F 形状公差
+#   H5 这类配合代号（无公差数值时也要带出）
+TRAILING_MARKER_RE = re.compile(
+    r"\s*(?:"
+    r"[↧⌵⌴]\s*\d+(?:\.\d+)?"              # 深度/锥度/沉孔
+    r"|[ØΦφ⌀]\s*\d+(?:\.\d+)?"            # 后续直径（沉孔第二段）
+    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b"  # 通孔/深孔/分布标记
+    r"|[A-F]/[A-F]"                        # A/F 形状公差
+    r"|(?<![A-Za-z0-9])[Hh]\d{1,2}(?![A-Za-z0-9])"  # 配合代号 H5/h6
+    r")(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 
 SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:\.\d+)?)")
 
@@ -168,6 +186,25 @@ def _quantity_before(text: str, start: int) -> tuple[int | None, int]:
     return int(best.group("quantity")), best.start()
 
 
+def _extend_with_trailing_markers(line: str, end: int) -> int:
+    """把主体之后连续的附加标记并入 raw_text 的结束位置。
+
+    只向前吞并紧邻的标记，遇到别的内容立即停；标记本身不参与解析，
+    因此不会把「⌀3 ↧10」里的 10 当成直径值。
+    """
+
+    position = end
+    while True:
+        match = TRAILING_MARKER_RE.match(line, position)
+        if not match:
+            return position
+        # 标记与主体之间只能有空白或连接符，不跨越其它词。
+        between = line[position : match.start()].strip()
+        if between not in ("", "-", "–", "—", "×", "x", "*", "/", ","):
+            return position
+        position = match.end()
+
+
 def _build_item(
     *,
     item_type: str,
@@ -212,6 +249,12 @@ def _build_item(
         if tail:
             incomplete_tail = True
             end = tail.end()
+
+    # 保留原文尾缀：深度 ↧、通孔 THRU、沉孔 ⌴、配合代号 H5、A/F 等。
+    # 这些后缀是图上真实存在的内容，raw_text 是「原文与比对基准」，
+    # 丢掉它们会让「⌀3 ±0.05 ↧10」被截成「Ø3 ±0.05」——原文没丢，
+    # 但评测基准与真值对不上，也让人看不到图纸上写的完整表达。
+    end = _extend_with_trailing_markers(line, end)
 
     raw_text = line[start:end].strip()
     item: dict[str, Any] = {
@@ -260,6 +303,8 @@ def _build_item(
             "pitch": _to_float(match.group("pitch")),
             "tolerance_class": class_match.group(0).strip() if class_match else None,
             "hand": "LH" if "LH" in suffix.upper() else None,
+            # S/N/L：短/中等/长旋合长度；没有写就是 null，不替图纸补默认组别。
+            "engagement": (match.group("engagement") or "").upper() or None,
         }
     elif item_type == "roughness":
         item["value"] = _to_float(match.group("value"))
@@ -272,6 +317,33 @@ def _build_item(
     return item, start, end
 
 
+# 标识符里的数字段：图号、件号、材料牌号等。“DWG-001”“JX-2024-001”“45钢”里的数字
+# 不是尺寸。判据：数字紧前面是字母或连字符，且再往前是标识符字符。
+IDENTIFIER_PREFIX_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*[-_]?$")
+
+
+def _looks_like_identifier_number(line: str, start: int, end: int) -> bool:
+    """判断这段数字是否属于图号/件号一类的标识符。"""
+
+    before = line[:start]
+    if not before:
+        return False
+    stripped = before.rstrip()
+    if not stripped:
+        return False
+    tail = stripped[-1]
+    if tail.isalpha():
+        # 纯字母后直接跟数字（“H5”“M8” 这类已被符号模式接管）不按标识符处理。
+        return False
+    if tail not in "-_":
+        return False
+    # 连字符前必须是标识符字符（字母或数字），否则 “10-0.05” 这种偏差写法会被误伤。
+    prefix = stripped[:-1]
+    if not prefix:
+        return False
+    return prefix[-1].isalnum()
+
+
 def parse_engineering_items(
     lines: list[str],
     line_meta: list[dict[str, Any]] | None = None,
@@ -280,6 +352,11 @@ def parse_engineering_items(
 
     line_meta 与 lines 等长，提供每行的 block_ids 和 confidence，用于证据绑定。
     返回条目按出现顺序编号 E01、E02……，不合并不同位置的同值标注。
+
+    line_meta 里的 `allow_bare_number` 决定该行是否允许把裸数字当尺寸：
+    视图区的尺寸标注常写成「25」「22.5」而没有符号，但标题栏与技术要求区里的
+    裸数字（图号、比例、日期、序号）不是尺寸。由调用方按区域判定后传入，
+    解析器本身不猜。
     """
 
     items: list[dict[str, Any]] = []
@@ -317,14 +394,23 @@ def parse_engineering_items(
 
         # 裸数字必须有局部工程上下文：尺寸标签，或紧邻 ±/×/°/公差符号；
         # 不能因为行内别处有 × 就把螺纹后的 “6H” 数字也当尺寸。
+        # 视图区的裸数字是真实尺寸标注（「25」「22.5」），由调用方按区域放行；
+        # 标题栏与技术要求区不放行，避免把图号、比例、日期当尺寸。
         label_line = bool(DIMENSION_LABEL_RE.search(line))
+        bare_allowed = bool(meta.get("allow_bare_number"))
         for match in LINEAR_RE.finditer(line):
             before = line[: match.start()].rstrip()
             after = line[match.end() :].lstrip()
             local = before.endswith(("±", "×", "°", "+", "-", "/", "Ø")) or after.startswith(
                 ("±", "×", "°", "+", "-", "/")
             )
-            if not label_line and not local:
+            if not label_line and not local and not bare_allowed:
+                continue
+            # 图号/件号里的数字段（“DWG-001”“JX-2024-001”）不是尺寸：
+            # 数字紧跟字母或连字符且前面是标识符时，不按尺寸处理。
+            if not label_line and not bare_allowed and _looks_like_identifier_number(
+                line, match.start(), match.end()
+            ):
                 continue
             if any(match.start() < end and start < match.end() for start, end in occupied):
                 continue

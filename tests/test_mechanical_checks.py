@@ -152,7 +152,7 @@ def test_rule_version_is_stamped_on_result_and_issues():
     result = parse_document(build_blocks(["M10×3", "Ra150"]), filename="version.png")
 
     assert result["schema_version"] == SCHEMA_VERSION == "2026.10-b0.1"
-    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.2"
+    assert result["rule_version"] == RULE_VERSION == "2026.11-b0.4"
     assert result["issues"]
     assert {issue["rule_version"] for issue in result["issues"]} == {RULE_VERSION}
 # ---------- 审计补充：常见写法不能误报 ----------
@@ -177,3 +177,23 @@ def test_it_grade_is_not_a_fit_code_error():
 
 def test_combined_thread_class_is_accepted():
     assert "thread_class_suspected" not in _rules("M8×1.25-6H/6g", "M8×1.25-4H5H")
+
+
+def test_thread_engagement_group_is_accepted():
+    assert "thread_class_suspected" not in _rules("M10-6H-S", "M10×1.5-6H-S", "M8-6H-L")
+
+
+def test_engagement_without_tolerance_class_is_flagged():
+    issues = [issue for issue in parse_document(
+        build_blocks(["M10-S"]), filename="t09.png"
+    )["issues"] if issue["rule_id"] == "thread_class_suspected"]
+
+    assert len(issues) == 1
+    assert "缺少公差带" in issues[0]["message"]
+
+
+def test_rmax_and_rmr_ranges_are_checked():
+    # Rmax 与 Rz 同为最大轮廓高度，沿用同一上限；Rmr 是百分比。
+    assert "roughness_out_of_range" not in _rules("Rmax6.3", "Rmr80")
+    assert "roughness_out_of_range" in _rules("Rmax2000")
+    assert "roughness_out_of_range" in _rules("Rmr120")

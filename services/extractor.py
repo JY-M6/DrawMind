@@ -5,7 +5,13 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from services.engineering import geometry_raw_texts, parse_engineering_items
-from services.regions import ORIGINAL_PIXELS, analyze_regions, region_of_blocks
+from services.regions import (
+    ORIGINAL_PIXELS,
+    TITLE_CORNER_X,
+    TITLE_CORNER_Y,
+    analyze_regions,
+    region_of_blocks,
+)
 from services.textnorm import normalize_line as _normalize_line
 from services.textnorm import normalize_text as normalize_engineering_text
 from services.tolerance_pairs import pair_cross_block_tolerances
@@ -532,6 +538,36 @@ def _merge_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def _bare_number_allowed(
+    block: dict[str, Any],
+    region_map: dict[str, str],
+    drawing_region_ids: set[str],
+    image_meta: dict[str, Any] | None,
+    coordinate_space: str,
+) -> bool:
+    """裸数字能否按线性尺寸处理。
+
+    视图区里的「25」「22.5」是真实尺寸标注；标题栏里的「2024」「1:2」「001」不是尺寸。
+    区域判定依赖标题栏标签密度——标签没被 OCR 出来时，标题栏的数字会落进视图区兜底，
+    因此这里再叠一道几何护栏：右下角标题栏位置的裸数字一律不放行。
+    """
+
+    if region_map.get(block.get("block_id")) not in drawing_region_ids:
+        return False
+    if coordinate_space != ORIGINAL_PIXELS:
+        # 演示坐标不对应原图，几何护栏无从判断；此时不放行裸数字。
+        return False
+    width = float((image_meta or {}).get("image_width") or 0)
+    height = float((image_meta or {}).get("image_height") or 0)
+    if not width or not height:
+        return False
+    left = float(block.get("left") or 0)
+    top = float(block.get("top") or 0)
+    if left >= width * TITLE_CORNER_X and top >= height * TITLE_CORNER_Y:
+        return False
+    return True
+
+
 def _scan_fields(
     text_blocks: list[dict[str, Any]],
     region_map: dict[str, str] | None = None,
@@ -646,10 +682,21 @@ def parse_document(
         region["region_id"] for region in regions if region["type"] == "title_block"
     }
     fields = _scan_fields(text_blocks, region_map, title_region_ids)
+    # 视图区的裸数字是真实尺寸标注（「25」「22.5」没有符号），标题栏与技术要求区里的
+    # 裸数字（图号、比例、日期、序号）不是尺寸。只放行视图区，避免把标题栏数字当尺寸。
+    drawing_region_ids = {
+        region["region_id"] for region in regions if region["type"] == "drawing_area"
+    }
     engineering_items = parse_engineering_items(
         [item["text"] for item in text_blocks],
         [
-            {"block_ids": [item["block_id"]], "confidence": item.get("confidence")}
+            {
+                "block_ids": [item["block_id"]],
+                "confidence": item.get("confidence"),
+                "allow_bare_number": _bare_number_allowed(
+                    item, region_map, drawing_region_ids, image_meta, coordinate_space
+                ),
+            }
             for item in text_blocks
         ],
     )
