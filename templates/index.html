@@ -277,12 +277,21 @@
         <div class="review-body">
           <div class="review-context" aria-label="复核依据">
             <div><span>字段编号</span><strong id="review-field-id">—</strong></div>
+            <div id="review-presence-wrap" hidden><span>空值判定</span><strong id="review-presence">—</strong></div>
             <div><span>OCR 原值</span><strong id="review-original">—</strong></div>
             <div><span>识别原文</span><strong id="review-raw">—</strong></div>
             <div><span>当前来源</span><strong id="review-origin">—</strong></div>
             <div><span>来源块</span><strong id="review-source">—</strong></div>
             <div><span>单位</span><strong id="review-unit">—</strong></div>
           </div>
+          <section id="candidate-panel" class="candidate-panel" hidden aria-labelledby="candidate-title">
+            <div class="candidate-head">
+              <strong id="candidate-title">候选值</strong>
+              <span>默认不采用</span>
+            </div>
+            <p class="candidate-note">来自相邻文字，语义可能不同。选中后仍需核对并保存修订。</p>
+            <div id="candidate-list" class="candidate-list" role="list"></div>
+          </section>
           <label class="review-label" for="review-value">当前字段值</label>
           <input id="review-value" class="review-input" type="text" autocomplete="off" maxlength="4096">
           <div class="review-actions">

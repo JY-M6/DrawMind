@@ -10,7 +10,7 @@
     payload: null,
     sampleId: "",
     document: null,
-    review: { field: null, baseline: "" },
+    review: { field: null, baseline: "", candidate: null },
     fieldFilter: "all",
     fieldQuery: "",
     snapshot: null,
@@ -91,6 +91,8 @@
   const reviewBlock = document.getElementById("review-block");
   const reviewFieldTarget = document.getElementById("review-field-target");
   const reviewFieldId = document.getElementById("review-field-id");
+  const reviewPresenceWrap = document.getElementById("review-presence-wrap");
+  const reviewPresence = document.getElementById("review-presence");
   const reviewState = document.getElementById("review-state");
   const reviewDirty = document.getElementById("review-dirty");
   const reviewValue = document.getElementById("review-value");
@@ -105,6 +107,8 @@
   const reviewSave = document.getElementById("review-save");
   const reviewNa = document.getElementById("review-na");
   const reviewCancel = document.getElementById("review-cancel");
+  const candidatePanel = document.getElementById("candidate-panel");
+  const candidateList = document.getElementById("candidate-list");
   const regionBar = document.getElementById("region-bar");
   const regionInfo = document.getElementById("region-info");
   const regionSubmit = document.getElementById("region-submit");
@@ -627,7 +631,28 @@
   // 字段清单：点一行即回看该字段在原图中的证据。
   // 当前按原文匹配，待 B 交付 source_block_ids 后改为按来源 ID 精确关联。
   const REVIEW_TEXT = { unreviewed: "未复核", needs_review: "待复核", confirmed: "已确认", not_applicable: "不适用" };
+  const PRESENCE_TEXT = { absent: "原图无此项", ocr_miss: "OCR 漏识别", uncertain: "无法判定", not_applicable: "不适用" };
   const ORIGIN_TEXT = { ocr: "OCR 识别", manual: "人工录入", annotation: "示例标注", unknown: "未知来源" };
+
+  function fieldPresence(field) {
+    return field && (field.field_status || field.status) ? String(field.field_status || field.status) : "";
+  }
+
+  function presenceLabel(field) {
+    const status = fieldPresence(field);
+    return PRESENCE_TEXT[status] || status;
+  }
+
+  function fieldStatusText(field) {
+    if (emptyValue(field.value) && fieldPresence(field)) return presenceLabel(field);
+    return REVIEW_TEXT[field.review_status] || "未复核";
+  }
+
+  function candidatesForField(field) {
+    return field && emptyValue(field.value) && Array.isArray(field.candidates)
+      ? field.candidates.filter((candidate) => candidate && !emptyValue(candidate.value))
+      : [];
+  }
   const ISSUE_SEVERITY = {
     error: ["严重", "high"], critical: ["严重", "high"], high: ["严重", "high"],
     warning: ["需关注", "medium"], warn: ["需关注", "medium"], medium: ["需关注", "medium"],
@@ -780,10 +805,14 @@
     if (!empty) value.title = field.raw_text || String(field.value);
 
     const status = document.createElement("span");
+    const candidates = candidatesForField(field);
     status.className = "field-row-status";
     status.dataset.status = field.review_status || "unreviewed";
-    status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
-    status.title = (field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置";
+    if (fieldPresence(field)) status.dataset.presence = fieldPresence(field);
+    status.textContent = fieldStatusText(field) + (candidates.length ? " · 候选" + candidates.length : "");
+    status.title = candidates.length
+      ? "存在 " + candidates.length + " 个候选值，默认不采用"
+      : ((field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置");
 
     item.append(dot, name, value, status);
     item.setAttribute("aria-label", (labelOf(field) || field.field_id) + "，" +
@@ -806,7 +835,9 @@
       value.textContent = empty ? "未识别" : String(field.value);
       status.className = "status-cell";
       status.dataset.status = field.review_status || "unreviewed";
-      status.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+      if (fieldPresence(field)) status.dataset.presence = fieldPresence(field);
+      const candidates = candidatesForField(field);
+      status.textContent = fieldStatusText(field) + (candidates.length ? " · 候选" + candidates.length : "");
       tr.append(name, value, status);
       tr.classList.add("is-clickable");
       tr.tabIndex = 0;
@@ -1224,6 +1255,12 @@
       reviewFieldId.textContent = field.field_id || "—";
       reviewFieldId.title = field.field_id || "";
     }
+    const presence = fieldPresence(field);
+    if (reviewPresenceWrap) reviewPresenceWrap.hidden = !presence;
+    if (reviewPresence) {
+      reviewPresence.textContent = presence ? presenceLabel(field) : "—";
+      reviewPresence.title = presence;
+    }
     if (reviewOriginal) reviewOriginal.textContent = displayValue(originalValueOf(field));
     if (reviewRaw) reviewRaw.textContent = displayValue(field.raw_text);
     if (reviewOrigin) reviewOrigin.textContent = ORIGIN_TEXT[field.value_origin] || field.value_origin || "未知来源";
@@ -1233,6 +1270,73 @@
       reviewSource.title = ids.join("、");
     }
     if (reviewUnit) reviewUnit.textContent = displayValue(field.unit);
+  }
+
+  function clearCandidateSelection() {
+    state.review.candidate = null;
+    if (!candidateList) return;
+    candidateList.querySelectorAll(".candidate-item").forEach((item) => {
+      item.classList.remove("is-selected");
+      const button = item.querySelector(".candidate-use");
+      if (button) {
+        button.textContent = "采用候选";
+        button.setAttribute("aria-pressed", "false");
+      }
+    });
+  }
+
+  function adoptFieldCandidate(field, candidate, item) {
+    if (reviewBusy || state.review.field !== field || !candidate) return;
+    reviewValue.value = candidate.value;
+    state.review.candidate = candidate;
+    candidateList.querySelectorAll(".candidate-item").forEach((node) => node.classList.remove("is-selected"));
+    item.classList.add("is-selected");
+    const button = item.querySelector(".candidate-use");
+    if (button) {
+      button.textContent = "已带入";
+      button.setAttribute("aria-pressed", "true");
+    }
+    updateReviewActions();
+    updateReviewDirtyState();
+    setReviewMessage("候选已带入，核对后点击“保存修订”。");
+    reviewValue.focus();
+  }
+
+  function renderFieldCandidates(field) {
+    if (!candidatePanel || !candidateList) return;
+    const candidates = candidatesForField(field);
+    candidatePanel.hidden = candidates.length === 0;
+    candidateList.replaceChildren();
+    candidates.forEach((candidate, index) => {
+      const item = document.createElement("article");
+      item.className = "candidate-item";
+      item.setAttribute("role", "listitem");
+      item.dataset.candidateIndex = String(index);
+      const copy = document.createElement("div");
+      copy.className = "candidate-copy";
+      const value = document.createElement("strong");
+      value.textContent = candidate.value;
+      const source = document.createElement("span");
+      source.textContent = candidate.source || "来源未提供";
+      const why = document.createElement("small");
+      why.textContent = candidate.why_not || "未给出语义提示";
+      copy.append(value, source, why);
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "btn candidate-use";
+      use.textContent = "采用候选";
+      use.setAttribute("aria-pressed", "false");
+      use.addEventListener("click", () => adoptFieldCandidate(field, candidate, item));
+      item.append(copy, use);
+      candidateList.appendChild(item);
+    });
+  }
+
+  function candidateReviewReason(candidate) {
+    if (!candidate) return "人工复核";
+    const source = candidate.source ? "来源：" + candidate.source : "来源未提供";
+    const note = candidate.why_not ? "；语义提示：" + candidate.why_not : "";
+    return ("采用候选值：" + candidate.value + "；" + source + note).slice(0, 1000);
   }
 
   function updateReviewDirtyState() {
@@ -1250,6 +1354,7 @@
     if (reviewSave) reviewSave.disabled = reviewBusy || empty;
     if (reviewNa) reviewNa.disabled = reviewBusy;
     if (reviewValue) reviewValue.disabled = reviewBusy;
+    document.querySelectorAll(".candidate-use").forEach((button) => { button.disabled = reviewBusy; });
   }
 
   function setReviewBusy(busy) {
@@ -1328,10 +1433,13 @@
       reviewFieldTarget.title = reviewFieldTarget.textContent;
     }
     reviewValue.value = state.review.baseline;
+    state.review.candidate = null;
     setReviewBusy(false);
-    reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
+    reviewState.textContent = fieldStatusText(field);
     reviewState.setAttribute("data-status", field.review_status || "unreviewed");
+    reviewState.setAttribute("data-presence", fieldPresence(field));
     updateReviewContext(field);
+    renderFieldCandidates(field);
     updateReviewDirtyState();
     setReviewMessage("");
   }
@@ -1339,6 +1447,7 @@
   function closeReview() {
     state.review.field = null;
     state.review.baseline = "";
+    state.review.candidate = null;
     setReviewBusy(false);
     if (reviewDirty) reviewDirty.hidden = true;
     markActiveField("");
@@ -1350,6 +1459,8 @@
       reviewFieldId.textContent = "—";
       reviewFieldId.title = "";
     }
+    if (candidatePanel) candidatePanel.hidden = true;
+    if (candidateList) candidateList.replaceChildren();
     if (reviewBlock) reviewBlock.hidden = true;
     setReviewMessage("");
   }
@@ -1364,7 +1475,10 @@
     const docSeq = documentSeq;
     const reqSeq = ++reviewRequestSeq;
     const version = typeof task.result_version === "number" ? task.result_version : 1;
-    const body = Object.assign({ result_version: version, field_id: field.field_id, reason: "人工复核" }, patch);
+    const useCandidate = Object.prototype.hasOwnProperty.call(patch, "value") &&
+      state.review.candidate && reviewValue.value === state.review.candidate.value;
+    const reason = useCandidate ? candidateReviewReason(state.review.candidate) : "人工复核";
+    const body = Object.assign({ result_version: version, field_id: field.field_id, reason }, patch);
     // 过期判定：任务已切换、文档已重渲染，或已有更新的保存请求
     const stale = function () {
       return state.document !== doc || documentSeq !== docSeq ||
@@ -1521,6 +1635,25 @@
       ? payload
       : (Array.isArray(result.fields) ? result : null);
     const isContract = !!contractDoc;
+    const normalizeFieldCandidate = (candidate, fallbackId, fallbackType) => {
+      if (!candidate || typeof candidate !== "object") return null;
+      const value = candidate.candidate !== undefined ? candidate.candidate
+        : (candidate.value !== undefined ? candidate.value : candidate.text);
+      if (value === null || value === undefined || !String(value).trim()) return null;
+      return {
+        field_id: String(candidate.field_id || fallbackId || ""),
+        field: String(candidate.field || candidate.field_type || candidate.type || fallbackType || ""),
+        value: String(value).trim(),
+        source: String(candidate.source || "").trim(),
+        why_not: String(candidate.why_not || candidate.reason || "").trim(),
+        field_status: String(candidate.field_status || candidate.status || ""),
+      };
+    };
+    const rawCandidates = [
+      ...(Array.isArray(payload.field_candidates) ? payload.field_candidates : []),
+      ...(Array.isArray(result.field_candidates) ? result.field_candidates : []),
+      ...(contractDoc && Array.isArray(contractDoc.field_candidates) ? contractDoc.field_candidates : []),
+    ];
 
     const blocks = (Array.isArray(payload.blocks) ? payload.blocks : []).map((block, index) => ({
       block_id: block.block_id || ("b" + String(index + 1).padStart(3, "0")),
@@ -1559,6 +1692,10 @@
         value_origin: field.value_origin || "ocr",
         unit_source: field.unit_source || "unknown",
         evidence_type: field.evidence_type || "ocr_block",
+        field_status: field.field_status || field.status || "",
+        candidates: (Array.isArray(field.candidates) ? field.candidates : [])
+          .map((candidate) => normalizeFieldCandidate(candidate, field.field_id, field.type))
+          .filter(Boolean),
       }));
 
       // 工程条目：fields 只含标题栏基础字段，尺寸/公差/螺纹等在这里，
@@ -1628,6 +1765,26 @@
         unit_source: "unknown",
         evidence_type: "unresolved",
       }));
+    }
+
+    const externalCandidates = rawCandidates
+      .map((candidate) => normalizeFieldCandidate(candidate, "", ""))
+      .filter(Boolean);
+    if (externalCandidates.length) {
+      fields.forEach((field) => {
+        const matched = externalCandidates.filter((candidate) =>
+          (candidate.field_id && candidate.field_id === field.field_id) ||
+          (!candidate.field_id && candidate.field && candidate.field === field.type));
+        if (!matched.length) return;
+        const seen = new Set(field.candidates.map((candidate) => candidate.value + "\u0000" + candidate.source));
+        matched.forEach((candidate) => {
+          const key = candidate.value + "\u0000" + candidate.source;
+          if (!seen.has(key)) { field.candidates.push(candidate); seen.add(key); }
+        });
+        if (!field.field_status) {
+          field.field_status = matched.find((candidate) => candidate.field_status)?.field_status || "";
+        }
+      });
     }
 
     return {
@@ -2274,6 +2431,7 @@
     if (state.document) renderFieldList(state.document.fields);
   });
   if (reviewValue) reviewValue.addEventListener("input", () => {
+    if (state.review.candidate && reviewValue.value !== state.review.candidate.value) clearCandidateSelection();
     updateReviewActions();
     updateReviewDirtyState();
     if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
