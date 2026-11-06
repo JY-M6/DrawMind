@@ -222,11 +222,14 @@ def command_promote(args: argparse.Namespace) -> int:
     promoted = []
     for row in rows:
         row = dict(row)
+        # 先留住草案原始来源，再改成 human_verified；
+        # 顺序颠倒会把 promoted_from 也写成 human_verified，来源链就断了。
+        origin = row.get("annotation_source")
         row["annotation_source"] = VERIFIED_SOURCE
         row["review_status"] = "approved"
         row["reviewers"] = reviewers
         row["label_version"] = int(row["label_version"]) + 1
-        row["promoted_from"] = row.get("annotation_source")
+        row["promoted_from"] = origin
         for item in row["engineering_items"]:
             item.pop("box_precision", None)
         promoted.append(row)

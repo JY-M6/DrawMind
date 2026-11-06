@@ -1,21 +1,50 @@
 # 工程图标注实验数据 · System76 Thelio Mega R1（25 张）
 
 本目录是 B 侧「真实工程图预标注 → 人工复核」试点的**完整可复现材料**：
-矢量 PDF 原件、渲染底图、机器草案、人工标注草案、校准版、标注工作台、以及生成与校验工具。
+矢量 PDF 原件、机器草案、人工标注草案、校准版，以及生成工作台与校验草案的工具。
+底图、叠加图、工作台 HTML 是生成物，按下面的重建命令本地生成。
 
 > **这不是数据集，也不能算成绩。**
 > 25 份标注全部是 `human_draft`、`label_version=0`、`reviewers=[]`、`review_status=unreviewed`。
 > `tools/annotation_draft.py gate` 对每一份都会阻断。它们只能作为「预标注校准集」，
 > 不能进 test split、不能计入识别准确率。
 
-## 为什么这些图片和 HTML 会进 Git
+## 为什么工作台 HTML 和工作台底图必须进 Git
 
-仓库的 `data/.gitignore` 是 `*`，默认不让数据进库；本目录是**显式强制加入**的白名单，
-目的是让队友 `clone` 后不用再下载 25 份 PDF、不用重新生成 25 个工作台就能直接核对。
-新增到 `data/incoming/` 的其他文件仍然按原规则忽略。
+仓库的 `data/.gitignore` 是 `*`，默认不让数据进库；本目录是**显式强制加入**的白名单。
+评审意见提出「生成物不该入库」，这条规则本身没错，但放在这里会挡住正在做的事，理由三条：
 
-代价是仓库多了约 28 MB 且 HTML 是生成物（重生成会产生新版本）。如果团队不想要这个代价，
-可以整目录删除，改用 `python pilot_s76/build_workbench.py --manifest ...` 本地重建。
+1. **标注是关键路径，不能卡在环境上。** 这 25 个工作台是给复核人（A/C）用的，他们不是开发者。
+   进库后 `git clone` 完双击 HTML 就能标；不入库则要先装 poppler、Pillow、建 venv 再跑两个脚本。
+   实测本机直接 `python build_workbench.py --help` 会 `ModuleNotFoundError: No module named 'PIL'`，
+   必须切到 `.venv/Scripts/python.exe`——把最容易失败的一步放在复核人动手之前，等于用进度换洁癖。
+2. **可复现 ≠ 每次都要复现。** `manifest.json` 记录了每张底图的 sha256，重建后能逐张比对；
+   但复核人需要的是「现在就能打开标注」，不是「先证明你能重建」。生成物入库是交付，
+   不是把构建产物当源码。
+3. **成本一次性且封顶。** 25 张图像与图纸一一对应，图纸不变就不会再增长；
+   入的是明确 CC BY-SA 4.0 的 25 张图及其渲染，不含任何凭证、个人配置或授权范围外的图纸。
+
+所以本目录提交：PDF 原件、标注数据（`drafts/` `calibrated/` `pilot_s76/*.jsonl`）、
+工具与测试、来源清单，以及**内嵌底图的工作台 HTML / 底图 / 叠加图**。
+e2e 跑出来的 `*_工具自测.jsonl` 属测试产物，不入库。
+
+若只想本地重建（例如换机器或图纸更新），三步：
+
+```bash
+# 1. PDF → img/ + drafts/ + overlay/ + index.html + manifest.json（需 poppler 的 pdftoppm）
+python data/incoming/screen/make_batch.py
+
+# 2. 25 个单图工作台 + 25 图通用工作台（需 Pillow）
+python data/incoming/pilot_s76/build_workbench.py \
+  --manifest data/incoming/screen/batch/manifest.json \
+  --out-dir data/incoming/screen/batch
+
+# 3. 可发给队友的通用工作台（任意图纸，不绑定本数据集）
+python data/incoming/pilot_s76/build_workbench.py --generic
+```
+
+Windows 下用项目环境：`.venv/Scripts/python.exe <上面的脚本>`。第 1 步只覆盖机器产物，
+`calibrated/` 与 `pilot_s76/` 下的人工草案不会被改动。
 
 ## 目录结构
 
@@ -26,14 +55,14 @@ data/incoming/
 │   ├── candidate_pool.json        候选池元数据：零件号、Commons 链接、PDF sha256
 │   └── batch/
 │       ├── manifest.json          25 张的零件号 / 底图 / 草案 / sha256 / 条目数
-│       ├── img/                   25 张 2400px 底图（由 PDF 渲染）
 │       ├── drafts/                25 份机器草案（来自 PDF 文字层，未人工核对）
-│       ├── overlay/               25 张编号叠加图（核对用）
+│       ├── img/                   25 张 2400px 底图（由 PDF 渲染，进仓库）
+│       ├── overlay/               25 张编号叠加图（核对用，进仓库）
 │       ├── index.html             25 张总览
 │       ├── 工作台_<零件号>.html    25 个单图工作台（已预载对应草案）
 │       └── 通用工作台_25图.html    一个页面切换 25 张（内嵌全部底图）
 ├── generic/通用标注工作台.html      通用版（任意图纸、任意草案、多人各自署名，69 KB）
-├── pilot_s76/                     试点：工具源码 + 001001 的 AI 草案 + 原始导出 + 测试
+├── pilot_s76/                     工具源码 + 001001 的 AI 草案 + 原始导出 + 测试
 ├── calibrated/                    25 份补过框校准留痕的草案（coarse → manual）
 ├── provenance.json                许可链与取图记录（含 clarity 教训）
 ├── 复核人指引.md                   给两名复核人的操作说明
@@ -81,7 +110,7 @@ python tools/annotation_draft.py gate --draft data/incoming/calibrated/MGAALU-00
 ## 测试
 
 `pilot_s76/test_*.cjs` 共 10 组 Playwright 端到端测试（工作台交互、导出、存储降级、
-换图绑定、框拖动、通用模式等），依赖本机 Edge/Chromium：
+换图绑定、框拖动、通用模式等），依赖本机 Edge/Chromium，直接跑（工作台已在库内）：
 
 ```bash
 cd data/incoming/pilot_s76
@@ -89,7 +118,9 @@ node test_drag_box.cjs      # 单组
 for t in test_*.cjs; do node "$t"; done   # 全部
 ```
 
+跑测试会在同级目录写出 `*_工具自测.jsonl`（测试产物，不入库）。
+
 ## 许可
 
-图纸与基于图纸的衍生图（`img/`、`overlay/`、工作台内嵌底图）为 **CC BY-SA 4.0**，
+图纸原件与基于图纸的衍生图（`img/`、`overlay/`、工作台内嵌底图）为 **CC BY-SA 4.0**，
 署名与条款见 `ATTRIBUTION.md`。工具源码沿用仓库自身许可。

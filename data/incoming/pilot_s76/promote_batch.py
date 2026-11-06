@@ -6,21 +6,27 @@
 硬性约束（不满足就停，不猜、不代签）：
   - 至少两名 reviewer，且都必须与 annotator 不同（promote 自己会拒绝自复核）
   - reviewer 名不能是占位符（probe/dummy/placeholder/test 之类）
-  - 任一份 gate 不通过就整体失败，不产出半成品真值
+  - 任一份失败就整批不发布：先签到暂存目录、逐份过 gate，全批通过才写正式目录，
+    不会留下「第一份已签字、第二份失败」的半批真值
+  - 正式目录已有同名文件时默认拒绝覆盖，确认要覆盖加 --force
 
 用法：
   python promote_batch.py --reviewer 张三 --reviewer 李四              # 只打印命令（默认）
   python promote_batch.py --reviewer 张三 --reviewer 李四 --commit     # 真正签发
   python promote_batch.py --reviewer 张三 --reviewer 李四 --commit --out-dir ../truth
+  python promote_batch.py ... --commit --force                        # 覆盖已存在的真值
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 TOOL = REPO / "tools" / "annotation_draft.py"
@@ -28,6 +34,13 @@ TOOL = REPO / "tools" / "annotation_draft.py"
 PLACEHOLDER = re.compile(
     r"^(probe|dummy|placeholder|fake|mock|sample|example|test|tmp|temp|todo|xxx|foo|bar)"
     r"([-_ .]?\w*)?$|^[abcx]$", re.I)
+
+
+def _promote_cmd(draft: pathlib.Path, out: pathlib.Path, reviewers: list[str]) -> list[str]:
+    cmd = [sys.executable, str(TOOL), "promote", "--draft", str(draft)]
+    for r in reviewers:
+        cmd += ["--reviewer", r]
+    return cmd + ["--out", str(out)]
 
 
 def main() -> int:
@@ -40,6 +53,8 @@ def main() -> int:
                     help="复核人标识；至少两个，且与标注者不同")
     ap.add_argument("--commit", action="store_true",
                     help="真正写盘。默认只打印命令（dry-run），防止误签出假真值")
+    ap.add_argument("--force", action="store_true",
+                    help="正式目录已有同名文件时覆盖（默认拒绝）")
     args = ap.parse_args()
 
     reviewers = [r.strip() for r in args.reviewer if r.strip()]
@@ -66,41 +81,58 @@ def main() -> int:
         return 2
     print(f"标注者：{sorted(annotators)}｜复核人：{reviewers}｜草案：{len(files)} 份")
 
-    if args.commit:
-        args.out_dir.mkdir(parents=True, exist_ok=True)
-    failed = []
-    for f in files:
-        out = args.out_dir / f.name
-        cmd = [sys.executable, str(TOOL), "promote", "--draft", str(f)]
-        for r in reviewers:
-            cmd += ["--reviewer", r]
-        cmd += ["--out", str(out)]
-        if not args.commit:
-            print("  " + " ".join(cmd))
-            continue
-        p = subprocess.run(cmd, capture_output=True, text=True)
-        if p.returncode != 0:
-            failed.append((f.name, (p.stderr or p.stdout).strip().splitlines()[-1:]))
-            print(f"[失败] {f.name}: {(p.stderr or p.stdout).strip()[:120]}")
-            continue
-        g = subprocess.run([sys.executable, str(TOOL), "gate", "--draft", str(out)],
-                           capture_output=True, text=True)
-        if g.returncode != 0:
-            failed.append((f.name, g.stderr.strip().splitlines()[:2]))
-            print(f"[gate 未过] {f.name}")
-        else:
-            print(f"[签发] {f.name}")
-
     if not args.commit:
+        for f in files:
+            print("  " + " ".join(_promote_cmd(f, args.out_dir / f.name, reviewers)))
         print("\n（未加 --commit，只打印命令，未写任何文件）")
         return 0
-    if failed:
-        print(f"\n{len(failed)} 份失败，整体不通过：")
-        for n, why in failed[:8]:
-            print("  -", n, why)
-        return 1
-    print(f"\n全部 {len(files)} 份已签发生成 → {args.out_dir}")
-    return 0
+
+    existing = [f.name for f in files if (args.out_dir / f.name).exists()]
+    if existing and not args.force:
+        print(f"拒绝：正式目录已有 {len(existing)} 份同名真值"
+              f"（{', '.join(existing[:3])}{'…' if len(existing) > 3 else ''}），"
+              f"确认覆盖请加 --force")
+        return 2
+
+    # 先签到暂存目录再逐份过 gate：任何一份失败都整批不发布，
+    # 正式目录在整个过程中不被写入，避免留下半批「已签字」真值。
+    args.out_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = pathlib.Path(tempfile.mkdtemp(prefix=".promote_stage_",
+                                            dir=str(args.out_dir.parent)))
+    staged: list[pathlib.Path] = []
+    failed: list[tuple[str, list[str]]] = []
+    try:
+        for f in files:
+            tmp = staging / f.name
+            p = subprocess.run(_promote_cmd(f, tmp, reviewers),
+                               capture_output=True, text=True)
+            if p.returncode != 0:
+                failed.append((f.name, (p.stderr or p.stdout).strip().splitlines()[-1:]))
+                print(f"[失败] {f.name}: {(p.stderr or p.stdout).strip()[:120]}")
+                continue
+            g = subprocess.run([sys.executable, str(TOOL), "gate", "--draft", str(tmp)],
+                               capture_output=True, text=True)
+            if g.returncode != 0:
+                failed.append((f.name, g.stderr.strip().splitlines()[:2]))
+                print(f"[gate 未过] {f.name}")
+                continue
+            staged.append(tmp)
+            print(f"[通过] {f.name}")
+
+        if failed:
+            print(f"\n{len(failed)} 份失败，整批不发布；{args.out_dir} 未写入任何文件：")
+            for n, why in failed[:8]:
+                print("  -", n, why)
+            return 1
+
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        for tmp in staged:
+            # 同一磁盘内换名是原子的：要么全批出现，要么一份都没有
+            os.replace(tmp, args.out_dir / tmp.name)
+        print(f"\n全部 {len(staged)} 份已签发生成 → {args.out_dir}")
+        return 0
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,149 @@
+"""签字链路的回归：来源不能被覆盖，批量签发不能留半批真值。
+
+两条都不是理论风险，是评审在隔离草案上复现出来的：
+  - promote 先把 annotation_source 改成 human_verified，再读它写 promoted_from，
+    结果「来自机器预标注」这条来源链被抹成 human_verified；
+  - promote_batch 逐份往正式目录写，第二份 gate 不过时第一份已落盘为已签字真值。
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+PYTHON = sys.executable
+TOOL = REPO / "tools" / "annotation_draft.py"
+BATCH = REPO / "data" / "incoming" / "pilot_s76" / "promote_batch.py"
+REVIEWERS = ("复核人甲", "复核人乙")
+
+
+def _run(*arguments: str):
+    return subprocess.run(
+        [PYTHON, *arguments],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def _draft(sample_id: str, source: str = "human_draft", coarse: bool = False) -> dict:
+    return {
+        "sample_id": sample_id,
+        "image": f"{sample_id}.png",
+        "image_width": 100,
+        "image_height": 100,
+        "box_space": "normalized",
+        "annotation_source": source,
+        "annotator": "标注员甲",
+        "review_status": "unreviewed",
+        "reviewers": [],
+        "label_version": 0,
+        "fields": {},
+        "engineering_items": [
+            {
+                "type": "linear",
+                "raw_text": "174",
+                "value": 174.0,
+                "unit": None,
+                "confidence": "medium",
+                "box": [0.1, 0.1, 0.2, 0.2],
+                "box_precision": "coarse" if coarse else "manual",
+                "box_source": "human",
+                "region": "drawing_area",
+                "note": "",
+                "review_status": "unreviewed",
+            }
+        ],
+        "extra_observations": [],
+    }
+
+
+def _write(path: Path, row: dict) -> Path:
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def _promote(source: str, base: Path) -> dict:
+    draft = _write(base / "draft.jsonl", _draft("s1", source=source))
+    out = base / "truth.jsonl"
+    result = _run(str(TOOL), "promote", "--draft", str(draft),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
+                  "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    return json.loads(out.read_text(encoding="utf-8").strip())
+
+
+def test_promote_records_original_source_not_verified(tmp_path):
+    """promoted_from 记的是草案来源，不是覆盖后的 human_verified。"""
+    promoted = _promote("agent_textlayer_draft", tmp_path)
+    assert promoted["annotation_source"] == "human_verified"
+    assert promoted["promoted_from"] == "agent_textlayer_draft"
+    assert promoted["label_version"] == 1
+
+
+def test_promote_keeps_human_draft_source(tmp_path):
+    promoted = _promote("human_draft", tmp_path)
+    assert promoted["promoted_from"] == "human_draft"
+
+
+def test_batch_promote_writes_nothing_when_one_file_fails(tmp_path):
+    """第二份含粗框 → 整批不发布，正式目录一份都不该有。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_coarse.jsonl", _draft("s2", coarse=True))
+    out = tmp_path / "truth"
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+
+    assert result.returncode == 1, result.stdout
+    assert list(out.glob("*.jsonl")) == []
+    assert "未写入任何文件" in result.stdout
+
+
+def test_batch_promote_publishes_whole_batch_on_success(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_ok.jsonl", _draft("s2"))
+    out = tmp_path / "truth"
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    published = sorted(p.name for p in out.glob("*.jsonl"))
+    assert published == ["01_ok.jsonl", "02_ok.jsonl"]
+    for name in published:
+        row = json.loads((out / name).read_text(encoding="utf-8").strip())
+        assert row["annotation_source"] == "human_verified"
+        assert row["reviewers"] == list(REVIEWERS)
+
+
+def test_batch_promote_refuses_to_overwrite_existing_truth(tmp_path):
+    """已签发的真值不静默覆盖：没有 --force 就退出 2，原文件不动。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    out = tmp_path / "truth"
+    out.mkdir()
+    existing = _write(out / "01_ok.jsonl", {"sample_id": "旧真值"})
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+
+    assert result.returncode == 2, result.stdout
+    assert json.loads(existing.read_text(encoding="utf-8").strip())["sample_id"] == "旧真值"
+
+
+def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(tmp_path / "truth"),
+                  "--reviewer", "probe_B", "--reviewer", "复核人甲", "--commit")
+    assert result.returncode == 2
+    assert "占位符" in result.stdout
