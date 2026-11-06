@@ -88,8 +88,9 @@ def main() -> int:
     if args.files:
         files = [p if p.is_absolute() else args.src / p for p in args.files]
     else:
-        # 018004 有三份导出：'标注end' 是他最后补的 18 条版，优先用它；
-        # '标注草案zhongban' 内容其实是 019002（文件名写错），不参与，避免把 019002 挂到 018004
+        # 018004 有两份导出：'标注end' 是他最后补的 18 条版，优先用它。
+        # （曾有一份误命名成 018004、内容实为 019002 的中版，2026-11-06 已删除，
+        #   避免把 019002 的条目挂到 018004 名下）
         files = []
         for p in sorted(args.src.glob("*_标注草案.jsonl")):
             if any(k in p.name for k in SKIP):

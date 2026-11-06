@@ -103,8 +103,9 @@ python tools/annotation_draft.py gate --draft data/incoming/calibrated/MGAALU-00
 
 - **25 张同产品、同模板、同绘制人**，必须整批一个 `group`，不能拆 train/test；
 - 文字层比栅格 OCR 干净，用它当人工标注基准会**高估**识别成绩；
-- `MGAALU-018004` 有三份导出（`标注草案` 14 条 / `标注end` 18 条 / `标注草案zhongban`
-  内容其实是 019002），本目录保留原始记录供追溯，**采用哪份由复核人定**；
+- `MGAALU-018004` 有两份导出（`标注草案` 14 条 / `标注end` 18 条），**采用 `标注end`**；
+  曾有一份误命名为 018004、内容实为 019002 的中版，已删除，019002 以
+  `MGAALU-019002_标注草案.jsonl` 为准；
 - 生成 2400px 底图时 `pilot_s76/sample_2400.png` 是 001001 的底图，其余在 `screen/batch/img/`。
 
 ## 测试
