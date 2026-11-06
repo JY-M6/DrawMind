@@ -16,6 +16,7 @@ const payload = {
   engineering_items: [], issues: [], completeness: { numerator: 1, denominator: 3, ratio: 1 / 3 },
   field_candidates: [
     { field: 'drawing_number', candidate: 'MGAALU-001001', source: 'title_block / Part Number 行', why_not: '零件号 ≠ 图号', field_status: 'absent' },
+    { field: 'drawing_number', candidate: 'DWG-ALT-002', source: '标题栏 / 备选编号', why_not: '未确认是独立图号', field_status: 'absent' },
     { field: 'title', candidate: 'Thelio Mega', source: 'title_block / Project 行', why_not: '项目名 ≠ 零件名称', field_status: 'absent' },
   ],
 };
@@ -43,14 +44,18 @@ async function openField(page, label) {
     const rows = [...document.querySelectorAll('#field-list .field-row')]; const row = (n) => rows.find((x) => x.querySelector('.field-row-name')?.childNodes[0]?.textContent.trim() === n);
     return { value: [...document.querySelectorAll('#result-table-body tr')].find((x) => x.children[0]?.textContent.trim() === '图号')?.children[1]?.textContent.trim(), drawing: row('图号')?.querySelector('.field-row-status')?.textContent.trim(), material: row('材料')?.querySelector('.field-row-status')?.textContent.trim() };
   });
-  check('候选不自动写入字段', initial.value === '未识别' && initial.drawing.includes('候选1'), JSON.stringify(initial));
+  check('候选不自动写入字段', initial.value === '未识别' && initial.drawing.includes('候选2'), JSON.stringify(initial));
   check('区分原图无此项与 OCR 漏识别', initial.drawing.includes('原图无此项') && initial.material === 'OCR 漏识别', JSON.stringify(initial));
   await openField(page, '图号');
   const before = await page.evaluate(() => ({ input: document.getElementById('review-value').value, hidden: document.getElementById('candidate-panel').hidden, text: document.getElementById('candidate-list').textContent, uses: [...document.querySelectorAll('.candidate-use')].map((b) => b.getAttribute('aria-pressed')), presence: document.getElementById('review-presence').textContent }));
-  check('候选展示来源且默认不采用', !before.hidden && before.input === '' && before.uses.join(',') === 'false' && before.text.includes('Part Number 行') && before.text.includes('零件号 ≠ 图号'), JSON.stringify(before));
+  check('候选展示来源且默认不采用', !before.hidden && before.input === '' && before.uses.join(',') === 'false,false' && before.text.includes('Part Number 行') && before.text.includes('DWG-ALT-002'), JSON.stringify(before));
   await page.locator('.candidate-item').first().locator('.candidate-use').click();
-  const adopted = await page.evaluate(() => ({ input: document.getElementById('review-value').value, dirty: !document.getElementById('review-dirty').hidden, table: [...document.querySelectorAll('#result-table-body tr')].find((x) => x.children[0]?.textContent.trim() === '图号')?.children[1]?.textContent.trim() }));
-  check('采用候选后才带入且保存前不改字段', adopted.input === 'MGAALU-001001' && adopted.dirty && adopted.table === '未识别', JSON.stringify(adopted));
+  await page.locator('.candidate-item').nth(1).locator('.candidate-use').click();
+  const switched = await page.evaluate(() => ({ input: document.getElementById('review-value').value, selected: document.querySelectorAll('.candidate-item.is-selected').length, pressed: [...document.querySelectorAll('.candidate-use')].map((b) => b.getAttribute('aria-pressed')) }));
+  check('切换候选时旧选中状态复位', switched.input === 'DWG-ALT-002' && switched.selected === 1 && switched.pressed.join(',') === 'false,true', JSON.stringify(switched));
+  await page.locator('.candidate-item').first().locator('.candidate-use').click();
+  const adopted = await page.evaluate(() => ({ input: document.getElementById('review-value').value, dirty: !document.getElementById('review-dirty').hidden, confirm: document.getElementById('review-confirm').disabled, save: document.getElementById('review-save').disabled, table: [...document.querySelectorAll('#result-table-body tr')].find((x) => x.children[0]?.textContent.trim() === '图号')?.children[1]?.textContent.trim() }));
+  check('采用候选后才带入且只能保存修订', adopted.input === 'MGAALU-001001' && adopted.dirty && adopted.confirm && !adopted.save && adopted.table === '未识别', JSON.stringify(adopted));
   await page.click('#review-save'); await page.waitForFunction(() => document.getElementById('review-message').textContent.includes('修订已保存'));
   check('修订记录候选来源与选择动作', patchBody?.value === 'MGAALU-001001' && patchBody?.value_origin === 'manual' && patchBody?.reason.includes('采用候选值') && patchBody?.reason.includes('Part Number 行'), JSON.stringify(patchBody));
   check('保存后候选区收起', await page.evaluate(() => document.getElementById('candidate-panel').hidden));

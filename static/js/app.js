@@ -1289,7 +1289,14 @@
     if (reviewBusy || state.review.field !== field || !candidate) return;
     reviewValue.value = candidate.value;
     state.review.candidate = candidate;
-    candidateList.querySelectorAll(".candidate-item").forEach((node) => node.classList.remove("is-selected"));
+    candidateList.querySelectorAll(".candidate-item").forEach((node) => {
+      node.classList.remove("is-selected");
+      const control = node.querySelector(".candidate-use");
+      if (control) {
+        control.textContent = "采用候选";
+        control.setAttribute("aria-pressed", "false");
+      }
+    });
     item.classList.add("is-selected");
     const button = item.querySelector(".candidate-use");
     if (button) {
@@ -1350,7 +1357,7 @@
 
   function updateReviewActions() {
     const empty = !reviewValue || !reviewValue.value.trim();
-    if (reviewConfirm) reviewConfirm.disabled = reviewBusy || empty;
+    if (reviewConfirm) reviewConfirm.disabled = reviewBusy || empty || isReviewDirty();
     if (reviewSave) reviewSave.disabled = reviewBusy || empty;
     if (reviewNa) reviewNa.disabled = reviewBusy;
     if (reviewValue) reviewValue.disabled = reviewBusy;
