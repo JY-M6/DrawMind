@@ -139,6 +139,45 @@ def test_batch_promote_refuses_to_overwrite_existing_truth(tmp_path):
     assert json.loads(existing.read_text(encoding="utf-8").strip())["sample_id"] == "旧真值"
 
 
+def test_batch_promote_rolls_back_when_publish_hits_a_directory(tmp_path):
+    """评审 11-08 复现：目标里预建同名目录，--commit --force 第二份发布抛 WinError 5，
+    第一份已落盘。发布阶段也必须整体回滚，正式目录一份新文件都不留。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_ok.jsonl", _draft("s2"))
+    out = tmp_path / "truth"
+    (out / "02_ok.jsonl").mkdir(parents=True)
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
+                  "--commit", "--force")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not (out / "01_ok.jsonl").exists(), "发布中途失败不能留下已签字真值"
+    assert (out / "02_ok.jsonl").is_dir(), "原有目录不能被改动"
+    assert "已回滚" in result.stderr
+
+
+def test_batch_promote_restores_overwritten_truth_on_publish_failure(tmp_path):
+    """回滚必须把 --force 覆盖掉的旧真值也还原，不只删掉本轮新文件。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_ok.jsonl", _draft("s2"))
+    out = tmp_path / "truth"
+    out.mkdir()
+    old = _write(out / "01_ok.jsonl", {"sample_id": "发布前的旧真值"})
+    (out / "02_ok.jsonl").mkdir()
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
+                  "--commit", "--force")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(old.read_text(encoding="utf-8").strip())["sample_id"] == "发布前的旧真值"
+
+
 def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

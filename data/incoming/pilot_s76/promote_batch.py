@@ -126,9 +126,29 @@ def main() -> int:
             return 1
 
         args.out_dir.mkdir(parents=True, exist_ok=True)
-        for tmp in staged:
-            # 同一磁盘内换名是原子的：要么全批出现，要么一份都没有
-            os.replace(tmp, args.out_dir / tmp.name)
+        published: list[pathlib.Path] = []
+        backups: dict[pathlib.Path, pathlib.Path] = {}
+        try:
+            for tmp in staged:
+                target = args.out_dir / tmp.name
+                # 同名目录会让 os.replace 抛 WinError 5；此时前几份已经发布，
+                # 所以发布阶段也必须能整体回滚，不能只靠「全批 gate 通过」。
+                if target.is_dir():
+                    raise OSError(f"{target} 是目录，不能当真值文件覆盖")
+                if target.exists():
+                    backup = staging / (tmp.name + ".bak")
+                    os.replace(target, backup)
+                    backups[target] = backup
+                os.replace(tmp, target)
+                published.append(target)
+        except OSError as error:
+            # 回滚到发布前的状态：删掉本轮新写入的，恢复被覆盖的旧真值
+            for target in published:
+                target.unlink(missing_ok=True)
+            for target, backup in backups.items():
+                os.replace(backup, target)
+            print(f"\n发布阶段失败，已回滚，正式目录保持原样：{error}", file=sys.stderr)
+            return 1
         print(f"\n全部 {len(staged)} 份已签发生成 → {args.out_dir}")
         return 0
     finally:
