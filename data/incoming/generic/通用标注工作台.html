@@ -353,7 +353,7 @@ padding:8px 10px;font:11.5px/1.6 Consolas,monospace;max-height:230px;overflow:au
 <script>
 "use strict";
 const META = {"sample_id": "", "kind": "real", "source": "", "license": "", "license_url": "", "group": "", "pdf_sha256": "", "image": "", "image_width": 0, "image_height": 0, "file_sha256": "", "box_space": "normalized"};
-const PRELOAD = null;          // 预载入的 AI 文字层草案（null = 从空白开始标）
+const PRELOAD = null;          // 预载入的草案（机器预标注或人工导出，null = 从空白开始标）
 const IMAGE_LIBRARY = {};  // 25 图通用工作台内置图库；普通工作台为 {}
 const GENERIC = true;              // 通用模式：不绑定数据集，任意图纸 + 多图队列
 const EXPORT_DEFAULT = "标注草案.jsonl";
@@ -1473,7 +1473,7 @@ function applyDraft(obj, preloadMode, sourceName){
     box:it.box||[0,0,0.01,0.01] }));
   state.selected=null;
   flash(preloadMode
-    ? `已预载 AI 文字层草案 ${state.items.length} 条：请填标注者、逐条回看原图并勾选框校准`
+    ? `已预载草案 ${state.items.length} 条（${obj.annotation_source||"来源未标"}）：请填标注者、逐条回看原图并勾选框校准`
     : `已导入草案 ${state.items.length} 条，请逐条回看原图核对`
       + (!hadOwnName && machineName ? "；草案原署名是机器标识，已清空，请填人工标注者" : ""), "ok");
 }

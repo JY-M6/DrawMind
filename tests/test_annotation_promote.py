@@ -178,6 +178,41 @@ def test_batch_promote_restores_overwritten_truth_on_publish_failure(tmp_path):
     assert json.loads(old.read_text(encoding="utf-8").strip())["sample_id"] == "发布前的旧真值"
 
 
+def test_scope_file_signs_only_listed_parts(tmp_path):
+    """没复核过的图不能被顺手签成真值：--scope-file 之外的文件一律不发布。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    for name, sid in (("01_in_scope.jsonl", "s1"), ("02_other.jsonl", "s2"),
+                      ("03_in_scope.jsonl", "s3")):
+        _write(src / name, _draft(sid))
+    scope = tmp_path / "scope.json"
+    scope.write_text(json.dumps(["01_in_scope", "03_in_scope"], ensure_ascii=False),
+                     encoding="utf-8")
+    out = tmp_path / "truth"
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--scope-file", str(scope),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sorted(p.name for p in out.glob("*.jsonl")) == ["01_in_scope.jsonl", "03_in_scope.jsonl"]
+    assert "签发范围：2 份" in result.stdout
+
+
+def test_scope_file_rejects_unknown_part(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    scope = tmp_path / "scope.json"
+    scope.write_text(json.dumps(["01_ok", "不存在的零件号"], ensure_ascii=False),
+                     encoding="utf-8")
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(tmp_path / "truth"),
+                  "--scope-file", str(scope),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+    assert result.returncode == 2
+    assert "找不到" in result.stdout
+
+
 def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

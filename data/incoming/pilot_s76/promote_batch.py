@@ -15,6 +15,8 @@
   python promote_batch.py --reviewer 张三 --reviewer 李四 --commit     # 真正签发
   python promote_batch.py --reviewer 张三 --reviewer 李四 --commit --out-dir ../truth
   python promote_batch.py ... --commit --force                        # 覆盖已存在的真值
+  python promote_batch.py ... --commit --scope-file ../review_scope_batch1.json
+      # 只签发名单里的零件号，避免把没复核过的图一起签成真值
 """
 from __future__ import annotations
 
@@ -55,6 +57,8 @@ def main() -> int:
                     help="真正写盘。默认只打印命令（dry-run），防止误签出假真值")
     ap.add_argument("--force", action="store_true",
                     help="正式目录已有同名文件时覆盖（默认拒绝）")
+    ap.add_argument("--scope-file", type=pathlib.Path,
+                    help="只签发名单内的零件号/文件名（JSON 字符串数组），防止签出未复核的图")
     args = ap.parse_args()
 
     reviewers = [r.strip() for r in args.reviewer if r.strip()]
@@ -67,6 +71,22 @@ def main() -> int:
         return 2
 
     files = sorted(args.src.glob("*.jsonl"))
+    if args.scope_file:
+        wanted = json.loads(args.scope_file.read_text(encoding="utf-8"))
+        if not isinstance(wanted, list) or not all(isinstance(x, str) for x in wanted):
+            print("拒绝：--scope-file 必须是 JSON 字符串数组")
+            return 2
+
+        def keys_of(f: pathlib.Path) -> set[str]:
+            return {f.name, f.stem, f.name.split("_")[0]}
+
+        kept = [f for f in files if keys_of(f) & set(wanted)]
+        missing = [x for x in wanted if not any(x in keys_of(f) for f in kept)]
+        if missing:
+            print(f"拒绝：名单里的 {missing} 在 {args.src} 找不到，不肯猜")
+            return 2
+        files = kept
+        print(f"签发范围：{len(files)} 份（名单 {args.scope_file.name}）")
     if not files:
         print(f"没有找到草案：{args.src}")
         return 2

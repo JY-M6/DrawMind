@@ -35,9 +35,11 @@ e2e 跑出来的 `*_工具自测.jsonl` 属测试产物，不入库。
 python data/incoming/screen/make_batch.py
 
 # 2. 25 个单图工作台 + 25 图通用工作台（需 Pillow）
+#    --preload-dir 让工作台预载 pilot_s76 的人工导出，而不是条目更少的机器草案
 python data/incoming/pilot_s76/build_workbench.py \
   --manifest data/incoming/screen/batch/manifest.json \
-  --out-dir data/incoming/screen/batch
+  --out-dir data/incoming/screen/batch \
+  --preload-dir data/incoming/pilot_s76
 
 # 3. 可发给队友的通用工作台（任意图纸，不绑定本数据集）
 python data/incoming/pilot_s76/build_workbench.py --generic
@@ -45,6 +47,11 @@ python data/incoming/pilot_s76/build_workbench.py --generic
 
 Windows 下用项目环境：`.venv/Scripts/python.exe <上面的脚本>`。第 1 步只覆盖机器产物，
 `calibrated/` 与 `pilot_s76/` 下的人工草案不会被改动。
+
+重建所需的脚本都在库内：`screen/make_batch.py`（渲染 + 草案 + 叠加图 + 总览）、
+`screen/verify_batch.py`（PDF / 底图 sha256 校验）、`screen/fetch_missing.py`（补取被限流的原件）、
+`screen/candidate_pool.json` 与 `pilot_s76/build_workbench.py`。取图需要代理时设 `DM_PROXY`，
+脚本不写死任何本机代理或凭证；叠加图字体有跨平台兜底。
 
 ## 目录结构
 
@@ -69,6 +76,39 @@ data/incoming/
 ├── ATTRIBUTION.md                 署名与许可
 └── README.md                      本文件
 ```
+
+## 复核口径：第一批 10 张 = 125 条（2026-11-08 定案）
+
+C 侧机器预审发现工作台预载只有 109 条、Issue #43 写 125 条。查证结论：**按 125 条复核**，
+工作台预载已改为 `pilot_s76/` 的人工导出（`human_draft`），不是 `screen/batch/drafts/` 的机器草案。
+
+差的 16 条**不是生成链丢条目**，都在机器草案的 `extra_observations` 里：
+
+| 零件号 | 机器草案 / 旧预载 | 人工导出 | 差的条目在哪 |
+| --- | ---: | ---: | --- |
+| MGAALU-018004 | 14 | 18 | `1` `2` `3` `4` 独立小整数观察，人工提升为带框条目（采用 `_标注end`） |
+| MGAALU-019002 | 10 | 12 | `2` `1` 独立小整数观察 |
+| MGAALU-023001 | 16 | 21 | `2` `1` `4` `3` `5` 独立小整数观察 |
+| MGAALU-026001 | 18 | 23 | `2X 6.5` / `3.6 THRU` / `2X 7.0` / `2X 22.6` / `5X 37.7` 合并 token，人工拆出尺寸 |
+| 其余 6 张 | 51 | 51 | 一致 |
+
+机器草案按「小整数不硬猜成尺寸」的口径放在观察里，人工复核后把它们定为工程条目，是**人工决定**，
+不是解析缺陷。工作台顶部蓝色条会写明本图预载文件名、`annotation_source` 与条目数，便于核对。
+
+`screen/batch/manifest.json` 与总览页里的是**机器草案**条目数，仅作追溯，不作为复核口径。
+
+## 签发范围：只签已复核的 10 张
+
+`calibrated/` 有 25 份，但第一批只复核了 10 张。直接 `--commit` 会把另外 15 张没看过的图
+一起签发成真值，所以必须带范围名单：
+
+```bash
+python data/incoming/pilot_s76/promote_batch.py \
+  --scope-file data/incoming/review_scope_batch1.json \
+  --reviewer 复核人甲 --reviewer 复核人乙 --commit
+```
+
+名单里写不存在的零件号会直接拒绝，不会猜、不会跳过。名单外的文件不产生任何输出。
 
 ## 快速开始
 

@@ -25,7 +25,12 @@ const fileUrl = n => pathToFileURL(path.join(BATCH, n)).href;
   const preloadCount = Number(await page.locator('#item-count').textContent());
   const defaultName = await page.inputValue('#export-name');
   const annotator = await page.inputValue('#annotator');
-  console.log('[1] 预载条目:', preloadCount, '默认文件名:', defaultName, '标注者:', JSON.stringify(annotator));
+  // 2026-11-08 起工作台预载改为人工导出（human_draft），也可能是机器草案；
+  // 断言只要求「导出留痕与工作台实际预载来源一致」，不写死某一种来源。
+  const preloadSource = await page.evaluate(() =>
+    (typeof PRELOAD !== 'undefined' && PRELOAD) ? PRELOAD.annotation_source : null);
+  console.log('[1] 预载条目:', preloadCount, '默认文件名:', defaultName,
+    '标注者:', JSON.stringify(annotator), '预载来源:', preloadSource);
 
   // 未署名导出应被拦下（机器不能替人签字）
   await page.click('#export-draft');
@@ -47,7 +52,7 @@ const fileUrl = n => pathToFileURL(path.join(BATCH, n)).href;
   console.log('    导出内容:', { lines: text.trim().split('\n').length, sample_id: row.sample_id,
     image: row.image, items: row.engineering_items.length,
     coarse: row.engineering_items.filter(i => i.box_precision === 'coarse').length,
-    prelabelNote: row.notes.some(n => n.includes('AI 预标注草案')),
+    prelabelNote: row.notes.some(n => n.includes('不是从零抄录')),
     prelabelSource: row.prelabel_source && row.prelabel_source.annotation_source });
 
   // 「默认名」按钮
@@ -81,8 +86,9 @@ const fileUrl = n => pathToFileURL(path.join(BATCH, n)).href;
     && text.trim().split('\n').length === 1 && row.sample_id === 's76-MGAALU-002001'
     && row.image === 'MGAALU-002001.png' && row.engineering_items.length === 7
     && row.engineering_items.every(i => i.box_precision === 'coarse')
-    && row.notes.some(n => n.includes('AI 预标注草案') && n.includes('不是从零抄录'))
-    && row.prelabel_source && row.prelabel_source.annotation_source === 'agent_textlayer_draft'
+    && row.notes.some(n => n.includes('不是从零抄录') && n.includes('annotation_source='))
+    && ['agent_textlayer_draft', 'agent_vision_draft', 'human_draft'].includes(preloadSource)
+    && row.prelabel_source && row.prelabel_source.annotation_source === preloadSource
     && resetName === 'MGAALU-002001_标注草案.jsonl'
     && count2 === 6 && name2 === 'MGAALU-003001_标注草案.jsonl' && annotator2 === ''
     && backAnnotator === 'batch-reviewer-A' && backCount === 7

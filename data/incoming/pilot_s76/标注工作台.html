@@ -355,7 +355,7 @@ padding:8px 10px;font:11.5px/1.6 Consolas,monospace;max-height:230px;overflow:au
 <script>
 "use strict";
 const META = {"sample_id": "s76-MGAALU-001001", "kind": "real", "source": "System76 / Thelio Mega R1 production drawings (2020)", "license": "CC BY-SA 4.0", "license_url": "https://creativecommons.org/licenses/by-sa/4.0/", "commons_page": "https://commons.wikimedia.org/wiki/File:Thelio_Mega_R1_drawing_MGAALU-001001_R1.pdf", "pdf_sha256": "9ad7b856623bffcf5df49337e176166fe6dd2a93cd8272f0a31b7699bc25a591", "group": "s76-thelio-mega-r1", "image": "sample_2400.png", "image_width": 2400, "image_height": 1697, "file_sha256": "1bb4976085d539b9265711d9dd5be62f50ec72d343e3a831a67f01bab37d5cee", "box_space": "normalized"};
-const PRELOAD = null;          // 预载入的 AI 文字层草案（null = 从空白开始标）
+const PRELOAD = null;          // 预载入的草案（机器预标注或人工导出，null = 从空白开始标）
 const IMAGE_LIBRARY = {};  // 25 图通用工作台内置图库；普通工作台为 {}
 const GENERIC = false;              // 通用模式：不绑定数据集，任意图纸 + 多图队列
 const EXPORT_DEFAULT = "MGAALU-001001_标注草案.jsonl";
@@ -1475,7 +1475,7 @@ function applyDraft(obj, preloadMode, sourceName){
     box:it.box||[0,0,0.01,0.01] }));
   state.selected=null;
   flash(preloadMode
-    ? `已预载 AI 文字层草案 ${state.items.length} 条：请填标注者、逐条回看原图并勾选框校准`
+    ? `已预载草案 ${state.items.length} 条（${obj.annotation_source||"来源未标"}）：请填标注者、逐条回看原图并勾选框校准`
     : `已导入草案 ${state.items.length} 条，请逐条回看原图核对`
       + (!hadOwnName && machineName ? "；草案原署名是机器标识，已清空，请填人工标注者" : ""), "ok");
 }

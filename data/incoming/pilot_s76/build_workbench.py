@@ -360,7 +360,7 @@ padding:8px 10px;font:11.5px/1.6 Consolas,monospace;max-height:230px;overflow:au
 <script>
 "use strict";
 const META = __META__;
-const PRELOAD = __PRELOAD__;          // 预载入的 AI 文字层草案（null = 从空白开始标）
+const PRELOAD = __PRELOAD__;          // 预载入的草案（机器预标注或人工导出，null = 从空白开始标）
 const IMAGE_LIBRARY = __IMAGE_LIBRARY__;  // 25 图通用工作台内置图库；普通工作台为 {}
 const GENERIC = __GENERIC__;              // 通用模式：不绑定数据集，任意图纸 + 多图队列
 const EXPORT_DEFAULT = __EXPORT_NAME__;
@@ -1480,7 +1480,7 @@ function applyDraft(obj, preloadMode, sourceName){
     box:it.box||[0,0,0.01,0.01] }));
   state.selected=null;
   flash(preloadMode
-    ? `已预载 AI 文字层草案 ${state.items.length} 条：请填标注者、逐条回看原图并勾选框校准`
+    ? `已预载草案 ${state.items.length} 条（${obj.annotation_source||"来源未标"}）：请填标注者、逐条回看原图并勾选框校准`
     : `已导入草案 ${state.items.length} 条，请逐条回看原图核对`
       + (!hadOwnName && machineName ? "；草案原署名是机器标识，已清空，请填人工标注者" : ""), "ok");
 }
@@ -1621,16 +1621,39 @@ LIBRARY_HINT = """<p style="margin:5px 0"><b>这是 25 图通用工作台</b>：
   <b>注意</b>：25 张同产品同模板同绘制人必须整批归一个 group，不能拆 train/test。</p>"""
 
 
-def batch_hint(part: str, draft: dict) -> str:
+def pick_preload(part: str, out_dir: Path, preload_dir: Path | None) -> tuple[dict, str]:
+    """优先用人工导出的草案预载（标注end 优先于 标注草案），没有才回退机器草案。
+
+    2026-11-08 复核口径定案：复核人看到的工作台必须是人工核对过的那一版，
+    不能是 screen/batch/drafts 里条目数更少的机器文字层草案。
+    """
+    candidates: list[Path] = []
+    if preload_dir is not None:
+        candidates += [preload_dir / f"{part}_标注end.jsonl",
+                       preload_dir / f"{part}_标注草案.jsonl"]
+    candidates.append(out_dir / "drafts" / f"{part}.jsonl")
+    for path in candidates:
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8").splitlines()[0]), path.name
+    raise FileNotFoundError(f"{part}: 找不到任何可用草案，查过 {[str(p) for p in candidates]}")
+
+
+def batch_hint(part: str, draft: dict, preload_name: str = "") -> str:
     n = len(draft["engineering_items"])
-    obs = len(draft["extra_observations"])
+    obs = len(draft.get("extra_observations", []))
     dims = " / ".join(f"<code>{html_lib.escape(i['raw_text'])}</code>"
                       for i in draft["engineering_items"] if i["type"] != "tolerance")[:600]
-    return (f"<p style=\"margin:5px 0\">本图已预载 <b>{n} 条</b> AI 文字层草案条目"
+    src = draft.get("annotation_source", "unknown")
+    provenance = (f"<p style=\"margin:5px 0;background:#eff4ff;padding:7px 10px;border-radius:6px\">"
+                  f"<b>预载来源：<code>{html_lib.escape(preload_name)}</code></b> · "
+                  f"<code>annotation_source={html_lib.escape(str(src))}</code> · 共 <b>{n} 条</b>。"
+                  f"若与总览页的机器草案条目数不同，<b>以本工作台预载为准</b>（人工复核口径）。</p>")
+    return (provenance
+            + f"<p style=\"margin:5px 0\">本图已预载 <b>{n} 条</b>草案条目"
             f"（另有 {obs} 条其它文字观察，<b>不导入工作台</b>，见总览页），其中 4 行通用公差表各自独立。"
             f"尺寸原文：{dims or '—'}。<br>"
-            f"<b>注意</b>：草案来自 PDF 嵌入文字层，<b>不是视觉核验</b>；25 张里目前只有 MGAALU-001001"
-            f" 经过人工目视复核。请逐条回看原图确认原文与框；图上没有图号 / 名称 / 材料，一律留空，"
+            f"<b>注意</b>：机器草案来自 PDF 嵌入文字层，<b>不是视觉核验</b>；请逐条回看原图确认原文与框；"
+            f"图上没有图号 / 名称 / 材料，一律留空，"
             f"Part Number 不是图号、Project 名不是 title。</p>")
 
 
@@ -1694,6 +1717,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--manifest", type=Path, help="批量 manifest.json；不给则只生成试点单图工作台")
     ap.add_argument("--out-dir", type=Path, help="批量输出目录（含 img/ drafts/）")
+    ap.add_argument("--preload-dir", type=Path,
+                    help="优先用该目录下 <零件号>_标注end.jsonl / <零件号>_标注草案.jsonl 作为预载（人工导出）")
     ap.add_argument("--generic", action="store_true", help="生成不绑定数据集的通用工作台（任意图纸/多人协作）")
     args = ap.parse_args()
 
@@ -1723,11 +1748,12 @@ def main() -> int:
 
     assert args.out_dir, "批量模式需要 --out-dir"
     data = json.loads(args.manifest.read_text(encoding="utf-8"))
+    preload_counts: dict[str, int] = {}
     for m in data["items"]:
         part = m["part_number"]
         img = args.out_dir / "img" / f"{part}.png"
-        draft = json.loads((args.out_dir / "drafts" / f"{part}.jsonl")
-                           .read_text(encoding="utf-8").splitlines()[0])
+        draft, preload_name = pick_preload(part, args.out_dir, args.preload_dir)
+        preload_counts[part] = len(draft["engineering_items"])
         meta = {
             "sample_id": f"s76-{part}", "kind": "real", "source": SOURCE,
             "license": "CC BY-SA 4.0", "license_url": LICENSE_URL,
@@ -1737,7 +1763,8 @@ def main() -> int:
         }
         render_html(img, args.out_dir / f"工作台_{part}.html", meta, draft,
                     f"{part}_标注草案.jsonl",
-                    f"人工标注工作台 · System76 / {part}", batch_hint(part, draft),
+                    f"人工标注工作台 · System76 / {part}",
+                    batch_hint(part, draft, preload_name),
                     guide_open=False, legacy_migrate=False, s76_only=S76_ONLY_BLOCK)
 
     # 通用工作台：内嵌 25 张底图，导入任意草案自动切图（解决「换 jsonl 不换图纸」）
@@ -1754,8 +1781,7 @@ def main() -> int:
             "w": w, "h": h, "part": part.upper(), "sample_id": f"s76-{part}",
         }
     first = data["items"][0]["part_number"]
-    first_draft = json.loads((args.out_dir / "drafts" / f"{first}.jsonl")
-                             .read_text(encoding="utf-8").splitlines()[0])
+    first_draft, first_preload_name = pick_preload(first, args.out_dir, args.preload_dir)
     first_meta = {
         "sample_id": f"s76-{first}", "kind": "real", "source": SOURCE,
         "license": "CC BY-SA 4.0", "license_url": LICENSE_URL,
@@ -1767,9 +1793,16 @@ def main() -> int:
                 args.out_dir / "通用工作台_25图.html", first_meta, first_draft,
                 f"{first}_标注草案.jsonl",
                 "通用标注工作台 · System76 25 张图纸（导入草案自动切图）",
-                LIBRARY_HINT, guide_open=False, legacy_migrate=False, library=lib,
+                LIBRARY_HINT
+                + f"<p style=\"margin:5px 0;background:#eff4ff;padding:7px 10px;border-radius:6px\">"
+                  f"首张预载来源：<code>{html_lib.escape(first_preload_name)}</code>"
+                  f"（{len(first_draft['engineering_items'])} 条）；导入任意一份草案时会自动切到对应图纸。</p>",
+                guide_open=False, legacy_migrate=False, library=lib,
                 storage_scope="::lib25")
     print(f"\n批量完成 {len(data['items'])} 个工作台 + 1 个 25 图通用工作台 → {args.out_dir}")
+    if args.preload_dir:
+        print(f"预载来源：{args.preload_dir}（优先人工导出）；"
+              f"各图条目数：{preload_counts}")
     return 0
 
 
