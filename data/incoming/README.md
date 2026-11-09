@@ -109,6 +109,12 @@ python data/incoming/pilot_s76/promote_batch.py \
 ```
 
 名单里写不存在的零件号会直接拒绝，不会猜、不会跳过。名单外的文件不产生任何输出。
+**一个名单项只能匹配一份草案**：像 `PART` 同时匹配 `PART_A.jsonl` / `PART_B.jsonl` 时
+会拒绝并列出候选，改写成完整文件名即可。
+
+发布阶段若中途失败且自动回滚没做完（例如 Windows 恢复旧真值被拒绝），旧真值备份会
+保留到 `data/incoming/.promote_recovery_<时间>/`，同目录的 `恢复说明.json` 写明每份备份
+该恢复到哪个路径；该目录按 `data/.gitignore` 忽略，不会误提交，也**不会随暂存目录一起删掉**。
 
 ## 快速开始
 

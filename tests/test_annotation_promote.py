@@ -213,6 +213,88 @@ def test_scope_file_rejects_unknown_part(tmp_path):
     assert "找不到" in result.stdout
 
 
+def test_scope_file_rejects_ambiguous_part(tmp_path):
+    """名单只写 PART 时，PART_A / PART_B 不能一起被签出去（评审 11-08 第三轮）。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "PART_A.jsonl", _draft("s1"))
+    _write(src / "PART_B.jsonl", _draft("s2"))
+    scope = tmp_path / "scope.json"
+    scope.write_text(json.dumps(["PART"], ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "truth"
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--scope-file", str(scope),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+
+    assert result.returncode == 2, result.stdout
+    assert "匹配到多份" in result.stdout
+    assert not out.exists() or list(out.glob("*.jsonl")) == []
+
+
+def test_scope_file_accepts_explicit_filename_when_names_collide(tmp_path):
+    """歧义时写明完整文件名仍然可用，拒绝不是把路堵死。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "PART_A.jsonl", _draft("s1"))
+    _write(src / "PART_B.jsonl", _draft("s2"))
+    scope = tmp_path / "scope.json"
+    scope.write_text(json.dumps(["PART_A.jsonl"], ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "truth"
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--scope-file", str(scope),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1], "--commit")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [p.name for p in out.glob("*.jsonl")] == ["PART_A.jsonl"]
+
+
+def test_rollback_preserves_backup_when_restore_fails(tmp_path):
+    """恢复旧真值被 Windows 拒绝时，不能让 finally 把唯一备份一起删掉。
+
+    评审 11-08 第三轮复现：回滚抛异常后暂存目录被删，旧真值和备份都消失。
+    修复后应生成 .promote_recovery_* 并写明恢复路径。
+    """
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_ok.jsonl", _draft("s2"))
+    out = tmp_path / "truth"
+    out.mkdir()
+    _write(out / "01_ok.jsonl", {"sample_id": "发布前的旧真值"})
+    (out / "02_ok.jsonl").mkdir()  # 触发发布阶段中途失败
+
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import os, sys\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch\n"
+        "real = os.replace\n"
+        "def fake(a, b):\n"
+        "    if str(a).endswith('.bak'):\n"
+        "        raise PermissionError('模拟 Windows 恢复旧真值时拒绝访问')\n"
+        "    return real(a, b)\n"
+        "promote_batch.os.replace = fake\n"
+        f"sys.argv = ['promote_batch.py', '--src', {str(src)!r}, '--out-dir', {str(out)!r},\n"
+        f"            '--reviewer', {REVIEWERS[0]!r}, '--reviewer', {REVIEWERS[1]!r},\n"
+        "            '--commit', '--force']\n"
+        "raise SystemExit(promote_batch.main())\n",
+        encoding="utf-8")
+
+    result = _run(str(runner))
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "备份已保留" in result.stderr
+    recovery = list(out.parent.glob(".promote_recovery_*"))
+    assert len(recovery) == 1, f"应有且只有一个恢复目录：{recovery}"
+    backups = list(recovery[0].glob("*.bak"))
+    assert backups, "旧真值备份必须还在"
+    manifest = json.loads((recovery[0] / "恢复说明.json").read_text(encoding="utf-8"))
+    assert manifest["回滚未完成项"]
+    assert any(str(out / "01_ok.jsonl") == d["恢复到"] for d in manifest["备份"])
+
+
 def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

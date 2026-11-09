@@ -9,6 +9,8 @@
   - 任一份失败就整批不发布：先签到暂存目录、逐份过 gate，全批通过才写正式目录，
     不会留下「第一份已签字、第二份失败」的半批真值
   - 正式目录已有同名文件时默认拒绝覆盖，确认要覆盖加 --force
+  - 发布/回滚阶段任何失败都不销毁旧真值：恢复不了就把备份转移到
+    data/incoming/.promote_recovery_<时间>/ 并写明恢复路径
 
 用法：
   python promote_batch.py --reviewer 张三 --reviewer 李四              # 只打印命令（默认）
@@ -29,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 TOOL = REPO / "tools" / "annotation_draft.py"
@@ -80,12 +83,18 @@ def main() -> int:
         def keys_of(f: pathlib.Path) -> set[str]:
             return {f.name, f.stem, f.name.split("_")[0]}
 
-        kept = [f for f in files if keys_of(f) & set(wanted)]
-        missing = [x for x in wanted if not any(x in keys_of(f) for f in kept)]
+        matched = {x: [f for f in files if x in keys_of(f)] for x in wanted}
+        ambiguous = {x: [f.name for f in ms] for x, ms in matched.items() if len(ms) > 1}
+        if ambiguous:
+            print("拒绝：名单项匹配到多份草案，请写明确完整文件名，不肯替你选：")
+            for x, names in ambiguous.items():
+                print(f"  {x} -> {', '.join(names)}")
+            return 2
+        missing = [x for x, ms in matched.items() if not ms]
         if missing:
             print(f"拒绝：名单里的 {missing} 在 {args.src} 找不到，不肯猜")
             return 2
-        files = kept
+        files = sorted({f for ms in matched.values() for f in ms}, key=lambda p: p.name)
         print(f"签发范围：{len(files)} 份（名单 {args.scope_file.name}）")
     if not files:
         print(f"没有找到草案：{args.src}")
@@ -121,6 +130,7 @@ def main() -> int:
                                             dir=str(args.out_dir.parent)))
     staged: list[pathlib.Path] = []
     failed: list[tuple[str, list[str]]] = []
+    keep_staging = False          # 备份转移失败时，暂存目录必须留着，不能删
     try:
         for f in files:
             tmp = staging / f.name
@@ -162,17 +172,56 @@ def main() -> int:
                 os.replace(tmp, target)
                 published.append(target)
         except OSError as error:
-            # 回滚到发布前的状态：删掉本轮新写入的，恢复被覆盖的旧真值
+            # 回滚到发布前的状态：删掉本轮新写入的，恢复被覆盖的旧真值。
+            # 每一步都单独兜底：Windows 上恢复被拒绝时，绝不能让 finally 把
+            # 唯一一份旧真值备份一起删掉（评审 11-08 第三轮复现）。
+            problems: list[str] = []
             for target in published:
-                target.unlink(missing_ok=True)
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError as e:
+                    problems.append(f"本轮新文件 {target.name} 未能删除：{e}")
             for target, backup in backups.items():
-                os.replace(backup, target)
-            print(f"\n发布阶段失败，已回滚，正式目录保持原样：{error}", file=sys.stderr)
+                try:
+                    os.replace(backup, target)
+                except OSError as e:
+                    problems.append(f"旧真值 {target.name} 恢复失败：{e}")
+
+            if problems:
+                recovery = (args.out_dir.parent
+                            / f".promote_recovery_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}")
+                try:
+                    recovery.mkdir(parents=True, exist_ok=True)
+                    detail = []
+                    for target, backup in backups.items():
+                        if backup.exists():
+                            dest = recovery / backup.name
+                            shutil.copy2(backup, dest)
+                            detail.append({"恢复到": str(target), "备份文件": str(dest)})
+                    (recovery / "恢复说明.json").write_text(
+                        json.dumps({
+                            "说明": "发布失败且自动回滚未完成；这些是旧真值备份，请人工核对后放回目标路径",
+                            "失败原因": str(error),
+                            "回滚未完成项": problems,
+                            "备份": detail,
+                        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    print(f"\n[严重] 回滚未完成，旧真值备份已保留：{recovery}", file=sys.stderr)
+                    print(f"       恢复路径见 {recovery / '恢复说明.json'}", file=sys.stderr)
+                except OSError as e:
+                    keep_staging = True
+                    print(f"\n[严重] 备份转移也失败（{e}），暂存目录保留不删：{staging}",
+                          file=sys.stderr)
+                for line in problems:
+                    print("  - " + line, file=sys.stderr)
+                print(f"\n发布阶段失败：{error}", file=sys.stderr)
+            else:
+                print(f"\n发布阶段失败，已回滚，正式目录保持原样：{error}", file=sys.stderr)
             return 1
         print(f"\n全部 {len(staged)} 份已签发生成 → {args.out_dir}")
         return 0
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        if not keep_staging:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 if __name__ == "__main__":
