@@ -66,7 +66,7 @@ function check(name, ok, extra) {
   const row = page.locator('#library-body tr').filter({ has: page.locator('.library-open') }).first();
   const taskId = await row.locator('.library-open').getAttribute('data-task-id');
   const version = await row.locator('.library-open').getAttribute('data-version');
-  await row.locator('.library-open').click();
+  await row.locator('.library-open').press('Enter');
   await page.waitForSelector('#library-dialog', { state: 'hidden' });
   await page.waitForSelector('#result-content:not(.hidden)');
   const archived = await page.evaluate(() => ({
@@ -77,6 +77,7 @@ function check(name, ok, extra) {
     image: document.getElementById('evidence-image').getAttribute('src'),
     exportDisabled: document.getElementById('export-button').disabled,
     tab: document.querySelector('.tab.active').textContent.trim(),
+    focus: document.activeElement?.id || '',
   }));
   check('历史任务按条目版本载入', archived.taskId === taskId && archived.version === 'v' + version,
     JSON.stringify({ task: archived.taskId, version: archived.version }));
@@ -84,6 +85,7 @@ function check(name, ok, extra) {
     archived.evidence.includes('原图未载入') && !archived.image, JSON.stringify(archived));
   check('历史快照仍可指定版本导出', archived.exportDisabled === false, String(archived.exportDisabled));
   check('载入历史任务后页签复位到结构化数据', archived.tab.includes('结构化数据'), archived.tab);
+  check('键盘载入历史任务后焦点移入结果页', archived.focus === 'tab-structured', archived.focus);
 
   await page.click('#library-button');
   await page.waitForSelector('#library-dialog:not([hidden])');
