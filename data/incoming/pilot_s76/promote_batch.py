@@ -9,6 +9,8 @@
   - 任一份失败就整批不发布：先签到暂存目录、逐份过 gate，全批通过才写正式目录，
     不会留下「第一份已签字、第二份失败」的半批真值
   - 正式目录已有同名文件时默认拒绝覆盖，确认要覆盖加 --force
+  - 不加 --force 用原子的「不覆盖写入」发布：即使别的批次在 gate 之后、
+    发布之前抢先写入同名真值，也只会失败并回滚，不会覆盖别人的成果
   - 发布/回滚阶段任何失败都不销毁旧真值：恢复不了就把备份转移到
     data/incoming/.promote_recovery_<时间>/ 并写明恢复路径
 
@@ -156,20 +158,38 @@ def main() -> int:
             return 1
 
         args.out_dir.mkdir(parents=True, exist_ok=True)
+        # 发布前再查一次：gate 跑的是子进程，耗时窗口里可能有别的批次写入。
+        # 真正的安全保证在下面的原子不覆盖写入，这里只是给个清楚的拒绝理由。
+        if not args.force:
+            late = [f.name for f in files if (args.out_dir / f.name).exists()]
+            if late:
+                print(f"拒绝：发布前发现正式目录已有同名真值 {late}，"
+                      f"可能有另一批次并发写入；不加 --force 不覆盖")
+                return 2
         published: list[pathlib.Path] = []
         backups: dict[pathlib.Path, pathlib.Path] = {}
         try:
             for tmp in staged:
                 target = args.out_dir / tmp.name
-                # 同名目录会让 os.replace 抛 WinError 5；此时前几份已经发布，
+                # 同名目录会让覆盖/链接都失败；此时前几份已经发布，
                 # 所以发布阶段也必须能整体回滚，不能只靠「全批 gate 通过」。
                 if target.is_dir():
                     raise OSError(f"{target} 是目录，不能当真值文件覆盖")
-                if target.exists():
-                    backup = staging / (tmp.name + ".bak")
-                    os.replace(target, backup)
-                    backups[target] = backup
-                os.replace(tmp, target)
+                if args.force:
+                    # 显式覆盖：先把旧真值备份走，失败时可原样恢复
+                    if target.exists():
+                        backup = staging / (tmp.name + ".bak")
+                        os.replace(target, backup)
+                        backups[target] = backup
+                    os.replace(tmp, target)
+                else:
+                    # 原子的不覆盖写入：目标已存在就抛 FileExistsError，
+                    # 不会覆盖 gate 之后别的批次刚写进来的同名真值。
+                    os.link(tmp, target)
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass  # 暂存目录稍后统一清理，正式文件已经完整
                 published.append(target)
         except OSError as error:
             # 回滚到发布前的状态：删掉本轮新写入的，恢复被覆盖的旧真值。
@@ -215,7 +235,11 @@ def main() -> int:
                     print("  - " + line, file=sys.stderr)
                 print(f"\n发布阶段失败：{error}", file=sys.stderr)
             else:
-                print(f"\n发布阶段失败，已回滚，正式目录保持原样：{error}", file=sys.stderr)
+                if isinstance(error, FileExistsError):
+                    print(f"\n发布阶段检测到另一批次已写入同名真值，本批未覆盖、已回滚：{error}",
+                          file=sys.stderr)
+                else:
+                    print(f"\n发布阶段失败，已回滚，正式目录保持原样：{error}", file=sys.stderr)
             return 1
         print(f"\n全部 {len(staged)} 份已签发生成 → {args.out_dir}")
         return 0

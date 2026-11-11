@@ -112,6 +112,10 @@ python data/incoming/pilot_s76/promote_batch.py \
 **一个名单项只能匹配一份草案**：像 `PART` 同时匹配 `PART_A.jsonl` / `PART_B.jsonl` 时
 会拒绝并列出候选，改写成完整文件名即可。
 
+不加 `--force` 时发布走**原子的不覆盖写入**：即使另一批签发在 gate 通过之后、
+发布之前抢先写了同名真值，本批也只会失败并回滚，不会把别人的成果覆盖掉；
+只有显式 `--force` 才允许覆盖，且覆盖前会备份旧真值。
+
 发布阶段若中途失败且自动回滚没做完（例如 Windows 恢复旧真值被拒绝），旧真值备份会
 保留到 `data/incoming/.promote_recovery_<时间>/`，同目录的 `恢复说明.json` 写明每份备份
 该恢复到哪个路径；该目录按 `data/.gitignore` 忽略，不会误提交，也**不会随暂存目录一起删掉**。

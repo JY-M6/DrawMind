@@ -295,6 +295,62 @@ def test_rollback_preserves_backup_when_restore_fails(tmp_path):
     assert any(str(out / "01_ok.jsonl") == d["恢复到"] for d in manifest["备份"])
 
 
+def test_concurrent_batch_cannot_overwrite_without_force(tmp_path):
+    """评审 11-10 第四轮：gate 全过、刚要发布时另一批次写入同名真值，
+    本批必须失败并回滚，不能覆盖别人的成果（原子不覆盖写入）。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_ok.jsonl", _draft("s2"))
+    out = tmp_path / "truth"
+
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import os, sys, json\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch\n"
+        "real_link = os.link\n"
+        "def hook(a, b):\n"
+        "    if str(b).endswith('01_ok.jsonl') and not getattr(hook, 'done', False):\n"
+        "        hook.done = True\n"
+        "        other = os.path.join(os.path.dirname(str(b)), '02_ok.jsonl')\n"
+        "        with open(other, 'w', encoding='utf-8') as f:\n"
+        "            f.write(json.dumps({'sample_id': '另一批次刚写入的真值'}, ensure_ascii=False))\n"
+        "    return real_link(a, b)\n"
+        "promote_batch.os.link = hook\n"
+        f"sys.argv = ['x', '--src', {str(src)!r}, '--out-dir', {str(out)!r},\n"
+        f"            '--reviewer', {REVIEWERS[0]!r}, '--reviewer', {REVIEWERS[1]!r}, '--commit']\n"
+        "raise SystemExit(promote_batch.main())\n",
+        encoding="utf-8")
+
+    result = _run(str(runner))
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "未覆盖" in result.stderr
+    assert not (out / "01_ok.jsonl").exists(), "本批次已发布的第一份必须回滚删掉"
+    other = json.loads((out / "02_ok.jsonl").read_text(encoding="utf-8"))
+    assert other["sample_id"] == "另一批次刚写入的真值", "不能覆盖并发批次写入的真值"
+
+
+def test_force_still_allows_explicit_overwrite(tmp_path):
+    """无 --force 走原子不覆盖；显式 --force 仍应能覆盖并升级为 human_verified。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    out = tmp_path / "truth"
+    out.mkdir()
+    _write(out / "01_ok.jsonl", {"sample_id": "上一批真值"})
+
+    result = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
+                  "--commit", "--force")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    row = json.loads((out / "01_ok.jsonl").read_text(encoding="utf-8").strip())
+    assert row["annotation_source"] == "human_verified"
+    assert row["reviewers"] == list(REVIEWERS)
+
+
 def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
