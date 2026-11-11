@@ -196,9 +196,9 @@ async function recognize(page) {
   check("无 JS 运行时错误", errors.length === 0, errors.join(" | ").slice(0, 180));
   await page.close();
 
-  // 四档宽度
-  for (const width of [1600, 1280, 1024, 900]) {
-    const p = await browser.newPage({ viewport: { width, height: 900 } });
+  // 同时覆盖窄窗口和高度不足的桌面窗口。
+  for (const [width, height] of [[1600, 900], [1280, 680], [1024, 900], [900, 900], [630, 667], [390, 640]]) {
+    const p = await browser.newPage({ viewport: { width, height } });
     await p.goto(BASE);
     await recognize(p);
     const o = await p.evaluate(() => {
@@ -208,9 +208,39 @@ async function recognize(page) {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.right > window.innerWidth + 2) bad.push(el.className || el.tagName);
       });
-      return { over: de.scrollWidth - window.innerWidth, bad: bad.slice(0, 4) };
+      const pane = document.querySelector(".center-body");
+      const toolbar = document.querySelector(".evidence-toolbar");
+      const dock = document.querySelector(".dock");
+      const region = document.getElementById("region-bar");
+      return {
+        over: Math.max(de.scrollWidth - window.innerWidth, pane.scrollWidth - pane.clientWidth),
+        bad: bad.slice(0, 4),
+        gap: dock.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom,
+        regionDisplay: getComputedStyle(region).display,
+      };
     });
     check(width + "px 无横向溢出", o.over <= 2, o.over + "px " + JSON.stringify(o.bad));
+    check(width + "×" + height + " 工具栏不盖住结果且隐藏区域操作", o.gap >= 0 && o.regionDisplay === "none",
+      "间距 " + o.gap + "px / " + o.regionDisplay);
+    if (width <= 700) {
+      await p.locator("#library-button").click();
+      await p.locator(".library-open").first().waitFor({ state: "visible" });
+      const library = await p.evaluate(() => {
+        const table = document.querySelector(".library-table-wrap");
+        const controls = ["#library-close", "#library-next", ".library-open", ".library-export"];
+        return {
+          scrolls: table.scrollWidth > table.clientWidth,
+          visible: controls.every(selector => {
+            const rect = document.querySelector(selector).getBoundingClientRect();
+            return rect.width > 0 && rect.left >= 0 && rect.right <= window.innerWidth + 1;
+          }),
+        };
+      });
+      check(width + "px 图纸库仅表格横向滚动，关键按钮不被裁掉", library.scrolls && library.visible,
+        JSON.stringify(library));
+      await p.locator(".library-open").first().click();
+      await p.locator("#library-dialog").waitFor({ state: "hidden" });
+    }
     await p.close();
   }
 
