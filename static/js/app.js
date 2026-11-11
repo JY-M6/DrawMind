@@ -2079,6 +2079,7 @@
       if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
           state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
       if (!response.ok) throw new Error(payload.message || payload.error || "任务快照载入失败");
+      if (!guardTaskSwitch()) return;
       closeLibrary(false, false);
       closeReview();
       clearRegion();
@@ -2161,6 +2162,8 @@
 
   async function loadLibrary(resetPage) {
     if (!libraryBody) return;
+    // 查询或翻页代表新的操作意图，旧列表发起的快照不得再切换任务。
+    archiveLoadSeq += 1;
     const requestSeq = ++libraryQuerySeq;
     if (resetPage) state.library.page = 1;
     const params = new URLSearchParams({
@@ -2207,9 +2210,8 @@
     libraryDialog.hidden = false;
     if (libraryPageSize) libraryPageSize.value = String(state.library.pageSize);
     setLibraryStatusText("");
-    loadLibrary(true).then(() => {
-      if (libraryDrawingNumber) libraryDrawingNumber.focus();
-    });
+    if (libraryDrawingNumber) libraryDrawingNumber.focus();
+    loadLibrary(true);
   }
 
   function closeLibrary(cancelPending = true, restoreFocus = true) {
