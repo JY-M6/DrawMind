@@ -2091,6 +2091,7 @@
         resultStatus.textContent = "历史快照 · v" + item.result_version + " · 原图未载入";
       }
       setMobilePane("center");
+      activateResultTab("structured", true);
       showToast("已载入历史快照 v" + item.result_version);
     } catch (error) {
       if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
