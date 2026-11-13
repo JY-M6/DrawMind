@@ -351,6 +351,77 @@ def test_force_still_allows_explicit_overwrite(tmp_path):
     assert row["reviewers"] == list(REVIEWERS)
 
 
+def test_force_and_normal_batches_are_mutually_exclusive(tmp_path):
+    """评审 11-12 第五轮：A 普通批次发布 01 后，B --force 批次插进来，
+    A 遇到 02 冲突回滚时会按路径删掉 B 的 01，最终只剩 02。
+    修复后两个批次必须串行，且不能互相删成果。"""
+    src_a = tmp_path / "srcA"
+    src_b = tmp_path / "srcB"
+    src_a.mkdir()
+    src_b.mkdir()
+    for name, sid in (("01_ok.jsonl", "s1"), ("02_ok.jsonl", "s2")):
+        _write(src_a / name, _draft(sid))
+        b_row = _draft(sid)
+        b_row["engineering_items"][0]["raw_text"] = "B批次-174"
+        _write(src_b / name, b_row)
+    out = tmp_path / "truth"
+
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import os, sys, subprocess\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch\n"
+        "real_link = os.link\n"
+        "bproc = None\n"
+        "def hook(a, b):\n"
+        "    global bproc\n"
+        "    r = real_link(a, b)\n"
+        "    if str(b).endswith('01_ok.jsonl') and bproc is None:\n"
+        "        bproc = subprocess.Popen([\n"
+        f"            sys.executable, {str(BATCH)!r}, '--src', {str(src_b)!r},\n"
+        f"            '--out-dir', {str(out)!r}, '--reviewer', {REVIEWERS[0]!r},\n"
+        f"            '--reviewer', {REVIEWERS[1]!r}, '--commit', '--force',\n"
+        "            '--lock-timeout', '30'],\n"
+        "            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+        "    return r\n"
+        "promote_batch.os.link = hook\n"
+        f"sys.argv = ['x', '--src', {str(src_a)!r}, '--out-dir', {str(out)!r},\n"
+        f"            '--reviewer', {REVIEWERS[0]!r}, '--reviewer', {REVIEWERS[1]!r}, '--commit']\n"
+        "rc = promote_batch.main()\n"
+        "if bproc is not None:\n"
+        "    bo, be = bproc.communicate(timeout=60)\n"
+        "    print('B_RC=' + str(bproc.returncode))\n"
+        "print('A_RC=' + str(rc))\n"
+        "raise SystemExit(rc)\n",
+        encoding="utf-8")
+
+    result = _run(str(runner))
+
+    assert "A_RC=0" in result.stdout, result.stdout + result.stderr
+    assert "B_RC=0" in result.stdout, "B 应等到 A 放行后完成签发，而非抢锁失败"
+    assert sorted(p.name for p in out.glob("*.jsonl")) == ["01_ok.jsonl", "02_ok.jsonl"], \
+        "A 的回滚不能把别的批次签发的 01 删掉"
+    row = json.loads((out / "01_ok.jsonl").read_text(encoding="utf-8").strip())
+    assert row["engineering_items"][0]["raw_text"] == "B批次-174"
+
+
+def test_lock_is_released_after_failure(tmp_path):
+    """发布失败后锁必须释放，否则后续批次会被永久挡住。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    _write(src / "01_ok.jsonl", _draft("s1"))
+    _write(src / "02_ok.jsonl", _draft("s2"))
+    out = tmp_path / "truth"
+    out.mkdir()
+    (out / "02_ok.jsonl").mkdir()
+    first = _run(str(BATCH), "--src", str(src), "--out-dir", str(out),
+                 "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
+                 "--commit", "--force", "--lock-timeout", "5")
+    assert first.returncode == 1
+    lock = list(out.parent.glob(".truth.promote.lock"))
+    assert lock == [], f"锁未释放：{lock}"
+
+
 def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
     src = tmp_path / "src"
     src.mkdir()

@@ -11,6 +11,8 @@
   - 正式目录已有同名文件时默认拒绝覆盖，确认要覆盖加 --force
   - 不加 --force 用原子的「不覆盖写入」发布：即使别的批次在 gate 之后、
     发布之前抢先写入同名真值，也只会失败并回滚，不会覆盖别人的成果
+  - 同一个正式目录的所有签发（普通 / --force）共用一把进程间锁，覆盖
+    staging → gate → 发布 → 回滚全程，避免 A 回滚时按路径删掉 B 的成果
   - 发布/回滚阶段任何失败都不销毁旧真值：恢复不了就把备份转移到
     data/incoming/.promote_recovery_<时间>/ 并写明恢复路径
 
@@ -43,11 +45,61 @@ PLACEHOLDER = re.compile(
     r"([-_ .]?\w*)?$|^[abcx]$", re.I)
 
 
+LOCK_WAIT = 300.0     # 等另一批次放行的最长秒数
+LOCK_STALE = 900.0    # 持锁进程被 kill 后，多久把残留锁视为僵死
+
+
 def _promote_cmd(draft: pathlib.Path, out: pathlib.Path, reviewers: list[str]) -> list[str]:
     cmd = [sys.executable, str(TOOL), "promote", "--draft", str(draft)]
     for r in reviewers:
         cmd += ["--reviewer", r]
     return cmd + ["--out", str(out)]
+
+
+def _acquire_lock(lock: pathlib.Path, wait: float = LOCK_WAIT) -> bool:
+    """进程间互斥：同一正式目录一次只允许一个批次处于发布/回滚阶段。
+
+    O_EXCL 创建是原子的；锁里写 pid + 时间，释放时只删自己的锁，
+    残留超过 LOCK_STALE 秒（持锁进程被 kill）才允许接管。
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(f"pid={os.getpid()}\nat={time.time():.3f}\n")
+            return True
+        except FileExistsError:
+            try:
+                content = lock.read_text(encoding="utf-8")
+                at = float(re.search(r"at=([\d.]+)", content).group(1))
+                age = time.time() - at
+            except (OSError, AttributeError, ValueError):
+                age = LOCK_STALE + 1  # 读不懂的残留锁直接当僵死接管
+            if age > LOCK_STALE:
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+                continue
+            if time.monotonic() >= deadline:
+                print(f"拒绝：{lock} 被另一批次持有超过 {wait:.0f} 秒，"
+                      f"不肯并发签发（确认无其他进程后可手动删除该锁）", file=sys.stderr)
+                return False
+            time.sleep(0.2)
+
+
+def _release_lock(lock: pathlib.Path) -> None:
+    """只释放自己持有的锁，避免误删后来批次新建的锁。"""
+    try:
+        content = lock.read_text(encoding="utf-8")
+    except OSError:
+        return
+    if f"pid={os.getpid()}" in content:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
 
 
 def main() -> int:
@@ -64,6 +116,8 @@ def main() -> int:
                     help="正式目录已有同名文件时覆盖（默认拒绝）")
     ap.add_argument("--scope-file", type=pathlib.Path,
                     help="只签发名单内的零件号/文件名（JSON 字符串数组），防止签出未复核的图")
+    ap.add_argument("--lock-timeout", type=float, default=LOCK_WAIT,
+                    help=f"等待另一批次释放发布锁的最长秒数（默认 {LOCK_WAIT:.0f}）")
     args = ap.parse_args()
 
     reviewers = [r.strip() for r in args.reviewer if r.strip()]
@@ -128,6 +182,9 @@ def main() -> int:
     # 先签到暂存目录再逐份过 gate：任何一份失败都整批不发布，
     # 正式目录在整个过程中不被写入，避免留下半批「已签字」真值。
     args.out_dir.parent.mkdir(parents=True, exist_ok=True)
+    lock = args.out_dir.parent / f".{args.out_dir.name}.promote.lock"
+    if not _acquire_lock(lock, args.lock_timeout):
+        return 2
     staging = pathlib.Path(tempfile.mkdtemp(prefix=".promote_stage_",
                                             dir=str(args.out_dir.parent)))
     staged: list[pathlib.Path] = []
@@ -246,6 +303,7 @@ def main() -> int:
     finally:
         if not keep_staging:
             shutil.rmtree(staging, ignore_errors=True)
+        _release_lock(lock)   # 发布 + 回滚全程持锁，避免误删别的批次的成果
 
 
 if __name__ == "__main__":
