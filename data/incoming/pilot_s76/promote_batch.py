@@ -11,8 +11,9 @@
   - 正式目录已有同名文件时默认拒绝覆盖，确认要覆盖加 --force
   - 不加 --force 用原子的「不覆盖写入」发布：即使别的批次在 gate 之后、
     发布之前抢先写入同名真值，也只会失败并回滚，不会覆盖别人的成果
-  - 同一个正式目录的所有签发（普通 / --force）共用一把进程间锁，覆盖
-    staging → gate → 发布 → 回滚全程，避免 A 回滚时按路径删掉 B 的成果
+  - 同一个正式目录的所有签发（普通 / --force）共用一把 OS 级进程间锁
+    （flock / msvcrt，进程退出自动释放），覆盖 staging → gate → 发布 → 回滚
+    全程；不看时间戳、不接管活锁，避免 A 回滚时按路径删掉 B 的成果
   - 发布/回滚阶段任何失败都不销毁旧真值：恢复不了就把备份转移到
     data/incoming/.promote_recovery_<时间>/ 并写明恢复路径
 
@@ -37,6 +38,15 @@ import sys
 import tempfile
 import time
 
+try:
+    import fcntl                      # POSIX：进程退出时内核自动释放
+except ImportError:                   # pragma: no cover - Windows 走 msvcrt
+    fcntl = None
+try:
+    import msvcrt                     # Windows：字节范围锁，同样随进程退出释放
+except ImportError:                   # pragma: no cover - Linux 走 fcntl
+    msvcrt = None
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 TOOL = REPO / "tools" / "annotation_draft.py"
 # 前缀匹配，避免 probe_B / test-1 / dummy2 这类漏网；纯字母 b/c/a/x 也拦
@@ -46,7 +56,16 @@ PLACEHOLDER = re.compile(
 
 
 LOCK_WAIT = 300.0     # 等另一批次放行的最长秒数
-LOCK_STALE = 900.0    # 持锁进程被 kill 后，多久把残留锁视为僵死
+
+
+class _HeldLock:
+    """一把仍被本进程持有的 OS 文件锁；关掉 fd 就等于放行。"""
+
+    __slots__ = ("path", "fd")
+
+    def __init__(self, path: pathlib.Path, fd: int) -> None:
+        self.path = path
+        self.fd = fd
 
 
 def _promote_cmd(draft: pathlib.Path, out: pathlib.Path, reviewers: list[str]) -> list[str]:
@@ -56,50 +75,76 @@ def _promote_cmd(draft: pathlib.Path, out: pathlib.Path, reviewers: list[str]) -
     return cmd + ["--out", str(out)]
 
 
-def _acquire_lock(lock: pathlib.Path, wait: float = LOCK_WAIT) -> bool:
+def _os_lock(fd: int) -> None:
+    """非阻塞地拿 OS 级锁；进程被 kill 时由系统自动释放，无需接管逻辑。"""
+    os.lseek(fd, 0, os.SEEK_SET)
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    elif msvcrt is not None:
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        raise OSError("当前平台没有可用的进程间文件锁，拒绝并发签发")
+
+
+def _os_unlock(fd: int) -> None:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        elif msvcrt is not None:
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+
+
+def _acquire_lock(lock: pathlib.Path, wait: float = LOCK_WAIT) -> _HeldLock | None:
     """进程间互斥：同一正式目录一次只允许一个批次处于发布/回滚阶段。
 
-    O_EXCL 创建是原子的；锁里写 pid + 时间，释放时只删自己的锁，
-    残留超过 LOCK_STALE 秒（持锁进程被 kill）才允许接管。
+    互斥只由 OS 文件锁保证（flock / msvcrt 字节锁），不看锁文件内容、不按
+    时间戳接管：持锁进程只要还活着就永不被撤销；进程退出则由系统自动释放。
+    锁文件里的 pid/at 仅供人工排查，留着不删；任何等待分支都先检查 deadline。
     """
-    deadline = time.monotonic() + wait
-    while True:
+    lock = pathlib.Path(lock)         # 允许调用方传 str，避免 .parent 抛 AttributeError
+    if fcntl is None and msvcrt is None:
+        print("拒绝：当前平台没有可用的进程间文件锁，不肯并发签发", file=sys.stderr)
+        return None
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o644)
+    # Windows 的字节范围锁要求文件至少 1 字节；只在空文件时幂等补齐
+    if os.fstat(fd).st_size == 0:
         try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(f"pid={os.getpid()}\nat={time.time():.3f}\n")
-            return True
-        except FileExistsError:
-            try:
-                content = lock.read_text(encoding="utf-8")
-                at = float(re.search(r"at=([\d.]+)", content).group(1))
-                age = time.time() - at
-            except (OSError, AttributeError, ValueError):
-                age = LOCK_STALE + 1  # 读不懂的残留锁直接当僵死接管
-            if age > LOCK_STALE:
-                try:
-                    lock.unlink()
-                except OSError:
-                    pass
-                continue
-            if time.monotonic() >= deadline:
-                print(f"拒绝：{lock} 被另一批次持有超过 {wait:.0f} 秒，"
-                      f"不肯并发签发（确认无其他进程后可手动删除该锁）", file=sys.stderr)
-                return False
-            time.sleep(0.2)
-
-
-def _release_lock(lock: pathlib.Path) -> None:
-    """只释放自己持有的锁，避免误删后来批次新建的锁。"""
-    try:
-        content = lock.read_text(encoding="utf-8")
-    except OSError:
-        return
-    if f"pid={os.getpid()}" in content:
-        try:
-            lock.unlink()
+            os.ftruncate(fd, 1)
         except OSError:
             pass
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        try:
+            _os_lock(fd)
+        except OSError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                print(f"拒绝：{lock} 被另一批次持有超过 {wait:.0f} 秒，"
+                      f"不肯并发签发（等对方跑完再重试，不要删锁文件）", file=sys.stderr)
+                return None
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+            continue
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, f"pid={os.getpid()}\nat={time.time():.3f}\n".encode("utf-8"))
+        except OSError:
+            pass                     # 诊断信息写不进去不影响互斥
+        return _HeldLock(lock, fd)
+
+
+def _release_lock(held: _HeldLock | None) -> None:
+    """解锁并关闭 fd；不删锁文件——文件存在与否不代表仍被锁定。"""
+    if held is None:
+        return
+    _os_unlock(held.fd)
+    try:
+        os.close(held.fd)
+    except OSError:
+        pass
 
 
 def main() -> int:
@@ -183,7 +228,8 @@ def main() -> int:
     # 正式目录在整个过程中不被写入，避免留下半批「已签字」真值。
     args.out_dir.parent.mkdir(parents=True, exist_ok=True)
     lock = args.out_dir.parent / f".{args.out_dir.name}.promote.lock"
-    if not _acquire_lock(lock, args.lock_timeout):
+    held = _acquire_lock(lock, args.lock_timeout)
+    if held is None:
         return 2
     staging = pathlib.Path(tempfile.mkdtemp(prefix=".promote_stage_",
                                             dir=str(args.out_dir.parent)))
@@ -303,7 +349,7 @@ def main() -> int:
     finally:
         if not keep_staging:
             shutil.rmtree(staging, ignore_errors=True)
-        _release_lock(lock)   # 发布 + 回滚全程持锁，避免误删别的批次的成果
+        _release_lock(held)   # 发布 + 回滚全程持锁，避免误删别的批次的成果
 
 
 if __name__ == "__main__":

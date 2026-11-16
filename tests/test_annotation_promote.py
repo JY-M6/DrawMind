@@ -406,7 +406,10 @@ def test_force_and_normal_batches_are_mutually_exclusive(tmp_path):
 
 
 def test_lock_is_released_after_failure(tmp_path):
-    """发布失败后锁必须释放，否则后续批次会被永久挡住。"""
+    """发布失败后锁必须释放，否则后续批次会被永久挡住。
+
+    新实现保留锁文件（文件在≠锁还在），所以断言改成「另一个进程能立刻拿到锁」。
+    """
     src = tmp_path / "src"
     src.mkdir()
     _write(src / "01_ok.jsonl", _draft("s1"))
@@ -418,8 +421,107 @@ def test_lock_is_released_after_failure(tmp_path):
                  "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
                  "--commit", "--force", "--lock-timeout", "5")
     assert first.returncode == 1
-    lock = list(out.parent.glob(".truth.promote.lock"))
-    assert lock == [], f"锁未释放：{lock}"
+    runner = tmp_path / "check_lock.py"
+    runner.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch as pb\n"
+        f"held = pb._acquire_lock({str(tmp_path / '.truth.promote.lock')!r}, wait=0.2)\n"
+        "print('HELD=' + str(held is not None))\n"
+        "pb._release_lock(held)\n",
+        encoding="utf-8")
+    check = _run(str(runner))
+    assert "HELD=True" in check.stdout, f"锁未释放：{check.stdout}{check.stderr}"
+
+
+def _lock_holder(tmp_path, *, backdate: bool = False) -> Path:
+    """持锁一段时间并打印就绪标记的独立进程；可顺手把时间戳改到 901 秒前。"""
+    holder = tmp_path / "holder.py"
+    holder.write_text(
+        "import sys, time, re, os, pathlib\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch as pb\n"
+        f"lock = pathlib.Path({str(tmp_path / '.truth.promote.lock')!r})\n"
+        "held = pb._acquire_lock(lock, wait=2)\n"
+        # Windows 字节锁会挡住另一个句柄读写，所以只通过已持有的 fd 篡改
+        + ("os.lseek(held.fd, 0, os.SEEK_SET)\n"
+           "s = os.read(held.fd, 4096).decode('utf-8')\n"
+           "os.lseek(held.fd, 0, os.SEEK_SET)\n"
+           "os.write(held.fd, re.sub(r'at=[\\d.]+', 'at=' + str(time.time()-901), s).encode('utf-8'))\n"
+           if backdate else "")
+        + "print('HOLDER_READY', flush=True)\n"
+          "time.sleep(2.5)\n"
+          "pb._release_lock(held)\n",
+        encoding="utf-8")
+    return holder
+
+
+def test_live_lock_is_never_revoked_by_backdated_timestamp(tmp_path):
+    """评审第六轮：把活锁时间戳调到 901 秒前，第二进程也不许接管。"""
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import subprocess, sys, time\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch as pb\n"
+        f"h = subprocess.Popen([sys.executable, {str(_lock_holder(tmp_path, backdate=True))!r}],\n"
+        "                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+        "assert h.stdout.readline().strip() == 'HOLDER_READY'\n"
+        f"held = pb._acquire_lock({str(tmp_path / '.truth.promote.lock')!r}, wait=0.3)\n"
+        "print('SECOND=' + str(held is not None))\n"
+        "pb._release_lock(held)\n"
+        "h.wait(timeout=10)\n",
+        encoding="utf-8")
+    result = _run(str(runner))
+    assert "SECOND=False" in result.stdout, \
+        f"活持有者被时间戳接管了：{result.stdout}{result.stderr}"
+
+
+def test_lock_wait_timeout_is_respected_with_empty_lock_file(tmp_path):
+    """评审第六轮 Windows 用例：空锁文件 + 0.3s 超时不得变成死循环。"""
+    (tmp_path / ".truth.promote.lock").write_text("", encoding="utf-8")
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import subprocess, sys, time\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch as pb\n"
+        f"h = subprocess.Popen([sys.executable, {str(_lock_holder(tmp_path))!r}],\n"
+        "                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+        "assert h.stdout.readline().strip() == 'HOLDER_READY'\n"
+        "t0 = time.monotonic()\n"
+        f"held = pb._acquire_lock({str(tmp_path / '.truth.promote.lock')!r}, wait=0.3)\n"
+        "print('ELAPSED=%.2f' % (time.monotonic() - t0))\n"
+        "print('SECOND=' + str(held is not None))\n"
+        "pb._release_lock(held)\n"
+        "h.wait(timeout=10)\n",
+        encoding="utf-8")
+    result = subprocess.run(
+        [PYTHON, str(runner)], cwd=str(REPO), capture_output=True, text=True,
+        encoding="utf-8", timeout=15)
+    assert "SECOND=False" in result.stdout, result.stdout + result.stderr
+    elapsed = float(result.stdout.split("ELAPSED=")[1].split()[0])
+    assert elapsed < 1.5, f"0.3 秒超时没生效，实际等了 {elapsed}s"
+
+
+def test_lock_is_auto_released_when_holder_is_killed(tmp_path):
+    """持锁进程被 kill 后，系统自动释放；下一批次立刻能拿到，无需等 15 分钟接管。"""
+    holder = _lock_holder(tmp_path)
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import subprocess, sys, time\n"
+        f"sys.path.insert(0, {str(BATCH.parent)!r})\n"
+        "import promote_batch as pb\n"
+        f"h = subprocess.Popen([sys.executable, {str(holder)!r}],\n"
+        "                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+        "assert h.stdout.readline().strip() == 'HOLDER_READY'\n"
+        "h.kill(); h.wait(timeout=10)\n"
+        "t0 = time.monotonic()\n"
+        f"held = pb._acquire_lock({str(tmp_path / '.truth.promote.lock')!r}, wait=0.3)\n"
+        "print('HELD=' + str(held is not None), 'ELAPSED=%.2f' % (time.monotonic()-t0))\n"
+        "pb._release_lock(held)\n",
+        encoding="utf-8")
+    result = subprocess.run([PYTHON, str(runner)], cwd=str(REPO), capture_output=True,
+                            text=True, encoding="utf-8", timeout=15)
+    assert "HELD=True" in result.stdout, result.stdout + result.stderr
 
 
 def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
