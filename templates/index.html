@@ -50,6 +50,10 @@
       </div>
 
       <div class="pane-body">
+        <div id="fixture-preview" hidden>
+          <button id="fixture-open" class="primary-button" type="button">打开示例结果</button>
+          <p id="fixture-status" class="form-message" role="status">使用固定测试数据，可体验原图定位和字段复核。</p>
+        </div>
         <div class="progress-strip" id="progress-strip">
           <div class="progress-item active" data-step="upload"><span>1</span><small>上传</small></div>
           <div class="progress-line"></div>
@@ -152,6 +156,12 @@
           <p>在左侧选择示例或上传图纸，识别后的原图证据、字段与校核结果会显示在这里。</p>
         </div>
 
+        <section id="pending-drawing" class="empty-state pending-drawing" hidden>
+          <strong id="pending-title"></strong>
+          <img id="pending-image" alt="待识别原图">
+          <p id="pending-status" role="status"></p>
+        </section>
+
         <div id="result-content" class="result-content hidden">
           <div id="result-mode-banner" class="mode-strip" data-mode="unknown" role="status" aria-live="polite">
             <span class="mode-strip-dot" aria-hidden="true"></span>
@@ -179,6 +189,9 @@
               <span id="evidence-source" class="source-chip" data-kind="unknown">原图坐标</span>
               <span class="evidence-tip-text">滚轮缩放 · 拖拽平移 · Esc 取消选中</span>
             </div>
+            <button id="archive-image-button" class="btn" type="button" hidden>选回原图</button>
+            <input id="archive-image-input" type="file" accept="image/*,.tif,.tiff" hidden>
+            <p id="archive-image-status" class="evidence-note" role="status" hidden></p>
             <p id="evidence-note" class="evidence-note" hidden></p>
             <div class="evidence-canvas">
               <div id="evidence-viewport" class="ev-viewport" tabindex="0" role="application" aria-label="原图证据画布">
@@ -265,6 +278,7 @@
         <div id="field-list" class="field-list"></div>
       </section>
 
+      <p id="review-placeholder" class="pane-footnote">选择字段后查看原文并复核。</p>
       <section class="inspector-block review-block" id="review-block" hidden>
         <div class="inspector-head">
           <div class="review-heading">
@@ -285,6 +299,12 @@
           </div>
           <label class="review-label" for="review-value">当前字段值</label>
           <input id="review-value" class="review-input" type="text" autocomplete="off" maxlength="4096">
+          <label class="review-label" for="review-reason">复核理由（可选）</label>
+          <input id="review-reason" class="review-input" type="text" autocomplete="off" maxlength="1000">
+          <details id="field-history" hidden>
+            <summary>字段修订记录</summary>
+            <ul id="field-history-list"></ul>
+          </details>
           <div class="review-actions">
             <button id="review-confirm" class="btn" type="button">确认</button>
             <button id="review-save" class="btn btn-primary" type="button">保存修订</button>
