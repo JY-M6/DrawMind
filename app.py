@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from hashlib import sha256
+
 import json
 import re
 import uuid
@@ -258,6 +260,7 @@ def recognize():
             "mode": "demo" if provider.name == "demo" else "live",
             "image_width": image_width,
             "image_height": image_height,
+            "image_sha256": sha256(image_bytes).hexdigest(),
             "coordinate_space": coordinate_space,
         },
         "provider": provider.name,
