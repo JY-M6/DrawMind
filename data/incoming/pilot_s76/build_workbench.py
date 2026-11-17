@@ -1179,7 +1179,7 @@ function buildDraft(){
     if(it.value !== "" && it.value !== null){
       v = (it.value !== "" && !isNaN(Number(it.value))) ? Number(it.value) : it.value;
     }
-    const o={ type:it.type, raw_text:it.raw_text, value:v,
+    const o={ ...it.structured, type:it.type, raw_text:it.raw_text, value:v,
       unit:(it.unit.trim()||null), confidence:it.confidence, box:it.box,
       // 人工确认过才写 manual；导入的 AI 粗框保持 coarse，避免自动「洗白」
       box_precision:(it.box_precision||"manual"), region:it.region, note:it.note||"" };
@@ -1473,6 +1473,11 @@ function applyDraft(obj, preloadMode, sourceName){
     state.fields[k]={value:obj.fields[k].value||"",status:obj.fields[k].status||"absent",note:obj.fields[k].note||""}; });
   state.items = obj.engineering_items.map(it=>({
     id:state.seq++, raw_text:it.raw_text||"", type:it.type||"linear", value:it.value??"", unit:it.unit||"",
+    // 保留草案已有的结构化字段，调整框后导出时原样带回。
+    structured:Object.fromEntries(
+      ["quantity", "tolerance", "thread", "fit_code", "depth", "through", "structured_fields"]
+        .filter(key=>Object.hasOwn(it,key))
+        .map(key=>[key,it[key]])),
     confidence:it.confidence||"high", uncertain:!!it.uncertain, note:it.note||it.uncertain_reason||"",
     region:REGIONS.includes(it.region)?it.region:"drawing_area",
     // 导入/预载的 AI 框未经人工确认，保留 coarse；不能默认升级成 manual
