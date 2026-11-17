@@ -2,6 +2,7 @@
   "use strict";
 
   const config = window.APP_CONFIG || {};
+  const fixturePreview = config.fixturePreview === true;
   const samples = Array.isArray(config.samples) ? config.samples : [];
   const state = {
     file: null,
@@ -29,6 +30,7 @@
   let evidenceObjectUrl = "";    // 当前证据图持有的 object URL
   let reviewBusy = false;        // 复核 PATCH 在途时锁定动作
   let libraryQuerySeq = 0;       // 图纸库筛选/分页请求代次
+  let archiveImageSeq = 0;
   let archiveLoadSeq = 0;        // 历史任务载入请求代次
   let taskIntentSeq = 0;         // 用户发起新识别/切换任务的意图代次
   let batchRunSeq = 0;           // 每轮批量识别递增，拒绝旧批次回写
@@ -57,6 +59,11 @@
   const processStrip = document.getElementById("process-strip");
   const processNote = document.getElementById("process-note");
   const processItems = Array.from(document.querySelectorAll(".process-item"));
+  const pendingDrawing = document.getElementById("pending-drawing");
+  const pendingTitle = document.getElementById("pending-title");
+  const pendingImage = document.getElementById("pending-image");
+  const pendingStatus = document.getElementById("pending-status");
+  const reviewPlaceholder = document.getElementById("review-placeholder");
   const emptyState = document.getElementById("empty-state");
   const resultContent = document.getElementById("result-content");
   const resultPanel = document.getElementById("result-panel");
@@ -93,6 +100,12 @@
   const reviewFieldId = document.getElementById("review-field-id");
   const reviewState = document.getElementById("review-state");
   const reviewDirty = document.getElementById("review-dirty");
+  const archiveImageButton = document.getElementById("archive-image-button");
+  const archiveImageInput = document.getElementById("archive-image-input");
+  const archiveImageStatus = document.getElementById("archive-image-status");
+  const reviewReason = document.getElementById("review-reason");
+  const fieldHistory = document.getElementById("field-history");
+  const fieldHistoryList = document.getElementById("field-history-list");
   const reviewValue = document.getElementById("review-value");
   const reviewOriginal = document.getElementById("review-original");
   const reviewRaw = document.getElementById("review-raw");
@@ -249,6 +262,24 @@
     return true;
   }
 
+  function showPendingDrawing(title, url) {
+    if (!pendingDrawing) return;
+    closeReview();
+    clearRegion();
+    pendingTitle.textContent = title;
+    pendingImage.hidden = !url;
+    if (url) pendingImage.src = url;
+    else pendingImage.removeAttribute("src");
+    pendingStatus.textContent = "已选图纸，点击「开始智能识别」继续。";
+    pendingDrawing.hidden = false;
+    emptyState.classList.add("hidden");
+    resultContent.classList.add("hidden");
+    copyButton.disabled = true;
+    exportButton.disabled = true;
+    if (resultStatus) resultStatus.textContent = "待识别";
+    setMobilePane("center");
+  }
+
   function showFile(file, sampleId = "") {
     if (!file) return;
     const allowed = /\.(png|jpe?g|bmp|tiff?|webp)$/i.test(file.name);
@@ -270,6 +301,7 @@
     // 尺寸不再缓存在全局：每次识别都用本次请求的快照重新量取，避免切图后沿用上一张的尺寸。
     state.previewUrl = URL.createObjectURL(file);
     preview.src = state.previewUrl;
+    showPendingDrawing(file.name, state.previewUrl);
     setMessage("");
   }
 
@@ -420,6 +452,7 @@
       error: "",
     }));
     renderBatch();
+    showPendingDrawing(valid.length + " 张图纸", "");
     setMessage("已选择 " + valid.length + " 张图纸，将按顺序识别。" +
       (invalid ? " 已忽略 " + invalid + " 个不支持的文件。" : ""), false);
     setLoading(false);
@@ -510,6 +543,7 @@
     } else {
       processToken += 1;
       processStrip.classList.add("hidden");
+      if (pendingStatus) pendingStatus.textContent = "批量识别失败，请在任务列表中重试。";
       setMessage("批量识别未成功，请查看逐项错误后重试。");
     }
   }
@@ -573,6 +607,7 @@
       ? (state.batch.items.length > 1 ? "批量识别中…" : "正在解析图纸...")
       : defaultSubmitLabel();
     buttonSpinner.classList.toggle("hidden", !loading);
+    if (loading && pendingDrawing && !pendingDrawing.hidden) pendingStatus.textContent = "正在识别，请稍候…";
   }
 
   function emptyValue(value) {
@@ -1241,7 +1276,8 @@
   }
 
   function isReviewDirty() {
-    return !!state.review.field && reviewValue.value !== state.review.baseline;
+    return !!state.review.field && (reviewValue.value !== state.review.baseline ||
+      !!(reviewReason && reviewReason.value.trim()));
   }
 
   function updateReviewActions() {
@@ -1250,6 +1286,7 @@
     if (reviewSave) reviewSave.disabled = reviewBusy || empty;
     if (reviewNa) reviewNa.disabled = reviewBusy;
     if (reviewValue) reviewValue.disabled = reviewBusy;
+    if (reviewReason) reviewReason.disabled = reviewBusy;
   }
 
   function setReviewBusy(busy) {
@@ -1316,11 +1353,45 @@
     });
   }
 
+  function renderFieldHistory(field) {
+    if (!fieldHistory || !fieldHistoryList) return;
+    const records = state.payload && state.payload.review_history;
+    const entries = Array.isArray(records)
+      ? records.filter(entry => entry && entry.before && entry.after &&
+          entry.after.field_id === field.field_id).slice().reverse()
+      : [];
+    fieldHistoryList.replaceChildren();
+    fieldHistory.hidden = !entries.length;
+    fieldHistory.open = false;
+    entries.forEach(entry => {
+      const li = document.createElement("li");
+      const display = value => emptyValue(value) ? "空" : String(value);
+      const status = record => REVIEW_TEXT[record.review_status] || "未复核";
+      li.textContent = "v" + entry.result_version + " · " +
+        display(entry.before.value) + "（" + status(entry.before) + "） → " +
+        display(entry.after.value) + "（" + status(entry.after) + "） · " + (entry.reason || "—");
+      const ids = entry.before.original_source_block_ids || entry.before.source_block_ids || [];
+      if (state.evidence.sourceKind === "ocr" && ids.some(id => id in state.evidence.indexById)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn";
+        button.textContent = "定位原文";
+        button.addEventListener("click", () => {
+          linkFieldEvidence({ source_block_ids: ids });
+          setMobilePane("center");
+        });
+        li.append(" ", button);
+      }
+      fieldHistoryList.append(li);
+    });
+  }
+
   function openReview(field) {
     if (!reviewBlock || !field) return;
     state.review.field = field;
     state.review.baseline = emptyValue(field.value) ? "" : String(field.value);
     reviewBlock.hidden = false;
+    if (reviewPlaceholder) reviewPlaceholder.hidden = true;
     markActiveField(field.field_id);
     if (reviewReload) reviewReload.hidden = true;
     if (reviewFieldTarget) {
@@ -1328,6 +1399,8 @@
       reviewFieldTarget.title = reviewFieldTarget.textContent;
     }
     reviewValue.value = state.review.baseline;
+    if (reviewReason) reviewReason.value = "";
+    renderFieldHistory(field);
     setReviewBusy(false);
     reviewState.textContent = REVIEW_TEXT[field.review_status] || "未复核";
     reviewState.setAttribute("data-status", field.review_status || "unreviewed");
@@ -1351,6 +1424,7 @@
       reviewFieldId.title = "";
     }
     if (reviewBlock) reviewBlock.hidden = true;
+    if (reviewPlaceholder) reviewPlaceholder.hidden = false;
     setReviewMessage("");
   }
   async function patchField(patch) {
@@ -1364,7 +1438,7 @@
     const docSeq = documentSeq;
     const reqSeq = ++reviewRequestSeq;
     const version = typeof task.result_version === "number" ? task.result_version : 1;
-    const body = Object.assign({ result_version: version, field_id: field.field_id, reason: "人工复核" }, patch);
+    const body = Object.assign({ result_version: version, field_id: field.field_id, reason: (reviewReason && reviewReason.value.trim()) || "人工复核" }, patch);
     // 过期判定：任务已切换、文档已重渲染，或已有更新的保存请求
     const stale = function () {
       return state.document !== doc || documentSeq !== docSeq ||
@@ -1670,6 +1744,8 @@
   function renderResult(payload, snapshot) {
     const result = payload.result || {};
     const doc = adaptDocument(payload);
+    if (typeof archiveImageButton !== "undefined" && archiveImageButton) archiveImageButton.hidden = true;
+    if (typeof archiveImageStatus !== "undefined" && archiveImageStatus) archiveImageStatus.hidden = true;
     state.document = doc;
     state.snapshot = snapshot;
     state.fieldFilter = "all";
@@ -1717,6 +1793,7 @@
     renderFieldList(doc.fields);
     renderTable(doc.fields);
     mountEvidence(payload, snapshot, doc);
+    if (typeof pendingDrawing !== "undefined" && pendingDrawing) pendingDrawing.hidden = true;
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
     emptyState.classList.add("hidden");
@@ -1741,6 +1818,15 @@
     resetPreviewUrl();
     setSampleActive("");
     setMessage("");
+    if (!pendingDrawing || pendingDrawing.hidden) return;
+    pendingDrawing.hidden = true;
+    pendingImage.removeAttribute("src");
+    const hasResult = !!state.document;
+    emptyState.classList.toggle("hidden", hasResult);
+    resultContent.classList.toggle("hidden", !hasResult);
+    copyButton.disabled = exportButton.disabled = !hasResult;
+    if (resultStatus) resultStatus.textContent = hasResult
+      ? "已载入结果 · v" + (state.document.task.result_version || "—") : "等待识别";
   }
 
   /* 坐标来源分三级：真实 OCR / 示例自带标注 / 不可用。
@@ -1993,8 +2079,9 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!guardTaskSwitch()) return;
+    if (fixturePreview || !guardTaskSwitch()) return;
     markTaskIntent();
+    const recognizeIntent = taskIntentSeq;
     if (state.batch.items.length > 1) {
       runBatch();
       return;
@@ -2026,7 +2113,7 @@
       const response = await fetch("/api/recognize", { method: "POST", body: formData });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "识别失败，请检查服务配置。");
-      if (snapshot.id !== requestSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
+      if (snapshot.id !== requestSeq || recognizeIntent !== taskIntentSeq) { URL.revokeObjectURL(snapshot.objectUrl); return; }
       completeProcessAnimation();
       closeReview();
       clearRegion();
@@ -2036,7 +2123,8 @@
       showToast("识别完成");
     } catch (error) {
       URL.revokeObjectURL(snapshot.objectUrl);
-      if (snapshot.id !== requestSeq) return;
+      if (snapshot.id !== requestSeq || recognizeIntent !== taskIntentSeq) return;
+      if (pendingStatus) pendingStatus.textContent = "识别失败，图纸仍在，可以重试。";
       processToken += 1;
       processStrip.classList.add("hidden");
       setMessage(error.message || "请求失败，请稍后重试。");
@@ -2061,8 +2149,67 @@
     renderEvidenceList();
     renderInspector(-1);
     setEvidenceSource("none", "历史快照 · 原图未载入");
-    setEvidenceNote("历史任务已载入；查询接口不返回原图，结构化结果与指定版本导出仍可使用。");
+    const hasFingerprint = /^[a-f0-9]{64}$/.test(state.document?.task.image_sha256 || "");
+    if (archiveImageButton) archiveImageButton.hidden = !hasFingerprint;
+    setEvidenceNote(hasFingerprint
+      ? "选回识别时使用的原文件，即可校验并恢复证据。"
+      : "此历史版本没有原图指纹，仍可查看结构化结果及导出。");
     if (evidenceZoom) evidenceZoom.textContent = "原图未载入";
+  }
+
+  async function restoreArchivedImage(file) {
+    const doc = state.document;
+    const fingerprint = doc?.task.image_sha256;
+    if (!file || !fingerprint || archiveImageButton.hidden) return;
+    const seq = ++archiveImageSeq;
+    const intent = taskIntentSeq;
+    const current = () => state.document === doc && seq === archiveImageSeq &&
+      intent === taskIntentSeq && !archiveImageButton.hidden;
+    const status = text => {
+      if (!current()) return;
+      archiveImageStatus.textContent = text;
+      archiveImageStatus.hidden = !text;
+    };
+    let url = "";
+    status("正在校验原图…");
+    try {
+      if (!window.crypto?.subtle) throw new Error("请通过 HTTPS 或本机地址打开系统以校验原图。");
+      const digest = await window.crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      if (!current()) return;
+      const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      if (actual !== fingerprint) throw new Error("文件与此任务的原图不一致，请选择识别时使用的文件。");
+      url = URL.createObjectURL(file);
+      const measured = await measureImage(url);
+      if (!current()) return;
+      if (!measured || measured.width !== doc.task.image_width || measured.height !== doc.task.image_height) {
+        throw new Error("浏览器无法按该任务记录的尺寸显示此原图。");
+      }
+      const realCoordinates = doc.task.coordinate_space === "original_pixels" && providerOf(state.payload) !== "demo";
+      clearRegion();
+      publishEvidence({ objectUrl: url }, measured, realCoordinates ? doc.blocks.map(toEvidenceItem) : [],
+        realCoordinates ? "ocr" : "none", realCoordinates ? "原图坐标 · OCR" : "原图坐标 · 不可用",
+        realCoordinates ? "" : "已校验原图，此任务没有可用的真实坐标。");
+      url = "";
+      resultStatus.textContent = "历史快照 · v" + doc.task.result_version + " · 原图已校验";
+      status("原图已校验");
+      if (state.review.field) {
+        renderFieldHistory(state.review.field);
+        linkFieldEvidence(state.review.field);
+      }
+    } catch (error) {
+      status(error.message || "原图校验失败，请重试。");
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+  }
+
+  if (archiveImageButton && archiveImageInput && archiveImageStatus) {
+    archiveImageButton.addEventListener("click", () => archiveImageInput.click());
+    archiveImageInput.addEventListener("change", () => {
+      const file = archiveImageInput.files[0];
+      archiveImageInput.value = "";
+      restoreArchivedImage(file);
+    });
   }
 
   async function openArchivedSnapshot(item) {
@@ -2098,6 +2245,31 @@
           state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
       setLibraryStatusText(error.message || "任务快照载入失败，请稍后重试。", "error");
     }
+  }
+
+  if (fixturePreview) {
+    document.body.classList.add("fixture-preview-mode");
+    const fixturePanel = document.getElementById("fixture-preview");
+    const fixtureButton = document.getElementById("fixture-open");
+    const fixtureStatus = document.getElementById("fixture-status");
+    fixturePanel.hidden = false;
+    emptyState.querySelector("strong").textContent = "示例结果尚未打开";
+    emptyState.querySelector("p").textContent = "点击左侧「打开示例结果」，体验原图证据和字段复核。";
+    fixtureButton.addEventListener("click", async () => {
+      fixtureButton.disabled = true;
+      try {
+        const response = await fetch("/api/drawings?page=1&page_size=10");
+        const data = await response.json();
+        if (!response.ok || !data.items?.length) throw new Error("示例结果暂不可用。");
+        await openArchivedSnapshot(data.items[0]);
+        fixtureStatus.textContent = state.document?.task.task_id === data.items[0].task_id
+          ? "示例结果已打开。选回样例原图可查看证据。" : "示例结果未打开，请重试。";
+      } catch {
+        fixtureStatus.textContent = "示例结果暂不可用，请重试。";
+      } finally {
+        fixtureButton.disabled = false;
+      }
+    });
   }
 
   function setLibraryStatusText(text, kind) {
@@ -2281,6 +2453,7 @@
     updateReviewDirtyState();
     if (!reviewBusy) setReviewMessage(isReviewDirty() ? "有未保存修改，保存后生效。" : "");
   });
+  if (reviewReason) reviewReason.addEventListener("input", updateReviewDirtyState);
   if (fieldNext) fieldNext.addEventListener("click", goToNextPendingField);
   if (pageAlertClose) pageAlertClose.addEventListener("click", hidePageAlert);
   if (batchExport) batchExport.addEventListener("click", exportBatchSummary);
