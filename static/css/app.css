@@ -1118,3 +1118,19 @@ textarea:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 待识别与复核空态按实际交互状态显示。 */
+.pending-drawing[hidden],
+.pending-drawing img[hidden],
+.review-block[hidden],
+#review-placeholder[hidden],
+.fixture-preview-mode .pane-left .pane-body > :not(#fixture-preview) { display: none; }
+.pending-drawing img {
+  max-width: 100%;
+  width: min(100%, 620px);
+  max-height: 52vh;
+  object-fit: contain;
+  border: 1px solid var(--line);
+}
+#fixture-preview > button { width: 100%; }
+.fixture-preview-mode .pane-left .pane-foot { display: none; }
