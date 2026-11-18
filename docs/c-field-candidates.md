@@ -39,3 +39,9 @@
 - 候选来源不可伪装成 OCR 块，仍使用 `value_origin=manual`；
 - 无候选时页面行为不变；
 - 后端未返回 `field_candidates` 时，页面不得自行从文件名、项目名或相近字段生成候选。
+
+## 工程条目与旧格式兼容
+
+标题栏字段、`engineering_items[].candidates`、旧格式 `result.rows[].candidates` 与补充字段统一初始化候选数组。字段内、顶层及 `result.field_candidates` 合并时按候选文本和来源去重；非法集合、空候选会被忽略，不阻断整页渲染。字段已有值时仍不展示候选。
+
+运行 `node tests/browser/candidate-shapes.cjs` 可独立验证 E01 顶层匹配、工程条目字段内候选、旧 rows、补充字段、非法集合和去重六个场景，无需启动后端。测试使用固定响应，仅验证页面消费行为，不代表真实 OCR 效果。原有采用及保存流程由 `candidates.cjs` 覆盖。
