@@ -1643,16 +1643,25 @@ def batch_hint(part: str, draft: dict, preload_name: str = "") -> str:
     obs = len(draft.get("extra_observations", []))
     dims = " / ".join(f"<code>{html_lib.escape(i['raw_text'])}</code>"
                       for i in draft["engineering_items"] if i["type"] != "tolerance")[:600]
-    src = draft.get("annotation_source", "unknown")
+    src = str(draft.get("annotation_source", "unknown"))
     provenance = (f"<p style=\"margin:5px 0;background:#eff4ff;padding:7px 10px;border-radius:6px\">"
                   f"<b>预载来源：<code>{html_lib.escape(preload_name)}</code></b> · "
-                  f"<code>annotation_source={html_lib.escape(str(src))}</code> · 共 <b>{n} 条</b>。"
-                  f"若与总览页的机器草案条目数不同，<b>以本工作台预载为准</b>（人工复核口径）。</p>")
+                  f"<code>annotation_source={html_lib.escape(src)}</code> · 共 <b>{n} 条</b>。"
+                  f"若与总览页的条数不同，<b>以本工作台预载为准</b>（B 侧 113 条定稿口径）。</p>")
+    if src == "human_draft":
+        caution = ("<b>注意</b>：这是 B 侧 113 条定稿候选，原文由人工逐条抄录，但<b>还不是真值</b>；"
+                   "请复核人<b>本人</b>对照原图逐条确认原文 / 类型 / 数量 / 单位 / 框，"
+                   "不要用 AI、OCR 或文字层比对代查。"
+                   "单位：线性 / 直径 / 螺纹 / 线性公差为 <code>mm</code>，"
+                   "角度公差（ANGLE）为 <code>deg</code>。")
+    else:
+        caution = ("<b>注意</b>：机器草案来自 PDF 嵌入文字层，<b>不是视觉核验</b>；"
+                   "请逐条回看原图确认原文与框。单位：线性 / 直径为 <code>mm</code>，"
+                   "角度公差为 <code>deg</code>。")
     return (provenance
-            + f"<p style=\"margin:5px 0\">本图已预载 <b>{n} 条</b>草案条目"
+            + f"<p style=\"margin:5px 0\">本图已预载 <b>{n} 条</b>条目"
             f"（另有 {obs} 条其它文字观察，<b>不导入工作台</b>，见总览页），其中 4 行通用公差表各自独立。"
-            f"尺寸原文：{dims or '—'}。<br>"
-            f"<b>注意</b>：机器草案来自 PDF 嵌入文字层，<b>不是视觉核验</b>；请逐条回看原图确认原文与框；"
+            f"尺寸原文：{dims or '—'}。<br>{caution}<br>"
             f"图上没有图号 / 名称 / 材料，一律留空，"
             f"Part Number 不是图号、Project 名不是 title。</p>")
 

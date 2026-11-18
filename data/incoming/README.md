@@ -35,11 +35,12 @@ e2e 跑出来的 `*_工具自测.jsonl` 属测试产物，不入库。
 python data/incoming/screen/make_batch.py
 
 # 2. 25 个单图工作台 + 25 图通用工作台（需 Pillow）
-#    --preload-dir 让工作台预载 pilot_s76 的人工导出，而不是条目更少的机器草案
+#    --preload-dir 让工作台预载 batch1-final-113 的定稿候选（113 条），
+#    另外 15 张没有定稿的图自动回退到机器草案
 python data/incoming/pilot_s76/build_workbench.py \
   --manifest data/incoming/screen/batch/manifest.json \
   --out-dir data/incoming/screen/batch \
-  --preload-dir data/incoming/pilot_s76
+  --preload-dir data/incoming/batch1-final-113
 
 # 3. 可发给队友的通用工作台（任意图纸，不绑定本数据集）
 python data/incoming/pilot_s76/build_workbench.py --generic
@@ -68,32 +69,37 @@ data/incoming/
 │       ├── index.html             25 张总览
 │       ├── 工作台_<零件号>.html    25 个单图工作台（已预载对应草案）
 │       └── 通用工作台_25图.html    一个页面切换 25 张（内嵌全部底图）
+├── batch1-final-113/              第一批定稿候选（10 份、113 条，A/C 共用，未签发）
 ├── generic/通用标注工作台.html      通用版（任意图纸、任意草案、多人各自署名，69 KB）
 ├── pilot_s76/                     工具源码 + 001001 的 AI 草案 + 原始导出 + 测试
-├── calibrated/                    25 份补过框校准留痕的草案（coarse → manual）
+├── calibrated/                    25 份补过框校准留痕的草案（coarse → manual，125 条旧口径）
 ├── provenance.json                许可链与取图记录（含 clarity 教训）
 ├── 复核人指引.md                   给两名复核人的操作说明
 ├── ATTRIBUTION.md                 署名与许可
 └── README.md                      本文件
 ```
 
-## 复核口径：第一批 10 张 = 125 条（2026-11-08 定案）
+## 复核口径：第一批 10 张 = 113 条（2026-11-18 定案）
 
-C 侧机器预审发现工作台预载只有 109 条、Issue #43 写 125 条。查证结论：**按 125 条复核**，
-工作台预载已改为 `pilot_s76/` 的人工导出（`human_draft`），不是 `screen/batch/drafts/` 的机器草案。
+11-08 曾按 125 条定案；11-13 逐图放大核对后改为 **113 条**。定稿候选在
+`batch1-final-113/`（10 份，A/C 共用），工作台预载已指向它。
 
-差的 16 条**不是生成链丢条目**，都在机器草案的 `extra_observations` 里：
-
-| 零件号 | 机器草案 / 旧预载 | 人工导出 | 差的条目在哪 |
+| 零件号 | 125 版 | 113 版 | 差异原因 |
 | --- | ---: | ---: | --- |
-| MGAALU-018004 | 14 | 18 | `1` `2` `3` `4` 独立小整数观察，人工提升为带框条目（采用 `_标注end`） |
-| MGAALU-019002 | 10 | 12 | `2` `1` 独立小整数观察 |
-| MGAALU-023001 | 16 | 21 | `2` `1` `4` `3` `5` 独立小整数观察 |
-| MGAALU-026001 | 18 | 23 | `2X 6.5` / `3.6 THRU` / `2X 7.0` / `2X 22.6` / `5X 37.7` 合并 token，人工拆出尺寸 |
+| MGAALU-018004 | 18 | 14 | `1` `2` `3` `4` 是 Bend Table 的折弯 ID（引线指向折弯线，无尺寸界线），转观察 |
+| MGAALU-019002 | 12 | 10 | `2` `1` 同上 |
+| MGAALU-023001 | 21 | 16 | `2` `1` `4` `3` `5` 同上 |
+| MGAALU-026001 | 23 | 22 | `2X Ø9.0 ↧1.0` 是同一条引线注释，合为一条；其余 9 条按完整原文补全 |
 | 其余 6 张 | 51 | 51 | 一致 |
+| **合计** | **125** | **113** | |
 
-机器草案按「小整数不硬猜成尺寸」的口径放在观察里，人工复核后把它们定为工程条目，是**人工决定**，
-不是解析缺陷。工作台顶部蓝色条会写明本图预载文件名、`annotation_source` 与条目数，便于核对。
+为什么改：`pilot_s76/` 的人工导出把 Bend Table 的 ID 标成了
+`type=linear, unit=mm, value=N`。放大原图看，这些数字只有引线指向折弯线，没有尺寸界线、
+双箭头和单位，旁边的 `10.2` / `11.6` / `108.3` 才是真尺寸；026001 的 `2X Ø9.0 ↧1.0`
+在图上就是一行斜注释。125 版保留作追溯，不再作为复核清单。
+
+`batch1-final-113/` 同时统一了单位：线性 / 直径 / 螺纹 / 线性公差为 `mm`，
+`ANGLE` 角度公差为 `deg`（图纸标题栏 `TOLERANCES UNLESS OTHERWISE SPECIFIED: MM`）。
 
 `screen/batch/manifest.json` 与总览页里的是**机器草案**条目数，仅作追溯，不作为复核口径。
 

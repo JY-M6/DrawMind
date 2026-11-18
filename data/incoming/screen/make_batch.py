@@ -420,7 +420,7 @@ code{background:#f1f3f6;border-radius:4px;padding:1px 5px;font-family:Consolas,m
 </div>
 <div class="banner warn"><b>这是机器草案，不是真值。</b> 条目与框来自 PDF 嵌入文字层
 （<code>pdftotext -bbox</code>），不是视觉识别、不是云 OCR；<b>25 张里只有 MGAALU-001001 经过人工目视复核</b>。
-所有框标 <code>coarse</code>，未经人工逐条回看不能用于 IoU；未复核、签字 0 人、<code>label_version=0</code>。<br><b>复核口径（2026-11-08）：</b>第一批 10 张按人工导出 <b>125 条</b>；25 个工作台已改为预载 <code>pilot_s76</code> 人工导出，本页下面的条目数是<b>机器文字层草案</b>口径，仅作追溯，不是复核清单。</div>
+所有框标 <code>coarse</code>，未经人工逐条回看不能用于 IoU；未复核、签字 0 人、<code>label_version=0</code>。<br><b>复核口径（2026-11-18）：</b>第一批 10 张按 <b>113 条</b>（定稿候选 <code>batch1-final-113</code>，A/C 共用）；25 个工作台预载该定稿，另外 15 张没有定稿的图回退机器草案。本页下面的条目数是<b>机器文字层草案</b>口径，仅作追溯，不是复核清单。</div>
 <div class="banner ok"><b>已按人工复核口径统一：</b>公差表 4 行各算独立条目、表头不单列；
 Part Number 不当图号、项目名不当 title、缺失字段留空；Ø 开头记 diameter。
 折弯表 / 小整数 / 视图标签 / 表头一律放「其它文字观察」由人工定夺，不硬猜成尺寸。<br>

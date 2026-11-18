@@ -1,0 +1,56 @@
+# 第一批 113 条定稿候选（B 侧确认）
+
+2026-11-18 由 B 侧定稿。这是 A/C 两边**共用的同一版**，复核、校准、导出都以本目录为准。
+
+## 与 125 / PR #46 的关系
+
+| 版本 | 条目 | 说明 |
+| --- | ---: | --- |
+| 旧工作台预载（`pilot_s76` 人工导出） | 125 | 保留作追溯，不再作为复核清单 |
+| PR #46 候选（`632c37c`） | 113 | 本目录的来源 |
+| **本目录** | **113** | 在 PR #46 候选基础上统一单位、修正底图元数据与 notes |
+
+三处差异（相对 125）：
+
+1. **018004 / 019002 / 023001 共 11 个折弯位置编号**转 `extra_observations`。它们对应各图 Bend Table 的 ID（1–4 / 1–2 / 1–5），图上只有引线指向折弯线、没有尺寸界线与双箭头，不是线性尺寸；125 版把它们记成 `type=linear, unit=mm` 是错的。
+2. **026001 的 `2X Ø9.0 ↧1.0`** 是同一条引线注释的孔径与深度，合为一条；`2X Ø3.6 THRU`、`9X M3-0.5 TAPPED HOLE ↧7.0` 按完整原文各记一条。
+3. **002001 的 `1.6 ±.8`** 补齐上下偏差 `+0.8 / −0.8`。
+
+## 单位规则
+
+图纸标题栏为 `TOLERANCES UNLESS OTHERWISE SPECIFIED: MM`，右下角单位框也是 `MM`。因此：
+
+- 线性尺寸、直径、螺纹、线性公差 → `unit = "mm"`（103 条）
+- `ANGLE ±2.0` 角度公差 → `unit = "deg"`（10 条，每图 1 条）
+
+`.X ±.50` / `.XX ±.15` 是小数位精度规则，不是英寸，单位仍是 `mm`。
+
+## MGAALU-026001 的框选口径
+
+- 框覆盖**整条引线注释的完整文字范围**，包括 `2X` / `Ø` / `THRU` / `↧深度`；不是只框数值。
+- 斜向注释用最小外接矩形，允许少量相邻笔画进入，但复核人必须在工作台里拖到**只覆盖本条注释**，不得盖住相邻标注的主体笔画。
+- 修订后仍标 `box_precision = "coarse"`，需人工校准；`gate` 会按 coarse 拦下。
+
+## 状态：未签发
+
+10 份均为 `annotation_source = human_draft`、`annotator = teammateB`、`review_status = unreviewed`、`reviewers = []`、`label_version = 0`。**不是真值，不进 test split、不计成绩。**
+
+结构检查与真值闸门：
+
+```bash
+python tools/annotation_draft.py check --draft data/incoming/batch1-final-113/MGAALU-001001_标注草案.jsonl
+python tools/annotation_draft.py gate  --draft data/incoming/batch1-final-113/MGAALU-001001_标注草案.jsonl   # 预期退出 2
+```
+
+## 复核与签发
+
+1. 复核人本人按 `data/incoming/screen/batch/img/*.png` 原图逐条核对（**不用 AI / OCR / 文字层代查**），并在 Issue #43 登记「本人逐图复核 N/10」。
+2. 定稿后签发：
+
+```bash
+python data/incoming/pilot_s76/promote_batch.py \
+  --src data/incoming/batch1-final-113 \
+  --scope-file data/incoming/review_scope_batch1.json \
+  --reviewer 复核人甲 --reviewer 复核人乙
+# 先看预览是否恰好 10 份，再追加 --commit
+```
