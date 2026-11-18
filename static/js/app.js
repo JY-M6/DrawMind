@@ -1700,9 +1700,7 @@
         unit_source: field.unit_source || "unknown",
         evidence_type: field.evidence_type || "ocr_block",
         field_status: field.field_status || field.status || "",
-        candidates: (Array.isArray(field.candidates) ? field.candidates : [])
-          .map((candidate) => normalizeFieldCandidate(candidate, field.field_id, field.type))
-          .filter(Boolean),
+        candidates: field.candidates,
       }));
 
       // 工程条目：fields 只含标题栏基础字段，尺寸/公差/螺纹等在这里，
@@ -1726,6 +1724,8 @@
           value_origin: item.value_origin || "ocr",
           unit_source: "unknown",
           evidence_type: "ocr_block",
+          field_status: item.field_status || item.status || "",
+          candidates: item.candidates,
         });
       });
 
@@ -1754,6 +1754,7 @@
           value_origin: "ocr",
           unit_source: "unknown",
           evidence_type: "unresolved",
+          candidates: [],
         });
       });
     } else {
@@ -1771,28 +1772,33 @@
         value_origin: "ocr",
         unit_source: "unknown",
         evidence_type: "unresolved",
+        field_status: row.field_status || row.status || "",
+        candidates: row.candidates,
       }));
     }
 
     const externalCandidates = rawCandidates
       .map((candidate) => normalizeFieldCandidate(candidate, "", ""))
       .filter(Boolean);
-    if (externalCandidates.length) {
-      fields.forEach((field) => {
+    // 所有入口在匹配前统一成数组，包括工程条目、旧 rows 和补充字段。
+    // 字段内候选与外部候选共用校验及去重，空集合也必须初始化。
+    fields.forEach((field) => {
+        const localCandidates = (Array.isArray(field.candidates) ? field.candidates : [])
+          .map((candidate) => normalizeFieldCandidate(candidate, field.field_id, field.type))
+          .filter(Boolean);
         const matched = externalCandidates.filter((candidate) =>
           (candidate.field_id && candidate.field_id === field.field_id) ||
           (!candidate.field_id && candidate.field && candidate.field === field.type));
-        if (!matched.length) return;
-        const seen = new Set(field.candidates.map((candidate) => candidate.value + "\u0000" + candidate.source));
-        matched.forEach((candidate) => {
+        const seen = new Set();
+        field.candidates = [];
+        localCandidates.concat(matched).forEach((candidate) => {
           const key = candidate.value + "\u0000" + candidate.source;
           if (!seen.has(key)) { field.candidates.push(candidate); seen.add(key); }
         });
         if (!field.field_status) {
-          field.field_status = matched.find((candidate) => candidate.field_status)?.field_status || "";
+          field.field_status = field.candidates.find((candidate) => candidate.field_status)?.field_status || "";
         }
-      });
-    }
+    });
 
     return {
       isContract,
@@ -2243,6 +2249,7 @@
       if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
           state.document !== documentAtStart || documentSeq !== documentSeqAtStart) return;
       if (!response.ok) throw new Error(payload.message || payload.error || "任务快照载入失败");
+      if (!guardTaskSwitch()) return;
       closeLibrary(false, false);
       closeReview();
       clearRegion();
@@ -2254,6 +2261,7 @@
         resultStatus.textContent = "历史快照 · v" + item.result_version + " · 原图未载入";
       }
       setMobilePane("center");
+      activateResultTab("structured", true);
       showToast("已载入历史快照 v" + item.result_version);
     } catch (error) {
       if (requestSeq !== archiveLoadSeq || intentSeq !== taskIntentSeq ||
@@ -2325,6 +2333,8 @@
 
   async function loadLibrary(resetPage) {
     if (!libraryBody) return;
+    // 查询或翻页代表新的操作意图，旧列表发起的快照不得再切换任务。
+    archiveLoadSeq += 1;
     const requestSeq = ++libraryQuerySeq;
     if (resetPage) state.library.page = 1;
     const params = new URLSearchParams({
@@ -2371,9 +2381,8 @@
     libraryDialog.hidden = false;
     if (libraryPageSize) libraryPageSize.value = String(state.library.pageSize);
     setLibraryStatusText("");
-    loadLibrary(true).then(() => {
-      if (libraryDrawingNumber) libraryDrawingNumber.focus();
-    });
+    if (libraryDrawingNumber) libraryDrawingNumber.focus();
+    loadLibrary(true);
   }
 
   function closeLibrary(cancelPending = true, restoreFocus = true) {

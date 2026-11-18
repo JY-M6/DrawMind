@@ -183,6 +183,40 @@ const item = (taskId, name, material = '45钢') => ({
     await page.close();
   }
 
+  // 6. 更新筛选后，旧行的快照即使成功返回也不能切走新列表
+  {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const started = deferred();
+    const archive = deferred();
+    await page.route('**/api/drawings?*', route => {
+      const filtered = new URL(route.request().url()).searchParams.get('material') === 'SUS304';
+      return route.fulfill({ json: {
+        items: filtered ? [item(B, '新筛选', 'SUS304')] : [item(A, '旧快照')],
+        total: 1, page: 1, page_size: 20,
+      } });
+    });
+    await page.route(/\/api\/tasks\/a{32}\?result_version=1$/, async route => {
+      started.resolve();
+      await archive.promise;
+      await route.fulfill({ json: payload(A, '旧快照') });
+    });
+    await page.goto('http://127.0.0.1:5000/');
+    await page.click('#library-button');
+    await page.locator('.library-open').click();
+    await started.promise;
+    await page.fill('#library-material', 'SUS304');
+    await page.click('#library-filters button[type="submit"]');
+    await page.waitForSelector('.library-open[data-task-id="' + B + '"]');
+    const received = page.waitForResponse(/\/api\/tasks\/a{32}\?result_version=1$/);
+    archive.resolve();
+    await (await received).finished();
+    await page.waitForTimeout(250);
+    const visible = await page.locator('#library-dialog').isVisible();
+    const task = await page.locator('#result-task-id').getAttribute('title');
+    check('新筛选完成后旧快照不会关闭图纸库或切换任务', visible && task !== A, task);
+    await page.close();
+  }
+
   await browser.close();
   const bad = results.filter(item => !item.ok);
   console.log('\n===== ' + (results.length - bad.length) + '/' + results.length + ' 图纸库竞态回归通过 =====');
