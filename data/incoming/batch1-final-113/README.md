@@ -31,6 +31,13 @@
 - 斜向注释用最小外接矩形，允许少量相邻笔画进入，但复核人必须在工作台里拖到**只覆盖本条注释**，不得盖住相邻标注的主体笔画。
 - 修订后仍标 `box_precision = "coarse"`，需人工校准；`gate` 会按 coarse 拦下。
 
+## 框精度与留痕（2026-11-19 明确）
+
+`box_precision = "manual"` 表示**本人目视确认过这个框**，不要求一定拖动过；坐标未变也可以标 `manual`。
+但 `calibration` 必须如实写明 `by`（本人）、`action`、`recorded_by`（由助手/脚本整理时必须写）、
+`coordinates_changed`；目视发现框带入相邻笔画时必须真的拖动并在 `box_adjustments` 留痕。
+没看过的条目不准标 `manual`，也不准代签。
+
 ## 状态：未签发
 
 10 份均为 `annotation_source = human_draft`、`annotator = teammateB`、`review_status = unreviewed`、`reviewers = []`、`label_version = 0`。**不是真值，不进 test split、不计成绩。**
