@@ -1,0 +1,141 @@
+{
+  "compared_on": "2026-11-21",
+  "mode": "文件内容与结构比对，不代替本人目视复核或签字",
+  "A_zip_sha256": "bec435edbce0821b76aa23928d9aa502520b6efc1c9e6179cd9ad218a801d9b0",
+  "C_zip_sha256": "92fb5b27a8d8b1b93dfef653fa9a51c1a4702e6fc594dbda54ea429d4e3431cb",
+  "samples": 10,
+  "items": 113,
+  "results": [
+    {
+      "sample_id": "s76-MGAALU-001001",
+      "items": 7,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-002001",
+      "items": 7,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-003001",
+      "items": 6,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-009005",
+      "items": 11,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-012010",
+      "items": 13,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-018004",
+      "items": 14,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-019002",
+      "items": 10,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-023001",
+      "items": 16,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAALU-026001",
+      "items": 22,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    },
+    {
+      "sample_id": "s76-MGAFIL-001003",
+      "items": 7,
+      "fields_equal": true,
+      "engineering_items_equal": true,
+      "image_metadata_equal": true,
+      "single_matches_combined": true,
+      "different_metadata_keys": [
+        "calibration",
+        "notes",
+        "prelabel_source"
+      ]
+    }
+  ],
+  "conclusion": "10 张 / 113 条内容、坐标及结构字段完全一致；差异仅为各自校准声明、来源记录与说明。两包均未签发。"
+}
