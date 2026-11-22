@@ -38,25 +38,34 @@
 `coordinates_changed`；目视发现框带入相邻笔画时必须真的拖动并在 `box_adjustments` 留痕。
 没看过的条目不准标 `manual`，也不准代签。
 
-## 状态：未签发
+## 状态：草案（本目录）／真值已签发（`../truth/`）
 
-10 份均为 `annotation_source = human_draft`、`annotator = teammateB`、`review_status = unreviewed`、`reviewers = []`、`label_version = 0`。**不是真值，不进 test split、不计成绩。**
+本目录 10 份仍是 `annotation_source = human_draft`、`annotator = teammateB`、`review_status = unreviewed`、`reviewers = []`、`label_version = 0`，且 **113 条 `box_precision = "coarse"`**——它是 A/C 共用的**未校准定稿**，本身不是真值。
 
-结构检查与真值闸门：
+2026-11-22 已按复核人导出的校准稿签发到 `data/incoming/truth/`：
+
+- 签发输入：A 侧校准导出 `s76-*_A校准草案.jsonl`（113 条 `manual`，`calibration.by = JY-M6`，`recorded_by = Codex`）；内容与本目录逐条一致，只多框精度与校准留痕。
+- 交叉证据：C 侧包 `92fb5b27…` 与 A 包 `bec435ed…` 的 113 条条目、框坐标、`manual` 精度逐条一致。
+- 复核人：`JY-M6` + `nirvana894466`；标注者 `teammateB` 未参与复核。
+- 结果：10 份 `approved`、`label_version = 1`、`promoted_from = human_draft`，`gate` 10/10 通过；明细见 `../truth/签名记录.json`。
+
+**直接对本目录执行 `--src` 签发会被闸门拒绝（coarse）**，这是设计：必须先用复核人导出的校准稿。
+
+结构检查与真值闸门（对本目录）：
 
 ```bash
 python tools/annotation_draft.py check --draft data/incoming/batch1-final-113/MGAALU-001001_标注草案.jsonl
-python tools/annotation_draft.py gate  --draft data/incoming/batch1-final-113/MGAALU-001001_标注草案.jsonl   # 预期退出 2
+python tools/annotation_draft.py gate  --draft data/incoming/batch1-final-113/MGAALU-001001_标注草案.jsonl   # 预期退出 2（coarse）
 ```
 
 ## 复核与签发
 
 1. 复核人本人按 `data/incoming/screen/batch/img/*.png` 原图逐条核对（**不用 AI / OCR / 文字层代查**），并在 Issue #43 登记「本人逐图复核 N/10」。
-2. 定稿后签发：
+2. 复核人从工作台导出校准稿（`box_precision = manual` + `calibration` 留痕），再对该目录签发：
 
 ```bash
 python data/incoming/pilot_s76/promote_batch.py \
-  --src data/incoming/batch1-final-113 \
+  --src <复核人校准导出目录> \
   --scope-file data/incoming/review_scope_batch1.json \
   --reviewer 复核人甲 --reviewer 复核人乙
 # 先看预览是否恰好 10 份，再追加 --commit

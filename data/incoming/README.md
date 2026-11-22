@@ -69,7 +69,8 @@ data/incoming/
 │       ├── index.html             25 张总览
 │       ├── 工作台_<零件号>.html    25 个单图工作台（已预载对应草案）
 │       └── 通用工作台_25图.html    一个页面切换 25 张（内嵌全部底图）
-├── batch1-final-113/              第一批定稿候选（10 份、113 条，A/C 共用，未签发）
+├── batch1-final-113/              第一批未校准定稿（10 份、113 条，coarse，A/C 共用）
+├── truth/                         第一批已签发真值（10 份、113 条，approved、v=1）+ 签名记录.json
 ├── generic/通用标注工作台.html      通用版（任意图纸、任意草案、多人各自署名，69 KB）
 ├── pilot_s76/                     工具源码 + 001001 的 AI 草案 + 原始导出 + 测试
 ├── calibrated/                    25 份补过框校准留痕的草案（coarse → manual，125 条旧口径）
@@ -102,6 +103,17 @@ data/incoming/
 `ANGLE` 角度公差为 `deg`（图纸标题栏 `TOLERANCES UNLESS OTHERWISE SPECIFIED: MM`）。
 
 `screen/batch/manifest.json` 与总览页里的是**机器草案**条目数，仅作追溯，不作为复核口径。
+
+## 第一批已签发：113 条（2026-11-22）
+
+`batch1-final-113/` 本身是**未校准定稿**（113 条 `coarse`），直接对它签发会被闸门拒绝。实际签发用的是复核人导出的校准稿：
+
+- **输入**：A 侧校准导出 `s76-*_A校准草案.jsonl`，113 条 `manual`，`calibration.by = JY-M6`、`recorded_by = Codex`、`coordinates_changed = false`；内容与 `batch1-final-113/` 逐条一致，只多框精度与校准留痕。
+- **交叉证据**：C 侧包与 A 侧包的 113 条条目、框坐标、`manual` 精度逐条一致；两包 SHA256 分别为 `bec435ed…a801d9b0`（A）、`92fb5b27…d4e3431cb`（C）。
+- **复核人**：`JY-M6` + `nirvana894466`；标注者 `teammateB` 不是复核人。
+- **结果**：`data/incoming/truth/` 10 份、113 条，`review_status = approved`、`label_version = 1`、`promoted_from = human_draft`，`gate` 10/10 通过。逐份哈希、来源包与核验结论见 `truth/签名记录.json`。
+
+真值可以进 test split、参与评分；`batch1-final-113/` 保留为可追溯的定稿基线。
 
 ## 签发范围：只签已复核的 10 张
 
