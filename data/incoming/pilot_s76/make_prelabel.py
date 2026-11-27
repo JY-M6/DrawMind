@@ -20,7 +20,18 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 
 HERE = Path(__file__).resolve().parent
-IMG = HERE / "sample_2400.png"
+IMG = next(
+    (
+        p
+        for p in (
+            HERE / "sample_2400.png",
+            HERE.parent / "truth" / "img" / "MGAALU-001001.png",
+            HERE.parent / "screen" / "batch" / "img" / "MGAALU-001001.png",
+        )
+        if p.exists()
+    ),
+    HERE / "sample_2400.png",
+)
 DRAFT = HERE / "AI预标注草案.jsonl"          # 单行 JSONL，给工作台导入
 READABLE = HERE / "AI预标注草案_可读.json"     # pretty，给人看
 OVERLAY = HERE / "AI预标注_叠加.png"

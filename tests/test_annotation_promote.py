@@ -532,3 +532,84 @@ def test_batch_promote_rejects_placeholder_reviewers(tmp_path):
                   "--reviewer", "probe_B", "--reviewer", "复核人甲", "--commit")
     assert result.returncode == 2
     assert "占位符" in result.stdout
+
+
+def test_signed_truth_verifies_and_packages_deterministically(tmp_path):
+    """签发真值目录应保留 10 张原版底图与 LF JSONL，校验与确定性打包可重复。"""
+    import shutil
+    import zipfile
+
+    pkg_tool = REPO / "data" / "incoming" / "pilot_s76" / "package_signed_truth.py"
+    zip1 = tmp_path / "pkg1.zip"
+    zip2 = tmp_path / "pkg2.zip"
+    r1 = _run(str(pkg_tool), "--verify", "--out", str(zip1), "--json")
+    r2 = _run(str(pkg_tool), "--skip-gate", "--out", str(zip2), "--json")
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    d1 = json.loads(r1.stdout)
+    d2 = json.loads(r2.stdout)
+    assert d1["samples"] == 10
+    assert d1["items"] == 113
+    assert d1["split"] == "dev"
+    assert d1["zip_sha256"] == d2["zip_sha256"]
+    with zipfile.ZipFile(zip1, "r") as zf:
+        names = set(zf.namelist())
+    assert len(names) == 22
+    assert "SHA256SUMS.txt" in names
+    assert "签名记录.json" in names
+    assert "img/MGAALU-001001.png" in names
+
+    broken = tmp_path / "truth_copy"
+    shutil.copytree(REPO / "data" / "incoming" / "truth", broken)
+    (broken / "img" / "MGAALU-001001.png").write_bytes(b"corrupted")
+    bad = _run(str(pkg_tool), "--skip-gate", "--truth-dir", str(broken))
+    assert bad.returncode != 0
+    assert "SHA256" in (bad.stdout + bad.stderr)
+
+
+def test_workbench_structured_fields_and_box_adjustments_pass_promote_gate(tmp_path):
+    """工作台改框导出保留的 quantity/tolerance/depth/thread/fit_code/box_adjustments 应通过签发闸门。"""
+    draft = _draft("s_wb_struct")
+    draft["engineering_items"] = [
+        {
+            "type": "thread",
+            "raw_text": "9X M3-0.5 TAPPED HOLE ↧7.0",
+            "region": "drawing_area",
+            "value": 3.0,
+            "unit": "mm",
+            "quantity": 9,
+            "tolerance": {"upper": 0.05, "lower": -0.02},
+            "thread": {"standard": "metric", "nominal": 3.0, "pitch": 0.5},
+            "fit_code": "H7",
+            "depth": 7.0,
+            "through": False,
+            "box": [0.12, 0.20, 0.36, 0.25],
+            "box_precision": "manual",
+            "box_adjustments": [
+                {"old_box": [0.10, 0.20, 0.35, 0.25], "new_box": [0.12, 0.20, 0.36, 0.25], "by": "复核人甲"}
+            ],
+        }
+    ]
+    draft_path = tmp_path / "wb_struct.jsonl"
+    _write(draft_path, draft)
+    chk = _run(str(TOOL), "check", "--draft", str(draft_path))
+    assert chk.returncode == 0, chk.stdout + chk.stderr
+
+    truth_path = tmp_path / "wb_truth.jsonl"
+    prom = _run(
+        str(TOOL), "promote", "--draft", str(draft_path), "--out", str(truth_path),
+        "--reviewer", REVIEWERS[0], "--reviewer", REVIEWERS[1],
+    )
+    assert prom.returncode == 0, prom.stdout + prom.stderr
+    gate = _run(str(TOOL), "gate", "--draft", str(truth_path))
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+
+    signed = json.loads(truth_path.read_text(encoding="utf-8").splitlines()[0])
+    item = signed["engineering_items"][0]
+    assert item["quantity"] == 9
+    assert item["tolerance"] == {"upper": 0.05, "lower": -0.02}
+    assert item["depth"] == 7.0
+    assert item["through"] is False
+    assert item["fit_code"] == "H7"
+    assert item["thread"]["pitch"] == 0.5
+    assert len(item["box_adjustments"]) == 1

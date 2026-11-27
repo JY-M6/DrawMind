@@ -153,7 +153,20 @@ def main() -> int:
 
     probe = tmp / "intake"
     probe.mkdir()
-    shutil.copy2(HERE / "sample_2400.png", probe / "sample_2400.png")
+    sample_img = next(
+        (
+            p
+            for p in (
+                HERE / "sample_2400.png",
+                HERE.parent / "truth" / "img" / "MGAALU-001001.png",
+                HERE.parent / "screen" / "batch" / "img" / "MGAALU-001001.png",
+            )
+            if p.exists()
+        ),
+        None,
+    )
+    assert sample_img is not None, "缺少核验底图（truth/img/MGAALU-001001.png 或 sample_2400.png）"
+    shutil.copy2(sample_img, probe / "sample_2400.png")
     intake_ann = probe / "annotations.jsonl"
     intake_ann.write_text(json.dumps(intake_row, ensure_ascii=False) + "\n", encoding="utf-8")
     intake_out = HERE / "入库清单_格式预览.jsonl"

@@ -9,24 +9,14 @@
 > `tools/annotation_draft.py gate` 对每一份都会阻断。它们只能作为「预标注校准集」，
 > 不能进 test split、不能计入识别准确率。
 
-## 为什么工作台 HTML 和工作台底图必须进 Git
+## 交付口径：只保留源数据与固定签发输入，不追踪生成产物
 
-仓库的 `data/.gitignore` 是 `*`，默认不让数据进库；本目录是**显式强制加入**的白名单。
-评审意见提出「生成物不该入库」，这条规则本身没错，但放在这里会挡住正在做的事，理由三条：
+仓库的 `data/.gitignore` 为 `*`，只有显式强制追踪的源文件与签发真值输入进库：
 
-1. **标注是关键路径，不能卡在环境上。** 这 25 个工作台是给复核人（A/C）用的，他们不是开发者。
-   进库后 `git clone` 完双击 HTML 就能标；不入库则要先装 poppler、Pillow、建 venv 再跑两个脚本。
-   实测本机直接 `python build_workbench.py --help` 会 `ModuleNotFoundError: No module named 'PIL'`，
-   必须切到 `.venv/Scripts/python.exe`——把最容易失败的一步放在复核人动手之前，等于用进度换洁癖。
-2. **可复现 ≠ 每次都要复现。** `manifest.json` 记录了每张底图的 sha256，重建后能逐张比对；
-   但复核人需要的是「现在就能打开标注」，不是「先证明你能重建」。生成物入库是交付，
-   不是把构建产物当源码。
-3. **成本一次性且封顶。** 25 张图像与图纸一一对应，图纸不变就不会再增长；
-   入的是明确 CC BY-SA 4.0 的 25 张图及其渲染，不含任何凭证、个人配置或授权范围外的图纸。
-
-所以本目录提交：PDF 原件、标注数据（`drafts/` `calibrated/` `pilot_s76/*.jsonl`）、
-工具与测试、来源清单，以及**内嵌底图的工作台 HTML / 底图 / 叠加图**。
-e2e 跑出来的 `*_工具自测.jsonl` 属测试产物，不入库。
+- **移出 Git 追踪的生成物**：`screen/batch/overlay/*.png`、`screen/batch/img/*.png`、`pilot_s76/sample_2400.png`，以及 `工作台_*.html` / `通用工作台_25图.html` / `index.html` / `标注工作台.html` / `通用标注工作台.html` 均属可本地重建产物，已通过 `git rm --cached` 移出 PR #42 索引。
+- **固定保存的首批签发资产**：`data/incoming/truth/` 下保留 **10 份签发 JSONL + 10 张原版签发底图（`truth/img/*.png`）+ `签名记录.json` + `SHA256SUMS.txt`**。由于不同主机 Poppler 版本重渲可能导致 PNG 像素字节差异（2026-11-23 复审验证 Poppler 25.07.0 重渲仅 1/25 张哈希与初版一致），为保证 `image_sha256`、`file_sha256` 与 `gate` 长期可核验，原版 10 张签发底图以二进制精确锁定在 `truth/img/` 中。
+- **统一校验与确定性打包**：运行 `data/incoming/pilot_s76/package_signed_truth.py --verify --out <zip>` 可一键验证全部 21 份签发文件哈希（含 LF 行尾检查）、图像尺寸、`dev` 口径与 `annotation_draft.py gate` 10/10 通过，并写出确定性 SHA256 的打包件。
+- **不进库测试产物**：e2e 跑出来的 `*_工具自测.jsonl` 与 `入库清单_格式预览.jsonl` 属临时测试产物。
 
 若只想本地重建（例如换机器或图纸更新），三步：
 
@@ -44,12 +34,14 @@ python data/incoming/pilot_s76/build_workbench.py \
 
 # 3. 可发给队友的通用工作台（任意图纸，不绑定本数据集）
 python data/incoming/pilot_s76/build_workbench.py --generic
+# 4. 校验并打包首批已签发真值（无需 Poppler，直接验证 truth/ 与 truth/img/）
+python data/incoming/pilot_s76/package_signed_truth.py --verify --out 核验记录/batch1-truth-signed-v1.zip
 ```
 
-Windows 下用项目环境：`.venv/Scripts/python.exe <上面的脚本>`。第 1 步只覆盖机器产物，
-`calibrated/` 与 `pilot_s76/` 下的人工草案不会被改动。
+Windows 下若使用系统 Python 复用项目虚拟环境依赖，设置 `PYTHONPATH="$PWD\.venv\Lib\site-packages"` 与 `PYTHONUTF8="1"`（Linux/macOS 直接用 `.venv/bin/python`）。第 1 步只覆盖机器产物，
+`truth/`、`calibrated/` 与 `pilot_s76/` 下的标注资产不会被改动。`build_workbench.py` 已合并工作台结构化字段保留修复（拖动/缩放框并导出时完整保留 `quantity`、`tolerance`、`thread`、`fit_code`、`depth`、`through` 等字段）。
 
-重建所需的脚本都在库内：`screen/make_batch.py`（渲染 + 草案 + 叠加图 + 总览）、
+重渲与校验所需的脚本都在库内：`screen/make_batch.py`（渲染 + 草案 + 叠加图 + 总览）、
 `screen/verify_batch.py`（PDF / 底图 sha256 校验）、`screen/fetch_missing.py`（补取被限流的原件）、
 `screen/candidate_pool.json` 与 `pilot_s76/build_workbench.py`。取图需要代理时设 `DM_PROXY`，
 脚本不写死任何本机代理或凭证；叠加图字体有跨平台兜底。
@@ -64,15 +56,14 @@ data/incoming/
 │   └── batch/
 │       ├── manifest.json          25 张的零件号 / 底图 / 草案 / sha256 / 条目数
 │       ├── drafts/                25 份机器草案（来自 PDF 文字层，未人工核对）
-│       ├── img/                   25 张 2400px 底图（由 PDF 渲染，进仓库）
-│       ├── overlay/               25 张编号叠加图（核对用，进仓库）
-│       ├── index.html             25 张总览
-│       ├── 工作台_<零件号>.html    25 个单图工作台（已预载对应草案）
-│       └── 通用工作台_25图.html    一个页面切换 25 张（内嵌全部底图）
+│       ├── img/                   25 张 2400px 底图（本地重建产物，不入库）
+│       ├── overlay/               25 张编号叠加图（本地重建产物，不入库）
+│       ├── index.html             25 张总览（本地重建产物，不入库）
+│       ├── 工作台_<零件号>.html    25 个单图工作台（本地重建产物，不入库）
+│       └── 通用工作台_25图.html    25 图通用工作台（本地重建产物，不入库）
 ├── batch1-final-113/              第一批未校准定稿（10 份、113 条，coarse，A/C 共用）
-├── truth/                         第一批已签发真值（10 份、113 条，approved、v=1）+ 签名记录.json
-├── generic/通用标注工作台.html      通用版（任意图纸、任意草案、多人各自署名，69 KB）
-├── pilot_s76/                     工具源码 + 001001 的 AI 草案 + 原始导出 + 测试
+├── truth/                         第一批已签发真值（10 份、113 条 + 10 张原版底图 img/ + 签名记录.json + SHA256SUMS.txt）
+├── pilot_s76/                     工具源码（含 package_signed_truth.py）+ 草案 + Playwright 测试
 ├── calibrated/                    25 份补过框校准留痕的草案（coarse → manual，125 条旧口径）
 ├── provenance.json                许可链与取图记录（含 clarity 教训）
 ├── 复核人指引.md                   给两名复核人的操作说明
@@ -111,9 +102,9 @@ data/incoming/
 - **输入**：A 侧校准导出 `s76-*_A校准草案.jsonl`，113 条 `manual`，`calibration.by = JY-M6`、`recorded_by = Codex`、`coordinates_changed = false`；内容与 `batch1-final-113/` 逐条一致，只多框精度与校准留痕。
 - **交叉证据**：C 侧包与 A 侧包的 113 条条目、框坐标、`manual` 精度逐条一致；两包 SHA256 分别为 `bec435ed…a801d9b0`（A）、`92fb5b27…d4e3431cb`（C）。
 - **复核人**：`JY-M6` + `nirvana894466`；标注者 `teammateB` 不是复核人。
-- **结果**：`data/incoming/truth/` 10 份、113 条，`review_status = approved`、`label_version = 1`、`promoted_from = human_draft`，`gate` 10/10 通过。逐份哈希、来源包与核验结论见 `truth/签名记录.json`。
+- **结果**：`data/incoming/truth/` 10 份、113 条（含 `truth/img/` 10 张原版签发底图与 `SHA256SUMS.txt`），`review_status = approved`、`label_version = 1`、`promoted_from = human_draft`，`gate` 10/10 通过。逐份哈希、来源包与核验结论见 `truth/签名记录.json`。
 
-真值可以进 test split、参与评分；`batch1-final-113/` 保留为可追溯的定稿基线。
+首批 10 张已签发真值与本批其余 15 张同属 System76 Thelio Mega R1 同源产品图纸，**当前已按「首批已签发，用于 dev 开发校准」口径入库，不可进 test split，也不计入独立测试准确率**；`batch1-final-113/` 保留为可追溯的定稿基线。
 
 ## 签发范围：只签已复核的 10 张
 
@@ -183,12 +174,12 @@ python tools/annotation_draft.py gate --draft data/incoming/calibrated/MGAALU-00
 - `MGAALU-018004` 有两份导出（`标注草案` 14 条 / `标注end` 18 条），**采用 `标注end`**；
   曾有一份误命名为 018004、内容实为 019002 的中版，已删除，019002 以
   `MGAALU-019002_标注草案.jsonl` 为准；
-- 生成 2400px 底图时 `pilot_s76/sample_2400.png` 是 001001 的底图，其余在 `screen/batch/img/`。
+- 首批 10 张原版签发底图固定保存在 `truth/img/`；本地重渲全量 25 张底图时，`pilot_s76/sample_2400.png` 对应 001001，其余在 `screen/batch/img/`。
 
 ## 测试
 
 `pilot_s76/test_*.cjs` 共 10 组 Playwright 端到端测试（工作台交互、导出、存储降级、
-换图绑定、框拖动、通用模式等），依赖本机 Edge/Chromium，直接跑（工作台已在库内）：
+换图绑定、框拖动与结构化字段保留 `[A]-[D]`、通用模式等），依赖本机 Edge/Chromium 与本地生成的工作台 HTML。若在新克隆仓库尚未生成工作台 HTML，可先运行上文 `build_workbench.py`：
 
 ```bash
 cd data/incoming/pilot_s76

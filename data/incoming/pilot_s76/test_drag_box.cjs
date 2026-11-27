@@ -189,6 +189,166 @@ async function stateOf(page) {
   checks.single_page_works = b1.precision === 'manual' && b1.adjustments === 1
     && JSON.stringify(b1.box) !== JSON.stringify(b0.box);
 
+  // ===== C. 改框 + 刷新后导出仍保留数量、公差、深度与螺纹字段 =====
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm_drag_struct_'));
+  const pickImg = part => {
+    for (const rel of [`../screen/batch/img/${part}.png`, `../truth/img/${part}.png`]) {
+      const p = path.resolve(HERE, rel);
+      if (fs.existsSync(p)) return p;
+    }
+    throw new Error(`找不到 ${part} 测试底图`);
+  };
+  try {
+    const ctx3 = await browser.newContext({ acceptDownloads: true, viewport: { width: 1500, height: 1000 } });
+    const p3 = await ctx3.newPage();
+    p3.on('pageerror', e => errors.push('C:' + String(e)));
+
+    // 1) 真实定稿 MGAALU-026001（含 quantity / thread）+ MGAALU-002001（含 tolerance）+ 显式 depth/through/fit_code 用例
+    const img26 = pickImg('MGAALU-026001');
+    const draft26Raw = JSON.parse(fs.readFileSync(path.resolve(HERE, '../batch1-final-113/MGAALU-026001_标注草案.jsonl'), 'utf8').trim());
+    const draft02Raw = JSON.parse(fs.readFileSync(path.resolve(HERE, '../batch1-final-113/MGAALU-002001_标注草案.jsonl'), 'utf8').trim());
+    const tolItem = draft02Raw.engineering_items.find(i => i.tolerance);
+    // 补充一条同时携带 quantity + tolerance + depth + through + fit_code 的条目做完整覆盖
+    const synthStructItem = {
+      type: 'diameter',
+      raw_text: '2X Ø9.0 +0.05/-0.02 ↧7.0',
+      value: 9.0,
+      unit: 'mm',
+      confidence: 'high',
+      box: [0.32, 0.32, 0.42, 0.36],
+      box_precision: 'coarse',
+      region: 'drawing_area',
+      note: '改框结构化保留回归样例',
+      quantity: 2,
+      tolerance: { upper: 0.05, lower: -0.02 },
+      depth: 7.0,
+      through: false,
+      fit_code: 'H7',
+    };
+    const combinedDraft = {
+      ...draft26Raw,
+      engineering_items: [
+        draft26Raw.engineering_items[0], // 9X M3-0.5 TAPPED HOLE ↧7.0 (quantity=9, thread={pitch:0.5})
+        { ...tolItem, box: [0.20, 0.22, 0.28, 0.26] }, // 1.6 ±.8 (tolerance={upper:0.8,lower:-0.8})
+        synthStructItem,
+        ...draft26Raw.engineering_items.slice(1),
+      ],
+    };
+    const combinedDraftPath = path.join(tmpDir, 'MGAALU-026001_struct_test.jsonl');
+    fs.writeFileSync(combinedDraftPath, JSON.stringify(combinedDraft) + '\n', 'utf8');
+
+    await p3.goto(pathToFileURL(PAGE).href, { waitUntil: 'load' });
+    await p3.waitForTimeout(300);
+    await p3.setInputFiles('#image-files', img26);
+    await p3.waitForTimeout(350);
+    await p3.setInputFiles('#file', combinedDraftPath);
+    await p3.waitForTimeout(450);
+    await p3.fill('#annotator', 'drag-struct-C');
+
+    // 分别拖动前 3 条（0: quantity+thread, 1: tolerance, 2: quantity+tolerance+depth+through+fit_code）并拉伸第 3 条右边手柄
+    const ids3 = await p3.evaluate(() => window.__workbench.state.items.slice(0, 3).map(x => x.id));
+    for (let idx = 0; idx < ids3.length; idx++) {
+      const targetId = ids3[idx];
+      await p3.evaluate(id => {
+        const el = document.querySelector(`.bx[data-id="${id}"]`);
+        if (el) el.scrollIntoView({ block: 'center', inline: 'center' });
+      }, targetId);
+      await p3.waitForTimeout(150);
+      const rc = await boxRect(p3, targetId);
+      await p3.mouse.move(rc.x + rc.w / 2, rc.y + rc.h / 2);
+      await p3.mouse.down();
+      await p3.mouse.move(rc.x + rc.w / 2 + 22, rc.y + rc.h / 2 + 14, { steps: 4 });
+      await p3.mouse.up();
+      await p3.waitForTimeout(150);
+      if (idx === 2) {
+        const rc2 = await boxRect(p3, targetId);
+        await p3.mouse.move(rc2.x + rc2.w - 2, rc2.y + rc2.h / 2);
+        await p3.mouse.down();
+        await p3.mouse.move(rc2.x + rc2.w - 2 + 30, rc2.y + rc2.h / 2, { steps: 4 });
+        await p3.mouse.up();
+        await p3.waitForTimeout(150);
+      }
+    }
+
+    // 刷新页面验证 localStorage 持久化和恢复后仍保留 structured 字段（用 #file 补选底图以保留已标条目）
+    await p3.reload({ waitUntil: 'load' });
+    await p3.waitForTimeout(350);
+    await p3.setInputFiles('#file', img26);
+    await p3.waitForTimeout(400);
+
+    const dl3Promise = p3.waitForEvent('download', { timeout: 8000 }).catch(() => null);
+    await p3.click('#export-draft');
+    const dl3 = await dl3Promise;
+    let row3 = null;
+    if (dl3) {
+      const outPath = path.join(tmpDir, 'exported_struct.jsonl');
+      await dl3.saveAs(outPath);
+      row3 = JSON.parse(fs.readFileSync(outPath, 'utf8').trim());
+    }
+    const it0 = row3 && row3.engineering_items[0];
+    const it1 = row3 && row3.engineering_items[1];
+    const it2 = row3 && row3.engineering_items[2];
+    console.log('[C] 改框+刷新导出保留结构化字段:', row3 ? {
+      it0_qty: it0.quantity, it0_thread: it0.thread, it0_prec: it0.box_precision,
+      it1_tol: it1.tolerance, it1_prec: it1.box_precision,
+      it2_qty: it2.quantity, it2_tol: it2.tolerance, it2_depth: it2.depth, it2_through: it2.through, it2_fit: it2.fit_code, it2_prec: it2.box_precision,
+      adj: (row3.box_adjustments || []).length,
+    } : '未导出');
+    checks.c_exported = !!row3;
+    checks.c_keeps_quantity_and_thread = !!it0 && it0.quantity === 9 && JSON.stringify(it0.thread) === JSON.stringify({ pitch: 0.5 }) && it0.box_precision === 'manual';
+    checks.c_keeps_tolerance = !!it1 && JSON.stringify(it1.tolerance) === JSON.stringify({ upper: 0.8, lower: -0.8 }) && it1.box_precision === 'manual';
+    checks.c_keeps_depth_and_all = !!it2
+      && it2.quantity === 2
+      && JSON.stringify(it2.tolerance) === JSON.stringify({ upper: 0.05, lower: -0.02 })
+      && it2.depth === 7.0
+      && it2.through === false
+      && it2.fit_code === 'H7'
+      && it2.box_precision === 'manual'
+      && JSON.stringify(it2.box) !== JSON.stringify(synthStructItem.box);
+    checks.c_has_all_adjustments = !!row3 && (row3.box_adjustments || []).length === 4;
+
+    // 2) 批量单图预载工作台（工作台_MGAALU-026001.html）：改框第 1 条（含 quantity=9, thread.pitch=0.5）后刷新再导出
+    const wb26 = path.resolve(HERE, '../screen/batch/工作台_MGAALU-026001.html');
+    if (fs.existsSync(wb26)) {
+      const ctx4 = await browser.newContext({ acceptDownloads: true, viewport: { width: 1500, height: 1000 } });
+      const p4 = await ctx4.newPage();
+      p4.on('pageerror', e => errors.push('D:' + String(e)));
+      await p4.goto(pathToFileURL(wb26).href, { waitUntil: 'load' });
+      await p4.waitForTimeout(350);
+      await p4.fill('#annotator', 'drag-struct-D');
+      const id4 = await p4.evaluate(() => window.__workbench.state.items[0].id);
+      await p4.evaluate(id => {
+        const el = document.querySelector(`.bx[data-id="${id}"]`);
+        if (el) el.scrollIntoView({ block: 'center', inline: 'center' });
+      }, id4);
+      await p4.waitForTimeout(200);
+      const rc4 = await boxRect(p4, id4);
+      await p4.mouse.move(rc4.x + rc4.w / 2, rc4.y + rc4.h / 2);
+      await p4.mouse.down();
+      await p4.mouse.move(rc4.x + rc4.w / 2 + 18, rc4.y + rc4.h / 2 + 12, { steps: 4 });
+      await p4.mouse.up();
+      await p4.waitForTimeout(200);
+      await p4.reload({ waitUntil: 'load' });
+      await p4.waitForTimeout(350);
+      const dl4Promise = p4.waitForEvent('download', { timeout: 8000 }).catch(() => null);
+      await p4.click('#export-draft');
+      const dl4 = await dl4Promise;
+      let row4 = null;
+      if (dl4) {
+        const out4 = path.join(tmpDir, 'exported_wb26.jsonl');
+        await dl4.saveAs(out4);
+        row4 = JSON.parse(fs.readFileSync(out4, 'utf8').trim());
+      }
+      const d0 = row4 && row4.engineering_items[0];
+      console.log('[D] 预载工作台改框+刷新导出:', d0 ? { raw: d0.raw_text, qty: d0.quantity, thread: d0.thread, prec: d0.box_precision } : '未导出');
+      checks.d_preloaded_wb_keeps_struct = !!d0 && d0.quantity === 9 && JSON.stringify(d0.thread) === JSON.stringify({ pitch: 0.5 }) && d0.box_precision === 'manual';
+      await ctx4.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
   checks.no_js_errors = errors.length === 0;
 
   console.log('\n未通过项:', Object.entries(checks).filter(([, v]) => !v).map(([k]) => k));

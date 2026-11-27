@@ -47,7 +47,7 @@
 - 签发输入：A 侧校准导出 `s76-*_A校准草案.jsonl`（113 条 `manual`，`calibration.by = JY-M6`，`recorded_by = Codex`）；内容与本目录逐条一致，只多框精度与校准留痕。
 - 交叉证据：C 侧包 `92fb5b27…` 与 A 包 `bec435ed…` 的 113 条条目、框坐标、`manual` 精度逐条一致。
 - 复核人：`JY-M6` + `nirvana894466`；标注者 `teammateB` 未参与复核。
-- 结果：10 份 `approved`、`label_version = 1`、`promoted_from = human_draft`，`gate` 10/10 通过；明细见 `../truth/签名记录.json`。
+- 结果：10 份 `approved`、`label_version = 1`、`promoted_from = human_draft`，`gate` 10/10 通过；明细见 `../truth/签名记录.json`，原版签发底图固定保存在 `../truth/img/` 并配有 `../truth/SHA256SUMS.txt` 与 `package_signed_truth.py` 打包脚本。因全批来自同一产品模板（同源 `group`），**首批已签发真值仅用于 `dev` 开发校准，不进 `test` split**。
 
 **直接对本目录执行 `--src` 签发会被闸门拒绝（coarse）**，这是设计：必须先用复核人导出的校准稿。
 
