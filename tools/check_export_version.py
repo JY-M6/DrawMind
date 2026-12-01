@@ -4,6 +4,7 @@ import argparse
 import http.client
 import io
 import json
+import posixpath
 import re
 import sys
 import urllib.error
@@ -79,6 +80,78 @@ def check_task(body, task_id, version):
         raise CheckError("任务响应的编号或结果版本不匹配")
 
 
+def read_workbook_xml(archive, path):
+    member = archive.getinfo(path)
+    if member.file_size > MAX_WORKBOOK_BYTES:
+        raise CheckError("工作簿元数据超过大小上限")
+    return ET.fromstring(archive.read(member))
+
+
+def check_workbook(archive, task_id, version):
+    root = read_workbook_xml(archive, WORKBOOK_PATH)
+    sheets = root.findall("./{*}sheets/{*}sheet")
+    matches = [sheet for sheet in sheets if sheet.get("name") == REQUIRED_SHEET]
+    if root.tag.rsplit("}", 1)[-1] != "workbook" or len(matches) != 1:
+        raise CheckError(f"导出文件必须包含一张“{REQUIRED_SHEET}”工作表")
+
+    sheet_id = matches[0].get(
+        "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    )
+    relations = read_workbook_xml(archive, "xl/_rels/workbook.xml.rels")
+    linked = [relation for relation in relations.findall("{*}Relationship")
+              if sheet_id and relation.get("Id") == sheet_id]
+    if (len(linked) != 1 or linked[0].get("TargetMode") == "External"
+            or not linked[0].get("Type", "").endswith("/worksheet")):
+        raise CheckError("工作簿的任务信息表关系无效")
+    target = linked[0].get("Target", "")
+    sheet_path = posixpath.normpath(target.lstrip("/") if target.startswith("/") else f"xl/{target}")
+    if not target or not sheet_path.startswith("xl/"):
+        raise CheckError("工作簿的任务信息表路径无效")
+
+    sheet = read_workbook_xml(archive, sheet_path)
+    strings = []
+    if "xl/sharedStrings.xml" in archive.namelist():
+        shared = read_workbook_xml(archive, "xl/sharedStrings.xml")
+        strings = ["".join(node.text or "" for node in entry.findall(".//{*}t"))
+                   for entry in shared.findall("{*}si")]
+
+    def cell_text(cell):
+        if cell.find("{*}f") is not None:
+            return None
+        kind = cell.get("t", "n")
+        if kind == "inlineStr":
+            return "".join(node.text or "" for node in cell.findall(".//{*}t"))
+        value = cell.findtext("{*}v")
+        if kind == "s":
+            if value is None or not value.isascii() or not value.isdecimal():
+                raise ValueError("无效的共享字符串引用")
+            return strings[int(value)]
+        return value if kind in {"n", "str"} else None
+
+    rows = sheet.findall("./{*}sheetData/{*}row")
+    if len(rows) < 2:
+        raise CheckError("工作簿任务信息缺少数据行")
+
+    def cells_by_column(row):
+        return {cell.get("r", "").rstrip("0123456789"): cell for cell in row.findall("{*}c")}
+
+    label_columns = {}
+    for label in ("任务编号", "结果版本"):
+        columns = [column for column, cell in cells_by_column(rows[0]).items()
+                   if column and cell_text(cell) == label]
+        if len(columns) != 1:
+            raise CheckError(f"工作簿任务信息缺少唯一的“{label}”列")
+        label_columns[label] = columns[0]
+
+    for row in rows[1:]:
+        cells = cells_by_column(row)
+        for label, expected in (("任务编号", task_id), ("结果版本", str(version))):
+            cell = cells.get(label_columns[label])
+            if cell is None or cell_text(cell) != expected:
+                raise CheckError(f"工作簿任务信息中的{label}与请求不一致")
+    return len(sheets)
+
+
 def check_export(headers, body, task_id, version):
     if headers.get("X-Task-Id") != task_id or headers.get("X-Result-Version") != str(version):
         raise CheckError("导出响应头的任务编号或结果版本不匹配")
@@ -87,16 +160,10 @@ def check_export(headers, body, task_id, version):
         raise CheckError("导出响应类型不是 XLSX")
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
-            workbook = archive.getinfo(WORKBOOK_PATH)
-            if workbook.file_size > MAX_WORKBOOK_BYTES:
-                raise CheckError("工作簿元数据超过大小上限")
-            root = ET.fromstring(archive.read(workbook))
-    except (zipfile.BadZipFile, KeyError, OSError, RuntimeError, EOFError, ET.ParseError, NotImplementedError):
+            return check_workbook(archive, task_id, version)
+    except (zipfile.BadZipFile, LookupError, OSError, RuntimeError, EOFError, ValueError,
+            ET.ParseError, NotImplementedError):
         raise CheckError("导出文件无法读取 XLSX 工作簿元数据") from None
-    sheets = root.findall("./{*}sheets/{*}sheet")
-    if root.tag.rsplit("}", 1)[-1] != "workbook" or REQUIRED_SHEET not in [sheet.get("name") for sheet in sheets]:
-        raise CheckError(f"导出文件缺少“{REQUIRED_SHEET}”工作表")
-    return len(sheets)
 
 
 def main(argv=None):
