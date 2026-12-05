@@ -98,7 +98,17 @@ a { color: var(--accent); text-decoration: none; }
   background: var(--surface);
   border-right: 1px solid var(--line);
 }
-.pane-right { border-right: 0; border-left: 1px solid var(--line); }
+.pane-right {
+  border-right: 0;
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+/* 详情增加时由检查器承接滚动，不能溢出状态栏或撑动根页面。 */
+.pane-right > .inspector-block { flex-shrink: 0; }
+.pane-right .field-list { max-height: min(34vh, 260px); }
+.pane-right .evidence-list { flex: none; max-height: 240px; }
 .pane-head {
   display: flex;
   flex: none;
