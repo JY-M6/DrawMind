@@ -829,6 +829,9 @@ def _should_skip_engineering_block(
     return False
 
 
+_LEADING_ZERO_INT_RE = re.compile(r"0\d*")
+
+
 def _bare_number_allowed(
     block: dict[str, Any],
     region_map: dict[str, str],
@@ -836,12 +839,14 @@ def _bare_number_allowed(
     image_meta: dict[str, Any] | None,
     coordinate_space: str,
     excluded_block_ids: set[str] | frozenset[str] = frozenset(),
+    title_block_boxes: tuple[dict[str, float], ...] = (),
 ) -> bool:
     """裸数字能否按线性尺寸处理。
 
     视图区里的「25」「22.5」是真实尺寸标注；标题栏里的「2024」「1:2」「001」不是尺寸。
     区域判定依赖标题栏标签密度——标签没被 OCR 出来时，标题栏的数字会落进视图区兜底，
-    因此这里再叠一道几何护栏：右下角标题栏、外围图框分度带与辅助表格里的裸数字一律不放行。
+    因此这里再叠一道几何护栏：未检出标题栏时使用右下角先验兜底，已检出标题栏时收紧到真实标题栏框外围；
+    同时拦截外围图框分度带、辅助表格与全零/前导零整数噪声。
     """
 
     block_id = block.get("block_id")
@@ -858,10 +863,19 @@ def _bare_number_allowed(
         return False
     left = float(block.get("left") or 0)
     top = float(block.get("top") or 0)
-    if left >= width * TITLE_CORNER_X and top >= height * TITLE_CORNER_Y:
+    if title_block_boxes:
+        # 已检出真实标题栏时，只拦标题栏真实边界（含 24px 缓冲）及其右侧底带，不误伤上方视图尺寸。
+        for bbox in title_block_boxes:
+            tb_left = min(float(bbox.get("left") or width), width * TITLE_CORNER_X)
+            tb_top = float(bbox.get("top") or height)
+            if left >= tb_left - 24.0 and top >= tb_top - 24.0:
+                return False
+    elif left >= width * TITLE_CORNER_X and top >= height * TITLE_CORNER_Y:
+        return False
+    text = str(block.get("text") or "").strip()
+    if _LEADING_ZERO_INT_RE.fullmatch(text):
         return False
     # 贴近图框四边外侧的纯整数分度号（1..8 / 1..4 / 边号）不按零件尺寸放行。
-    text = str(block.get("text") or "").strip()
     if BORDER_ZONE_TICK_RE.fullmatch(text):
         right = left + max(float(block.get("width") or 0.0), 0.0)
         bottom = top + max(float(block.get("height") or 0.0), 0.0)
@@ -1002,6 +1016,11 @@ def parse_document(
     default_length_unit = _detect_default_length_unit(
         text_blocks, region_map, title_region_ids
     )
+    title_block_boxes = tuple(
+        region["bbox"]
+        for region in regions
+        if region["type"] == "title_block" and region.get("bbox")
+    )
     engineering_items = parse_engineering_items(
         [item["text"] for item in text_blocks],
         [
@@ -1015,6 +1034,7 @@ def parse_document(
                     image_meta,
                     coordinate_space,
                     excluded_block_ids=auxiliary_table_ids,
+                    title_block_boxes=title_block_boxes,
                 ),
                 "skip_items": _should_skip_engineering_block(
                     item, auxiliary_table_ids, region_map, title_region_ids

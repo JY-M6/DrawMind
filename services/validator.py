@@ -27,7 +27,9 @@ from services.mechanical_checks import mechanical_findings
 #   大写 X 两侧带空格时按乘号处理（b0.7 声明过但实际未落地，本次补上）。
 # - 2026.12-b0.9：标题栏识别补 TOLERANCES/Part Numer/Drawn/Approved/Sheet/Rev 与下方错位单元格，
 #   从标题栏 MM 声明传播默认长度/角度单位，拦截外边框刻度、折弯表/修订记录、日历日期与 ANGLE± 假阳性。
-RULE_VERSION = "2026.12-b0.9"
+# - 2026.12-b0.10：补裸线性尺寸数量前缀（3X 179.0/5X 37.7）、M3-0.5 连字符螺距、
+#   省前导零公差小数（±.8）、已定位标题栏上方的视图尺寸放行与 0/000/03 整数噪点拦截。
+RULE_VERSION = "2026.12-b0.10"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

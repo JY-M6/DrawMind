@@ -28,11 +28,19 @@ QUANTITY_PREFIX_RE = re.compile(
     r"(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
 )
 
+# 裸线性尺寸的数量乘号前缀（如 3X 179.0、5X 37.7）：
+# textnorm 对“紧贴数字 + 大写 X + 空格 + 数字”保留原样，此处单独提取数量前缀，
+# 既保留 30×40 的双值规格，也不误吞 50 X7 配合代号。
+LINEAR_QUANTITY_PREFIX_RE = re.compile(
+    r"(?<![\d.A-Za-z])(?P<quantity>\d{1,3})\s*[Xx]\s+(?=\d)"
+)
+
 THREAD_RE = re.compile(
-    # 前缀必填：普通公制螺纹写 M8×1.25，梯形螺纹按 GB/T 5796 写 Tr16×4。
+    # 前缀必填：普通公制螺纹写 M8×1.25 或 M3-0.5，梯形螺纹按 GB/T 5796 写 Tr16×4。
     # 前缀缺失时不能当螺纹，否则「16×4」这类普通尺寸会被误判成螺纹。
     r"(?<![A-WYZa-wyz])(?P<series>M|Tr)\s*(?P<diameter>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
-    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))))?"
+    r"(?:\s*[×xX*]\s*(?P<pitch>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
+    r"|\s*-\s*(?P<dash_pitch>\d+(?:\.\d+|,\d{1,2}(?!\d)))(?![A-Za-z0-9]))?"
     r"(?P<suffix>(?:[-/\s]*(?:LH|RH))?"
     r"(?:\s*[-/]?\s*\d{1,2}[A-Za-z]{1,2}){0,2}"
     # 旋合长度组别 S/N/L 写在公差带之后（GB/T 197），例如 M10-6H-S。
@@ -101,11 +109,13 @@ TRAILING_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 
-SYMMETRIC_TOLERANCE_RE = re.compile(r"\s*±\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
+_TOL_NUMBER_PATTERN = r"(?:\d+(?:\.\d+|,\d{1,2}(?!\d))?|\.\d+)(?!,\d{1,2}(?!\d))"
+
+SYMMETRIC_TOLERANCE_RE = re.compile(rf"\s*±\s*(?P<value>{_TOL_NUMBER_PATTERN})")
 
 DEVIATION_TOLERANCE_RE = re.compile(
-    r"\s*\(?\s*(?P<upper>[+\-]?\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*(?:/|\s)\s*"
-    r"(?P<lower>[+\-]?\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*\)?"
+    rf"\s*\(?\s*(?P<upper>[+\-]?{_TOL_NUMBER_PATTERN})\s*(?:/|\s)\s*"
+    rf"(?P<lower>[+\-]?{_TOL_NUMBER_PATTERN})\s*\)?"
 )
 
 # 配合代号只接受形位公差带常用字母，且排除 M（螺纹）与 R/C 开头的粗糙度、倒角写法。
@@ -199,13 +209,18 @@ def _parse_unit(text: str, start: int) -> tuple[str | None, int]:
     return "mm", match.end()
 
 
-def _quantity_before(text: str, start: int) -> tuple[int | None, int]:
+def _quantity_before(
+    text: str,
+    start: int,
+    *,
+    pattern: re.Pattern[str] = QUANTITY_PREFIX_RE,
+) -> tuple[int | None, int]:
     """识别紧贴主体左侧的数量前缀，返回 (数量, 新的起点)。"""
 
     window_start = max(0, start - 12)
     best: re.Match[str] | None = None
     # 不能用 endpos 限制，否则前置 lookahead 看不到主体符号，数量前缀会全部漏掉。
-    for match in QUANTITY_PREFIX_RE.finditer(text, window_start):
+    for match in pattern.finditer(text, window_start):
         if match.end() > start:
             break
         if text[match.end() : start].strip() == "":
@@ -245,7 +260,11 @@ def _build_item(
     start = match.start()
     end = match.end()
 
-    quantity, start = _quantity_before(line, start)
+    quantity, start = _quantity_before(
+        line,
+        start,
+        pattern=LINEAR_QUANTITY_PREFIX_RE if item_type == "linear" else QUANTITY_PREFIX_RE,
+    )
 
     extra_values: list[float] = []
     if item_type in ("diameter", "linear"):
@@ -337,7 +356,7 @@ def _build_item(
         series = (match.group("series") or "M").upper()
         item["thread"] = {
             "nominal_diameter": _to_float(match.group("diameter")),
-            "pitch": _to_float(match.group("pitch")),
+            "pitch": _to_float(match.group("pitch") or match.group("dash_pitch")),
             "tolerance_class": class_match.group(0).strip() if class_match else None,
             "hand": "LH" if "LH" in suffix.upper() else None,
             # S/N/L：短/中等/长旋合长度；没有写就是 null，不替图纸补默认组别。
@@ -463,6 +482,8 @@ def parse_engineering_items(
         date_spans = [item.span() for item in _CALENDAR_DATE_RE.finditer(line)]
         date_prefixed = bool(_DATE_LABEL_PREFIX_RE.match(line))
         for match in LINEAR_RE.finditer(line):
+            if any(match.start() < end and start < match.end() for start, end in occupied):
+                continue
             if any(match.start() < end and start < match.end() for start, end in date_spans):
                 continue
             before = line[: match.start()].rstrip()
@@ -477,13 +498,23 @@ def parse_engineering_items(
             local = local_before or local_after
             if not label_line and not local and not bare_allowed:
                 continue
-            # 图号/件号里的数字段（“DWG-001”“JX-2024-001”）不是尺寸：
-            # 数字紧跟字母或连字符且前面是标识符时，不按尺寸处理。
-            if not label_line and not bare_allowed and _looks_like_identifier_number(
+            # 图号/件号/品牌标识里的数字段（“DWG-001”“JX-2024-001”“system76”“logo_1”）
+            # 即使在视图区放行裸数字时，也不应按独立线性尺寸提取。
+            if not label_line and _looks_like_identifier_number(
                 line, match.start(), match.end()
             ):
                 continue
-            if any(match.start() < end and start < match.end() for start, end in occupied):
+            if (
+                not label_line
+                and not local
+                and match.start() > 0
+                and (line[match.start() - 1].isalpha() or line[match.start() - 1] == "_")
+            ):
+                continue
+            qty_prefix = LINEAR_QUANTITY_PREFIX_RE.match(line, match.start())
+            if qty_prefix and qty_prefix.group("quantity") == match.group("value"):
+                continue
+            if not label_line and not local and re.fullmatch(r"0\d*", match.group("value")):
                 continue
             item, start, end = _build_item(
                 item_type="linear",

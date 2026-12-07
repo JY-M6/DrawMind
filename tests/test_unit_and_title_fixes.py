@@ -189,3 +189,65 @@ def test_dates_and_general_tol_prefix_do_not_break_real_tolerances():
         "lower": -0.1,
         "raw_text": "±0.1",
     }
+
+
+def test_quantity_linear_dash_pitch_leading_dot_tol_and_zero_noise():
+    items = parse_engineering_items(
+        [
+            "3X 179.0",
+            "80×60",
+            "50 X7",
+            "9X M3-0.5",
+            "M10-6H-S",
+            "1.6 ±.8",
+            "Ø50 +.02/-.01",
+            "system76",
+            "system7o",
+            "logo_1.png",
+            "0",
+            "0000",
+            "03",
+            "0.5",
+        ],
+        [{"allow_bare_number": True}] * 14,
+    )
+    assert [(item["type"], item["raw_text"]) for item in items] == [
+        ("linear", "3X 179.0"),
+        ("linear", "80×60"),
+        ("linear", "50 X7"),
+        ("thread", "9X M3-0.5"),
+        ("thread", "M10-6H-S"),
+        ("linear", "1.6 ±.8"),
+        ("diameter", "Ø50 +.02/-.01"),
+        ("linear", "0.5"),
+    ]
+    assert items[0]["quantity"] == 3 and items[0]["value"] == 179.0
+    assert items[1]["quantity"] is None and items[1]["value"] == 80.0 and items[1]["extra_values"] == [60.0]
+    assert items[2]["fit_code"] == "X7"
+    assert items[3]["quantity"] == 9 and items[3]["thread"]["pitch"] == 0.5
+    assert items[4]["thread"]["pitch"] is None and items[4]["thread"]["tolerance_class"] == "6H"
+    assert items[5]["tolerance"] == {"kind": "symmetric", "upper": 0.8, "lower": -0.8, "raw_text": "±.8"}
+    assert items[6]["tolerance"] == {"kind": "deviation", "upper": 0.02, "lower": -0.01, "raw_text": "+.02/-.01"}
+
+
+def test_detected_title_block_frees_drawing_area_dims_above_title_box():
+    blocks_with_title = [
+        *_sample_title_blocks(),
+        # 原 0.45/0.60 先验曾误拦位于真实标题栏（top>=1520）上方视图区的尺寸
+        _block("d_mid", "15.0", 1258, 1102, 60, 34),
+        _block("d_qty", "5X 37.7", 1909, 1288, 99, 30),
+    ]
+    result = parse_document(blocks_with_title, image_meta=CANVAS_META, coordinate_space="original_pixels")
+    by_text = {item["raw_text"]: item for item in result["engineering_items"]}
+    assert by_text["15.0"]["unit"] == "mm"
+    assert by_text["5X 37.7"]["quantity"] == 5
+    assert by_text["5X 37.7"]["value"] == 37.7
+    assert by_text["5X 37.7"]["unit"] == "mm"
+
+    # 若标题栏标签漏检（未定位出 title_block），保守右下角兜底护栏仍必须拦截
+    fallback_result = parse_document(
+        [_block("d_mid", "15.0", 1258, 1102, 60, 34)],
+        image_meta=CANVAS_META,
+        coordinate_space="original_pixels",
+    )
+    assert fallback_result["engineering_items"] == []
