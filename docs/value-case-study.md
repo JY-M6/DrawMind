@@ -1,6 +1,6 @@
 # DrawMind 价值对照案例：基于 `MGAALU-002001.png` 的完整纠错闭环
 
-> **数据与来源声明**：本案例使用 CC BY-SA 4.0 真实工程图 [MGAALU-002001.png](file:///f:/ITC/DrawMind-main%20(1)/DrawMind-main/data/incoming/truth/img/MGAALU-002001.png)（2400×1755），并由 [tools/run_value_case_demo.py](file:///f:/ITC/DrawMind-main%20(1)/DrawMind-main/tools/run_value_case_demo.py) 注入贴合原图印刷坐标的**离线模拟 OCR 文字块夹具**（`provider="offline_replay_fixture"`，**非实时华为云 OCR 调用**）驱动真实 Flask HTTP 接口（`/api/recognize` → `/api/tasks/<id>/fields` → `/api/export/<id>`）。注：由于 `app.py` 仅将 `provider=="demo"` 记为 `"demo"`，注入自定义离线夹具时快照中 `运行模式` 列按应用默认分支显示为 `live`，本案例已明确注明其为离线坐标块模拟输入。
+> **数据与来源声明**：本案例使用 CC BY-SA 4.0 真实工程图 [MGAALU-002001.png](../data/incoming/truth/img/MGAALU-002001.png)（2400×1755），并由 [tools/run_value_case_demo.py](../tools/run_value_case_demo.py) 注入贴合原图印刷坐标的**离线模拟 OCR 文字块夹具**（`provider="offline_replay_fixture"`，**非实时华为云 OCR 调用**）驱动真实 Flask HTTP 接口（`/api/recognize` → `/api/tasks/<id>/fields` → `/api/export/<id>`）。注：由于 `app.py` 仅将 `provider=="demo"` 记为 `"demo"`，注入自定义离线夹具时快照中 `运行模式` 列按应用默认分支显示为 `live`，本案例已明确注明其为离线坐标块模拟输入。
 
 ## 为什么不只看菜单：一张图上真实发生的三类问题
 
@@ -32,7 +32,7 @@
    - `I04` `low_confidence`：字段 `part_number` (`F01`) 来源置信度 `0.74 < 0.9`，建议「对照原图复核该字段，不要直接采用识别值」，直指 `["b004"]`；
    - `I05` `low_confidence`：工程条目 `linear` (`E03`, 解析值 `1.6` ← 原文 `1.6 ±.8`) 置信度 `0.81 < 0.9`，直指 `["b003"]`；
    - `I01`–`I03` `required_field_missing`：明确提示 `drawing_number`、`title`、`material` 未识别到，要求人工确认图上是否存在。
-3. **标题栏几何护栏生效**：尽管缺少过多标题栏标签使区域汇总退回单块兜底 `R1 drawing_area`，但 [extractor.py](file:///f:/ITC/DrawMind-main%20(1)/DrawMind-main/services/extractor.py#L541-L568) 对右下角坐标执行保护，未把 `Scale 1:3` 中的数字放行成尺寸条目。
+3. **标题栏几何护栏生效**：尽管缺少过多标题栏标签使区域汇总退回单块兜底 `R1 drawing_area`，但 [extractor.py](../services/extractor.py#L541-L568) 对右下角坐标执行保护，未把 `Scale 1:3` 中的数字放行成尺寸条目。
 
 ## 3. 阶段三：人工点击证据定位发现并修正错误（`v1 → v5`）
 

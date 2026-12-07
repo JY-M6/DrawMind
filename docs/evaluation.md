@@ -60,5 +60,5 @@ Precision=TP/(TP+FP)，Recall=TP/(TP+FN)，F1=2PR/(P+R)。零分母记不适用�
 oracle 预测 260 字段、1675 条目、1675 个框全部对齐，证明管线可跑；
 这只验证工具链，不是识别成绩。数据集只有 dev，报告会自动标注「开发验证」。
 
-**当前没有任何独立测试集或真实云识别准确率成绩**：真实 `test split` 尚未建集，T13 实时云批量未授权执行；System76 首批 10 张 / 113 条签发真值已按 `dev` 开发集完成封存校验与解析规则诊断，详细报告（含独立测试准确率留空声明、分母、失败原图与可复现命令）见 [docs/evaluation-report.md](evaluation-report.md)。
+**当前没有任何独立测试集准确率成绩**：真实 `test split` 尚未建集；A 侧已在 [Issue #48](https://github.com/JY-M6/DrawMind/issues/48) 完成 System76 首批 10 张 `dev` 签发图实时华为云 OCR 首轮试跑及 `38ac87a` 工具基线复跑，相关 `dev` 封存校验、规则覆盖诊断、独立测试留空声明、失败原图与可复现命令见 [docs/evaluation-report.md](evaluation-report.md)。
 本页的目标值仍是目标，不是实测值；引用报告时必须同时给出封存 digest 与数据性质（real / synthetic）。
