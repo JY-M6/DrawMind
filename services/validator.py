@@ -25,7 +25,9 @@ from services.mechanical_checks import mechanical_findings
 # - 2026.11-b0.7：乘号后的数值后接 ° 时不再吞成直径附加值。
 # - 2026.11-b0.8：数量前缀紧贴主体字母时不再吃掉主体（3xR5、8xM6、4xC2）；
 #   大写 X 两侧带空格时按乘号处理（b0.7 声明过但实际未落地，本次补上）。
-RULE_VERSION = "2026.11-b0.8"
+# - 2026.12-b0.9：标题栏识别补 TOLERANCES/Part Numer/Drawn/Approved/Sheet/Rev 与下方错位单元格，
+#   从标题栏 MM 声明传播默认长度/角度单位，拦截外边框刻度、折弯表/修订记录、日历日期与 ANGLE± 假阳性。
+RULE_VERSION = "2026.12-b0.9"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

@@ -20,9 +20,9 @@ from services.validator import RULE_VERSION, compute_completeness, validate_resu
 SCHEMA_VERSION = "2026.10-b0.1"
 
 PART_LABEL_RE = re.compile(
-    r"(?:零件号|零件编号|图号|图纸编号|件号|产品编号|"
-    r"PART\s*(?:NO|NUMBER)|DRAWING\s*(?:NO|NUMBER)|DWG\s*(?:NO|NUMBER))"
-    r"\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
+    r"(?:(?:零件号|零件编号|图号|图纸编号|件号|产品编号)\s*[:：]?|"
+    r"(?:PART|DRAWING|DWG)\s*(?:NO\.?|NUMER|NUMBER)\b(?:\s*[:：]|(?<=\.)|\s+))"
+    r"\s*([A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
     re.IGNORECASE,
 )
 PART_GENERIC_RE = re.compile(
@@ -360,16 +360,18 @@ FIELD_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "drawing_number",
         re.compile(
-            r"(?:图号|图纸编号|DWG\s*(?:NO|NUMBER)|DRAWING\s*(?:NO|NUMBER))"
-            r"\s*[:：]?\s*(?P<value>[A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
+            r"(?:(?:图号|图纸编号)\s*[:：]?|"
+            r"(?:DWG|DRAWING)\s*(?:NO\.?|NUMER|NUMBER)\b(?:\s*[:：]|(?<=\.)|\s+))"
+            r"\s*(?P<value>[A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
             re.IGNORECASE,
         ),
     ),
     (
         "part_number",
         re.compile(
-            r"(?:零件号|零件编号|件号|产品编号|PART\s*(?:NO|NUMBER))"
-            r"\s*[:：]?\s*(?P<value>[A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
+            r"(?:(?:零件号|零件编号|件号|产品编号)\s*[:：]?|"
+            r"PART\s*(?:NO\.?|NUMER|NUMBER)\b(?:\s*[:：]|(?<=\.)|\s+))"
+            r"\s*(?P<value>[A-Za-z0-9][A-Za-z0-9._\-/]{1,})",
             re.IGNORECASE,
         ),
     ),
@@ -401,7 +403,7 @@ FIELD_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 NEXT_LABEL_RE = re.compile(
     r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|图纸名称|图纸标题|图名|"
     r"标题|名称|材料|材质|比例|数量|表面处理|技术要求|技术条件|备注|"
-    r"TITLE|MATERIAL|SCALE|PART\s*NO|DWG\s*NO|QTY|NOTE)",
+    r"TITLE|MATERIAL|SCALE|PART\s*(?:NO\.?|NUMER|NUMBER)|DWG\s*(?:NO\.?|NUMER|NUMBER)|QTY|NOTE)",
     re.IGNORECASE,
 )
 
@@ -418,13 +420,13 @@ FIELD_LABEL_ONLY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "drawing_number",
         re.compile(
-            r"(?:图号|图纸编号|DWG\s*(?:NO|NUMBER)|DRAWING\s*(?:NO|NUMBER))",
+            r"(?:图号|图纸编号|DWG\s*(?:NO\.?|NUMER|NUMBER)|DRAWING\s*(?:NO\.?|NUMER|NUMBER))",
             re.IGNORECASE,
         ),
     ),
     (
         "part_number",
-        re.compile(r"(?:零件号|零件编号|件号|产品编号|PART\s*(?:NO|NUMBER))", re.IGNORECASE),
+        re.compile(r"(?:零件号|零件编号|件号|产品编号|PART\s*(?:NO\.?|NUMER|NUMBER))", re.IGNORECASE),
     ),
     (
         "title",
@@ -434,9 +436,18 @@ FIELD_LABEL_ONLY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("scale", re.compile(r"(?:比例|SCALE)", re.IGNORECASE)),
 )
 
+# 标题栏里的非目标表头/单位标签，避免分块关联时被抓成相邻字段的值。
+NON_VALUE_LABEL_RE = re.compile(
+    r"(?:TOLERANCES?|DATE|DRAWN(?:\s+BY)?|APPROVED(?:\s+BY)?|SHEET|REV(?:\.|ISION)?|"
+    r"FINISH|WEIGHT|UNITS?|MM|MILLIMETERS?|CM|INCH(?:ES)?|毫米|厘米|英寸|日期|页码|审核|制图|版次|"
+    r"(?:DATE|日期)\s*[:：]?\s*\d[\d\-/]+|(?:SHEET|页码)\s*[:：]?\s*\d+\s*/\s*\d+)",
+    re.IGNORECASE,
+)
+
 ROW_TOLERANCE = 14.0
 NEXT_ROW_TOLERANCE = 44.0
 COLUMN_TOLERANCE = 60.0
+RIGHT_VALUE_MAX_GAP = 180.0
 MAX_VALUE_LENGTH = 40
 
 
@@ -449,6 +460,16 @@ def _contains_label(text: str) -> bool:
     return any(pattern.search(text) for _, pattern in FIELD_LABEL_ONLY_PATTERNS)
 
 
+def _horizontal_overlap(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    first_width = float(first.get("width") or 0.0)
+    second_width = float(second.get("width") or 0.0)
+    if first_width <= 0 or second_width <= 0:
+        return False
+    first_right = float(first["left"]) + first_width
+    second_right = float(second["left"]) + second_width
+    return min(first_right, second_right) > max(float(first["left"]), float(second["left"]))
+
+
 def _value_block_allowed(candidate: dict[str, Any], label: dict[str, Any]) -> bool:
     text = str(candidate.get("text", "")).strip()
     if not text or text == label.get("text"):
@@ -457,14 +478,21 @@ def _value_block_allowed(candidate: dict[str, Any], label: dict[str, Any]) -> bo
         return False
     if _is_label_block(text) or _contains_label(text):
         return False
+    if NON_VALUE_LABEL_RE.fullmatch(text.strip(" \t:：.")):
+        return False
     return True
 
 
 def _find_right_value(
-    label: dict[str, Any], text_blocks: list[dict[str, Any]]
+    label: dict[str, Any],
+    text_blocks: list[dict[str, Any]],
+    *,
+    max_gap: float | None = None,
 ) -> dict[str, Any] | None:
     """同一行右侧最近的值块；标题栏“标签|值”分列时使用。"""
 
+    label_width = max(float(label.get("width") or 0.0), 0.0)
+    label_right = float(label["left"]) + label_width
     best: dict[str, Any] | None = None
     best_distance: float | None = None
     for candidate in text_blocks:
@@ -473,6 +501,8 @@ def _find_right_value(
         if abs(candidate["top"] - label["top"]) > ROW_TOLERANCE:
             continue
         if candidate["left"] <= label["left"]:
+            continue
+        if max_gap is not None and label_width > 0 and candidate["left"] - label_right > max_gap:
             continue
         if not _value_block_allowed(candidate, label):
             continue
@@ -486,23 +516,25 @@ def _find_right_value(
 def _find_below_value(
     label: dict[str, Any], text_blocks: list[dict[str, Any]]
 ) -> dict[str, Any] | None:
-    """下一行同列最近的值块；标签在上、值在下的版式使用。"""
+    """下一行同列或水平重叠的最近值块；标签在上、值在下的版式使用。"""
 
     best: dict[str, Any] | None = None
-    best_distance: float | None = None
+    best_score: tuple[float, float] | None = None
     for candidate in text_blocks:
         if candidate is label:
             continue
         delta_top = candidate["top"] - label["top"]
         if delta_top <= 0 or delta_top > NEXT_ROW_TOLERANCE:
             continue
-        if abs(candidate["left"] - label["left"]) > COLUMN_TOLERANCE:
+        left_gap = abs(candidate["left"] - label["left"])
+        if left_gap > COLUMN_TOLERANCE and not _horizontal_overlap(candidate, label):
             continue
         if not _value_block_allowed(candidate, label):
             continue
-        if best_distance is None or delta_top < best_distance:
+        score = (delta_top, left_gap)
+        if best_score is None or score < best_score:
             best = candidate
-            best_distance = delta_top
+            best_score = score
     return best
 
 
@@ -538,21 +570,284 @@ def _merge_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+BORDER_ZONE_MARGIN_X = 0.045
+BORDER_ZONE_MARGIN_Y = 0.05
+BORDER_ZONE_TICK_RE = re.compile(r"\d{1,2}")
+
+AUX_TABLE_TITLE_RE = re.compile(
+    r"\b(?:BEND\s+TABLE|REVISION\s+HISTORY|REV\.?\s+HISTORY)\b|"
+    r"(?:折弯表|修订记录|修改记录|更改记录)",
+    re.IGNORECASE,
+)
+_TABLE_CALLOUT_TOKEN_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?|(?:Ø|R|M|C)\s*\d+(?:\.\d+)?)$",
+    re.IGNORECASE,
+)
+
+LENGTH_UNIT_ALIASES: dict[str, str] = {
+    "mm": "mm",
+    "millimeter": "mm",
+    "millimeters": "mm",
+    "毫米": "mm",
+    "cm": "cm",
+    "centimeter": "cm",
+    "centimeters": "cm",
+    "厘米": "cm",
+    "inch": "inch",
+    "inches": "inch",
+    "in": "inch",
+    "英寸": "inch",
+}
+EXPLICIT_UNIT_LINE_RE = re.compile(
+    r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?|"
+    r"ALL\s+DIMENSIONS\s+(?:ARE\s+)?IN|TOLERANCES?\s+IN)"
+    r"\s*[:：]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|in\b|英寸)",
+    re.IGNORECASE,
+)
+UNIT_LABEL_ONLY_RE = re.compile(
+    r"^(?:单位|尺寸单位|线性单位|UNITS?|TOLERANCES?)$",
+    re.IGNORECASE,
+)
+STANDALONE_UNIT_RE = re.compile(
+    r"^(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|英寸)$",
+    re.IGNORECASE,
+)
+DEFAULT_LENGTH_TYPES = frozenset({"linear", "diameter", "radius", "chamfer", "thread"})
+
+_SKIP_TITLE_METADATA_RE = re.compile(
+    r"(?:(?:DATE|日期)\s*[:：]?\s*\d[\d\-/]+|"
+    r"(?:SHEET|页码)\s*[:：]?\s*\d+\s*/\s*\d+|"
+    r"\d{1,2}\s*/\s*\d{1,2}|"
+    r"(?:REV(?:\.|ISION)?|版次)\s*[:：]?\s*[A-Z0-9]{1,3}|"
+    r"(?:ANGLE|ANGULAR|TOLERANCES?|未注公差)\s*[±＋].*|"
+    r"\.?X+\s*[±＋]\s*\.?\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def _block_right(block: dict[str, Any]) -> float:
+    return float(block["left"]) + max(float(block.get("width") or 0.0), 0.0)
+
+
+def _block_bottom(block: dict[str, Any]) -> float:
+    return float(block["top"]) + max(float(block.get("height") or 0.0), 0.0)
+
+
+def _has_block_position(block: dict[str, Any]) -> bool:
+    return any(float(block.get(key) or 0.0) != 0.0 for key in ("left", "top", "width", "height"))
+
+
+def _auxiliary_table_block_ids(
+    text_blocks: list[dict[str, Any]],
+    region_map: dict[str, str],
+    title_region_ids: set[str],
+) -> set[str]:
+    """识别折弯表、修订记录等非尺寸辅助表格，避免把表内行号/角度当零件尺寸。"""
+
+    positioned = [
+        block
+        for block in text_blocks
+        if _has_block_position(block) and region_map.get(block["block_id"]) not in title_region_ids
+    ]
+    if not positioned:
+        return set()
+
+    table_ids: set[str] = set()
+    for anchor in positioned:
+        if not AUX_TABLE_TITLE_RE.search(str(anchor.get("text") or "")):
+            continue
+        table_ids.add(anchor["block_id"])
+        anchor_top = float(anchor["top"])
+        anchor_left = float(anchor["left"])
+        anchor_right = _block_right(anchor)
+        anchor_center_x = (anchor_left + anchor_right) / 2.0
+        anchor_height = max(float(anchor.get("height") or 20.0), 16.0)
+
+        below_blocks = sorted(
+            (
+                block
+                for block in positioned
+                if float(block["top"]) > anchor_top
+                and abs(((float(block["left"]) + _block_right(block)) / 2.0) - anchor_center_x)
+                <= 650.0
+            ),
+            key=lambda item: (float(item["top"]), float(item["left"])),
+        )
+        bands: list[list[dict[str, Any]]] = []
+        for block in below_blocks:
+            if not bands or float(block["top"]) - float(bands[-1][0]["top"]) > 18.0:
+                bands.append([block])
+            else:
+                bands[-1].append(block)
+        if not bands:
+            continue
+
+        # 用紧邻标题下方的表头行确定表格横坐标跨度，避免把同行空白另一侧的视图尺寸吞进来。
+        first_band = bands[0]
+        table_left = anchor_left - 120.0
+        table_right = anchor_right + 120.0
+        if float(first_band[0]["top"]) - anchor_top <= max(65.0, anchor_height * 3.0):
+            header_candidates = [
+                block
+                for block in first_band
+                if not _TABLE_CALLOUT_TOKEN_RE.fullmatch(str(block.get("text") or "").strip())
+            ]
+            cluster = [
+                block
+                for block in header_candidates
+                if _block_right(block) >= anchor_left - 160.0
+                and float(block["left"]) <= anchor_right + 160.0
+            ]
+            changed = bool(cluster)
+            while changed:
+                changed = False
+                cluster_left = min(float(item["left"]) for item in cluster)
+                cluster_right = max(_block_right(item) for item in cluster)
+                for block in header_candidates:
+                    if block in cluster:
+                        continue
+                    if (
+                        _block_right(block) >= cluster_left - 320.0
+                        and float(block["left"]) <= cluster_right + 320.0
+                    ):
+                        cluster.append(block)
+                        changed = True
+            if cluster:
+                table_left = min(float(item["left"]) for item in cluster) - 35.0
+                table_right = max(_block_right(item) for item in cluster) + 35.0
+
+        # 确定表宽后仅按表列范围内的块重组行带，防止右侧紧邻的视图尺寸（如 13.6）隔断折弯表下一行。
+        col_blocks = [
+            block
+            for block in below_blocks
+            if _block_right(block) >= table_left and float(block["left"]) <= table_right
+        ]
+        col_bands: list[list[dict[str, Any]]] = []
+        for block in col_blocks:
+            if not col_bands or float(block["top"]) - float(col_bands[-1][0]["top"]) > 18.0:
+                col_bands.append([block])
+            else:
+                col_bands[-1].append(block)
+
+        prev_bottom = _block_bottom(anchor)
+        for band in col_bands[:25]:
+            band_top = min(float(block["top"]) for block in band)
+            row_height = max(float(block.get("height") or 20.0) for block in band)
+            # 紧邻表行间距通常在半倍至一倍行高内（实测 9~15px）；大于 ~35px 即已离开表格。
+            if band_top - prev_bottom > max(32.0, row_height * 1.1):
+                break
+            for block in band:
+                table_ids.add(block["block_id"])
+            prev_bottom = max(_block_bottom(block) for block in band)
+
+    return table_ids
+
+
+def _detect_default_length_unit(
+    text_blocks: list[dict[str, Any]],
+    region_map: dict[str, str],
+    title_region_ids: set[str],
+) -> str | None:
+    """从标题栏或显式单位说明识别整图默认线性单位；存在冲突（如 MM 与 INCH 并存）时不推断。"""
+
+    found_units: set[str] = set()
+    for block in text_blocks:
+        text = str(block.get("text") or "").strip()
+        if not text:
+            continue
+        for match in EXPLICIT_UNIT_LINE_RE.finditer(text):
+            canonical = LENGTH_UNIT_ALIASES.get(match.group("unit").lower())
+            if canonical:
+                found_units.add(canonical)
+
+        stripped = text.strip(" \t:：.")
+        if (
+            region_map.get(block.get("block_id")) in title_region_ids
+            and STANDALONE_UNIT_RE.fullmatch(stripped)
+        ):
+            canonical = LENGTH_UNIT_ALIASES.get(stripped.lower())
+            if canonical:
+                found_units.add(canonical)
+
+        if UNIT_LABEL_ONLY_RE.fullmatch(stripped):
+            block_right = _block_right(block)
+            for candidate in text_blocks:
+                if candidate is block:
+                    continue
+                cand_text = str(candidate.get("text") or "").strip(" \t:：.")
+                if not STANDALONE_UNIT_RE.fullmatch(cand_text):
+                    continue
+                same_row = (
+                    abs(candidate["top"] - block["top"]) <= ROW_TOLERANCE
+                    and candidate["left"] > block["left"]
+                    and candidate["left"] - block_right <= RIGHT_VALUE_MAX_GAP
+                )
+                delta_top = candidate["top"] - block["top"]
+                below_cell = 0 < delta_top <= NEXT_ROW_TOLERANCE and (
+                    abs(candidate["left"] - block["left"]) <= COLUMN_TOLERANCE
+                    or _horizontal_overlap(candidate, block)
+                )
+                if same_row or below_cell:
+                    canonical = LENGTH_UNIT_ALIASES.get(cand_text.lower())
+                    if canonical:
+                        found_units.add(canonical)
+
+    if len(found_units) == 1:
+        return next(iter(found_units))
+    return None
+
+
+def _apply_default_units(
+    engineering_items: list[dict[str, Any]],
+    default_length_unit: str | None,
+) -> None:
+    if not default_length_unit:
+        return
+    for item in engineering_items:
+        if item.get("unit") is not None:
+            continue
+        item_type = item.get("type")
+        if item_type in DEFAULT_LENGTH_TYPES:
+            item["unit"] = default_length_unit
+        elif item_type == "angle":
+            item["unit"] = "deg"
+
+
+def _should_skip_engineering_block(
+    block: dict[str, Any],
+    auxiliary_table_ids: set[str],
+    region_map: dict[str, str],
+    title_region_ids: set[str],
+) -> bool:
+    block_id = block.get("block_id")
+    if block_id in auxiliary_table_ids:
+        return True
+    if region_map.get(block_id) in title_region_ids:
+        text = str(block.get("text") or "").strip()
+        if _SKIP_TITLE_METADATA_RE.fullmatch(text):
+            return True
+    return False
+
+
 def _bare_number_allowed(
     block: dict[str, Any],
     region_map: dict[str, str],
     drawing_region_ids: set[str],
     image_meta: dict[str, Any] | None,
     coordinate_space: str,
+    excluded_block_ids: set[str] | frozenset[str] = frozenset(),
 ) -> bool:
     """裸数字能否按线性尺寸处理。
 
     视图区里的「25」「22.5」是真实尺寸标注；标题栏里的「2024」「1:2」「001」不是尺寸。
     区域判定依赖标题栏标签密度——标签没被 OCR 出来时，标题栏的数字会落进视图区兜底，
-    因此这里再叠一道几何护栏：右下角标题栏位置的裸数字一律不放行。
+    因此这里再叠一道几何护栏：右下角标题栏、外围图框分度带与辅助表格里的裸数字一律不放行。
     """
 
-    if region_map.get(block.get("block_id")) not in drawing_region_ids:
+    block_id = block.get("block_id")
+    if block_id in excluded_block_ids:
+        return False
+    if region_map.get(block_id) not in drawing_region_ids:
         return False
     if coordinate_space != ORIGINAL_PIXELS:
         # 演示坐标不对应原图，几何护栏无从判断；此时不放行裸数字。
@@ -565,6 +860,18 @@ def _bare_number_allowed(
     top = float(block.get("top") or 0)
     if left >= width * TITLE_CORNER_X and top >= height * TITLE_CORNER_Y:
         return False
+    # 贴近图框四边外侧的纯整数分度号（1..8 / 1..4 / 边号）不按零件尺寸放行。
+    text = str(block.get("text") or "").strip()
+    if BORDER_ZONE_TICK_RE.fullmatch(text):
+        right = left + max(float(block.get("width") or 0.0), 0.0)
+        bottom = top + max(float(block.get("height") or 0.0), 0.0)
+        if (
+            top <= height * BORDER_ZONE_MARGIN_Y
+            or bottom >= height * (1.0 - BORDER_ZONE_MARGIN_Y)
+            or left <= width * BORDER_ZONE_MARGIN_X
+            or right >= width * (1.0 - BORDER_ZONE_MARGIN_X)
+        ):
+            return False
     return True
 
 
@@ -575,7 +882,7 @@ def _scan_fields(
 ) -> list[dict[str, Any]]:
     """扫描基础字段并绑定来源块，供 C 做字段与原图联动。
 
-    优先在同一块内取标签值；分块时取同行右侧最近块，再退到下一行同列块。
+    优先在同一块内取标签值；分块时先看同行近邻右块，再看下一行同列/重叠块，最后退回同行远右块。
     分块关联一律标记 needs_review，避免把几何邻近当成确定归属。
     """
 
@@ -615,8 +922,10 @@ def _scan_fields(
         for field_type, pattern in FIELD_LABEL_ONLY_PATTERNS:
             if not pattern.fullmatch(stripped):
                 continue
-            neighbor = _find_right_value(block, text_blocks) or _find_below_value(
-                block, text_blocks
+            neighbor = (
+                _find_right_value(block, text_blocks, max_gap=RIGHT_VALUE_MAX_GAP)
+                or _find_below_value(block, text_blocks)
+                or _find_right_value(block, text_blocks)
             )
             if neighbor is None:
                 continue
@@ -683,10 +992,16 @@ def parse_document(
     }
     fields = _scan_fields(text_blocks, region_map, title_region_ids)
     # 视图区的裸数字是真实尺寸标注（「25」「22.5」没有符号），标题栏与技术要求区里的
-    # 裸数字（图号、比例、日期、序号）不是尺寸。只放行视图区，避免把标题栏数字当尺寸。
+    # 裸数字（图号、比例、日期、序号）不是尺寸。只放行视图区，并拦截辅助表格与边框刻度。
     drawing_region_ids = {
         region["region_id"] for region in regions if region["type"] == "drawing_area"
     }
+    auxiliary_table_ids = _auxiliary_table_block_ids(
+        text_blocks, region_map, title_region_ids
+    )
+    default_length_unit = _detect_default_length_unit(
+        text_blocks, region_map, title_region_ids
+    )
     engineering_items = parse_engineering_items(
         [item["text"] for item in text_blocks],
         [
@@ -694,12 +1009,21 @@ def parse_document(
                 "block_ids": [item["block_id"]],
                 "confidence": item.get("confidence"),
                 "allow_bare_number": _bare_number_allowed(
-                    item, region_map, drawing_region_ids, image_meta, coordinate_space
+                    item,
+                    region_map,
+                    drawing_region_ids,
+                    image_meta,
+                    coordinate_space,
+                    excluded_block_ids=auxiliary_table_ids,
+                ),
+                "skip_items": _should_skip_engineering_block(
+                    item, auxiliary_table_ids, region_map, title_region_ids
                 ),
             }
             for item in text_blocks
         ],
     )
+    _apply_default_units(engineering_items, default_length_unit)
 
     # 字段与条目记录来源区域，供区域级校核与评测分层。
     for field in fields:

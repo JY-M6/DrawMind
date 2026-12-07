@@ -11,8 +11,9 @@ from typing import Any
 
 TITLE_BLOCK_LABEL_RE = re.compile(
     r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|材料|材质|比例|数量|"
-    r"表面处理|图纸名称|图纸标题|图名|名称|"
-    r"TITLE|MATERIAL|SCALE|QTY|PART\s*NO|DWG\s*NO)",
+    r"表面处理|图纸名称|图纸标题|图名|名称|日期|"
+    r"TITLE|MATERIAL|SCALE|QTY|PART\s*(?:NO\.?|NUM(?:BER)?)|DWG\s*(?:NO\.?|NUM(?:BER)?)|"
+    r"DRAWING\s*(?:NO\.?|NUM(?:BER)?)|TOLERANCES?|DRAWN(?:\s+BY)?|APPROVED|SHEET|REV(?:\.|ISION)?|DATE)",
     re.IGNORECASE,
 )
 
@@ -21,8 +22,10 @@ TECH_NOTES_ANCHOR_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 同一行带的纵向容差；标题栏标签与值常相差几个像素。
+# 同一行带的纵向容差与上下格单元格容差；标题栏标签与值常同行或上下分行排版。
 ROW_TOLERANCE = 18.0
+NEXT_CELL_GAP = 48.0
+COLUMN_TOLERANCE = 60.0
 # 技术要求段落的最大行距与左列容差。
 NOTE_LINE_GAP = 60.0
 NOTE_LEFT_TOLERANCE = 120.0
@@ -150,6 +153,7 @@ def analyze_regions(
         and TITLE_BLOCK_LABEL_RE.search(block["text"])
     ]
     if len(label_blocks) >= 2:
+        min_label_left = min(label["left"] for label in label_blocks) - 4
         title_blocks: list[dict[str, Any]] = []
         for label in label_blocks:
             for block in usable:
@@ -162,10 +166,67 @@ def analyze_regions(
                 same_row = center_gap <= max(
                     ROW_TOLERANCE, max(block["height"], label["height"]) / 2
                 )
-                if same_row and block["left"] >= label["left"] - 4:
+                delta_top = block["top"] - label["top"]
+                h_overlap = min(_right(block), _right(label)) > max(block["left"], label["left"])
+                below_cell = (
+                    0 < delta_top <= max(NEXT_CELL_GAP, label["height"] * 2.0)
+                    and block["left"] >= min_label_left
+                    and (h_overlap or abs(block["left"] - label["left"]) <= COLUMN_TOLERANCE)
+                )
+                # 贴近图框最底边/最右边的孤立图幅分区索引（如 5..8）不并入标题栏值格。
+                is_outer_zone_tick = (
+                    re.fullmatch(r"\d{1,2}", block["text"].strip()) is not None
+                    and (block["top"] >= height * 0.96 or block["left"] >= width * 0.96)
+                    and not same_row
+                )
+                if ((same_row and block["left"] >= label["left"] - 4) or below_cell) and not is_outer_zone_tick:
                     title_blocks.append(block)
                     assigned.add(block["block_id"])
         if title_blocks:
+            min_label_top = min(label["top"] for label in label_blocks) - ROW_TOLERANCE
+            max_label_bottom = max(_bottom(label) for label in label_blocks)
+            changed = True
+            while changed:
+                changed = False
+                for block in usable:
+                    if block["block_id"] in assigned:
+                        continue
+                    if (
+                        block["left"] < min_label_left
+                        or block["top"] < min_label_top
+                        or block["top"] > max_label_bottom + 140.0
+                    ):
+                        continue
+                    if (
+                        re.fullmatch(r"\d{1,2}", block["text"].strip()) is not None
+                        and (block["top"] >= height * 0.96 or block["left"] >= width * 0.96)
+                    ):
+                        continue
+                    for anchor in list(title_blocks):
+                        center_gap = abs(
+                            (block["top"] + block["height"] / 2)
+                            - (anchor["top"] + anchor["height"] / 2)
+                        )
+                        same_row_anchor = center_gap <= max(
+                            ROW_TOLERANCE, max(block["height"], anchor["height"]) / 2
+                        ) and (
+                            _right(block) >= anchor["left"] - 120.0
+                            and block["left"] <= _right(anchor) + 260.0
+                        )
+                        below_anchor = (
+                            block["top"] > anchor["top"]
+                            and -4.0 <= block["top"] - _bottom(anchor) <= 36.0
+                            and (
+                                min(_right(block), _right(anchor))
+                                > max(block["left"], anchor["left"])
+                                or abs(block["left"] - anchor["left"]) <= COLUMN_TOLERANCE
+                            )
+                        )
+                        if same_row_anchor or below_anchor:
+                            title_blocks.append(block)
+                            assigned.add(block["block_id"])
+                            changed = True
+                            break
             regions.append(
                 {
                     "region_id": "",

@@ -384,6 +384,17 @@ def _looks_like_identifier_number(line: str, start: int, end: int) -> bool:
     return prefix[-1].isalnum()
 
 
+# 日历日期（09/11/20、2026-12-07 等）与未注公差说明（ANGLE±2.0）不是工程尺寸条目。
+_CALENDAR_DATE_RE = re.compile(
+    r"(?<![\d.])(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4})(?![\d.])"
+)
+_GENERAL_TOL_PREFIX_RE = re.compile(
+    r"(?:^|[\s:：,;；])(?:ANGLE|ANGULAR|TOLERANCES?|未注公差)\s*[±＋]$",
+    re.IGNORECASE,
+)
+_DATE_LABEL_PREFIX_RE = re.compile(r"^\s*(?:DATE|日期)\b", re.IGNORECASE)
+
+
 def parse_engineering_items(
     lines: list[str],
     line_meta: list[dict[str, Any]] | None = None,
@@ -406,6 +417,8 @@ def parse_engineering_items(
             continue
         meta = (line_meta or [{}] * len(lines))[line_index] if line_meta else {}
         meta = meta or {}
+        if meta.get("skip_items"):
+            continue
 
         occupied: list[tuple[int, int]] = []
         candidates: list[tuple[int, re.Match[str], str]] = []
@@ -447,12 +460,21 @@ def parse_engineering_items(
         # 标题栏与技术要求区不放行，避免把图号、比例、日期当尺寸。
         label_line = bool(DIMENSION_LABEL_RE.search(line))
         bare_allowed = bool(meta.get("allow_bare_number"))
+        date_spans = [item.span() for item in _CALENDAR_DATE_RE.finditer(line)]
+        date_prefixed = bool(_DATE_LABEL_PREFIX_RE.match(line))
         for match in LINEAR_RE.finditer(line):
+            if any(match.start() < end and start < match.end() for start, end in date_spans):
+                continue
             before = line[: match.start()].rstrip()
             after = line[match.end() :].lstrip()
-            local = before.endswith(("±", "×", "°", "+", "-", "/", "Ø")) or after.startswith(
-                ("±", "×", "°", "+", "-", "/")
-            )
+            if _GENERAL_TOL_PREFIX_RE.search(before):
+                continue
+            local_before = before.endswith(("±", "×", "°", "+", "-", "/", "Ø"))
+            local_after = after.startswith(("±", "×", "°", "+", "-", "/"))
+            if date_prefixed and (before.endswith("/") or after.startswith("/")):
+                local_before = before.endswith(("±", "×", "°", "+", "-", "Ø"))
+                local_after = after.startswith(("±", "×", "°", "+", "-"))
+            local = local_before or local_after
             if not label_line and not local and not bare_allowed:
                 continue
             # 图号/件号里的数字段（“DWG-001”“JX-2024-001”）不是尺寸：
