@@ -1086,6 +1086,22 @@
     evidenceInspector.append(list, button);
   }
 
+  // 只调整指定容器，不让 scrollIntoView 连带滚动 body/html。
+  function scrollWithin(container, target) {
+    if (!container || !target) return;
+    const bounds = container.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    if (rect.top < bounds.top) container.scrollTop += rect.top - bounds.top;
+    else if (rect.bottom > bounds.bottom) container.scrollTop += rect.bottom - bounds.bottom;
+  }
+
+  function focusReviewValue() {
+    if (!reviewValue) return;
+    reviewValue.focus({ preventScroll: true });
+    scrollWithin(reviewBlock, reviewValue);
+    scrollWithin(document.querySelector('.pane-right'), reviewValue);
+  }
+
   function selectEvidence(index) {
     state.evidence.viewer.select(index, index >= 0);
     renderInspector(index);
@@ -1094,7 +1110,7 @@
     });
     if (index >= 0) {
       const active = evidenceList.querySelector('[data-index="' + index + '"]');
-      if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
+      scrollWithin(evidenceList, active);
     }
   }
 
@@ -1306,7 +1322,7 @@
     updateReviewActions();
     updateReviewDirtyState();
     setReviewMessage("候选已带入，核对后点击“保存修订”。");
-    reviewValue.focus();
+    focusReviewValue();
   }
 
   function renderFieldCandidates(field) {
@@ -1375,17 +1391,17 @@
     const current = state.review.field;
     if (current && current.field_id === field.field_id) {
       updateReviewDirtyState();
-      reviewValue.focus();
+      focusReviewValue();
       return;
     }
     if (current && isReviewDirty()) {
       setReviewMessage("当前修改尚未保存，请先保存或取消。", "error");
-      reviewValue.focus();
+      focusReviewValue();
       return;
     }
     linkFieldEvidence(field);
     openReview(field);
-    if (reviewValue) reviewValue.focus();
+    focusReviewValue();
   }
 
   function goToNextPendingField() {
@@ -1393,7 +1409,7 @@
     if (!fields.length) return;
     if (state.review.field && isReviewDirty()) {
       setReviewMessage("当前修改尚未保存，请先保存或取消。", "error");
-      if (reviewValue) reviewValue.focus();
+      focusReviewValue();
       return;
     }
     const pending = fields.filter((field) =>
@@ -1412,7 +1428,7 @@
     selectReviewField(target);
     const row = Array.from(document.querySelectorAll("#field-list .field-row"))
       .find((item) => item.dataset.fieldId === target.field_id);
-    if (row) row.scrollIntoView({ block: "nearest" });
+    scrollWithin(fieldList, row);
   }
 
   function markActiveField(fieldId) {
@@ -1421,7 +1437,7 @@
       row.classList.toggle("is-active", active);
       if (active) {
         row.setAttribute("aria-current", "true");
-        row.scrollIntoView({ block: "nearest" });
+        scrollWithin(fieldList, row);
       } else {
         row.removeAttribute("aria-current");
       }
