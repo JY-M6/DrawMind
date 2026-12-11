@@ -599,13 +599,14 @@ LENGTH_UNIT_ALIASES: dict[str, str] = {
     "英寸": "inch",
 }
 EXPLICIT_UNIT_LINE_RE = re.compile(
-    r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?|"
+    r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?(?:\s+IN\b)?|"
     r"ALL\s+DIMENSIONS\s+(?:ARE\s+)?IN|TOLERANCES?\s+IN)"
-    r"\s*[:：]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|in\b|英寸)",
+    r"\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|"
+    r"in(?!\s*[A-Za-z0-9_(\[])|英寸)",
     re.IGNORECASE,
 )
 UNIT_LABEL_ONLY_RE = re.compile(
-    r"^(?:单位|尺寸单位|线性单位|UNITS?|TOLERANCES?)$",
+    r"^(?:单位|尺寸单位|线性单位|UNITS?(?:\s+IN)?|TOLERANCES?)$",
     re.IGNORECASE,
 )
 STANDALONE_UNIT_RE = re.compile(
@@ -615,12 +616,12 @@ STANDALONE_UNIT_RE = re.compile(
 # 单位值里可能并列多种单位（MM / INCH、MM/INCH、MM OR INCH）。只认显式分隔符，
 # 避免把「UNITS IN MM」「UNITS: MM 0.5」这类相邻文本误当成第二种单位。
 UNIT_CHAIN_SEPARATOR_RE = re.compile(
-    r"(?:\s*(?:[/、,，&;；|+]|\bOR\b|\bAND\b|或|和)\s*)+",
+    r"(?:\s*(?:[/、,，&;；|+\-]|\bOR\b|\bAND\b|或|和)\s*)+",
     re.IGNORECASE,
 )
 CHAINED_UNIT_RE = re.compile(
     r"(?P<unit>millimeters?|centimeters?|inch(?:es)?|"
-    r"in(?=\s*(?:$|[/、,，&;；|+]|\bOR\b|\bAND\b|或|和|\.(?=\s|$)))|mm|cm|毫米|厘米|英寸)"
+    r"in(?=\s*(?:$|[/、,，&;；|+\-]|\bOR\b|\bAND\b|或|和|\.(?=\s|$)))|mm|cm|毫米|厘米|英寸)"
     r"(?![A-Za-z])",
     re.IGNORECASE,
 )
@@ -814,14 +815,18 @@ def _detect_default_length_unit(
         text = str(block.get("text") or "").strip()
         if not text:
             continue
-        for match in EXPLICIT_UNIT_LINE_RE.finditer(text):
-            canonical = LENGTH_UNIT_ALIASES.get(match.group("unit").lower())
-            if canonical:
-                found_units.add(canonical)
-            # 同一行并列的单位（UNITS: MM / INCH）只取首个会漏判冲突，必须整段采集。
-            found_units.update(_chained_units_after(text, match.end()))
-
         stripped = text.strip(" \t:：.")
+        # 纯标签块（含「UNITS IN」）本身不含单位值，单位在相邻单元格里，
+        # 不能让末尾的 IN 被当成英寸缩写。
+        label_only = UNIT_LABEL_ONLY_RE.fullmatch(stripped) is not None
+        if not label_only:
+            for match in EXPLICIT_UNIT_LINE_RE.finditer(text):
+                canonical = LENGTH_UNIT_ALIASES.get(match.group("unit").lower())
+                if canonical:
+                    found_units.add(canonical)
+                # 同一行并列的单位（UNITS: MM / INCH）只取首个会漏判冲突，必须整段采集。
+                found_units.update(_chained_units_after(text, match.end()))
+
         if (
             region_map.get(block.get("block_id")) in title_region_ids
             and STANDALONE_UNIT_RE.fullmatch(stripped)
@@ -830,7 +835,7 @@ def _detect_default_length_unit(
             if canonical:
                 found_units.add(canonical)
 
-        if UNIT_LABEL_ONLY_RE.fullmatch(stripped):
+        if label_only:
             block_right = _block_right(block)
             for candidate in text_blocks:
                 if candidate is block:

@@ -263,6 +263,7 @@ DUAL_UNIT_LINES = (
     "UNITS: MM // INCH",
     "UNITS: MM | INCH",
     "UNITS: MM + INCH",
+    "UNITS: MM-INCH",
     "UNITS: MM | IN | INCH",
     "UNITS: MM / IN.",
     "UNITS: MILLIMETERS / INCHES",
@@ -331,6 +332,72 @@ def test_split_unit_label_and_dual_value_cell_conflict():
         coordinate_space="original_pixels",
     )
     assert {item["unit"] for item in single["engineering_items"]} == {"mm"}
+
+
+def test_split_units_in_label_pairs_with_value_cell():
+    """标签块只写「UNITS IN」时单位在相邻单元格，不能把结尾的 IN 当英寸。"""
+
+    base = [
+        _block("b04", "Part Numer", 1376, 1609, 148, 28),
+        _block("b05", "MGAALU-001001", 1483, 1641, 219, 28),
+        _block("b09", "Scale", 1780, 1609, 75, 26),
+        _block("b10", "1:3", 1800, 1641, 50, 24),
+        _block("u00", "UNITS IN", 1170, 1590, 80, 24),
+        _block("d01", "174", 700, 260, 52, 28),
+    ]
+    for cell, expected in {"MM": "mm", "INCH": "inch"}.items():
+        result = parse_document(
+            [*base, _block("u01", cell, 1260, 1590, 110, 24)],
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        assert {item["unit"] for item in result["engineering_items"]} == {expected}, cell
+
+    dual = parse_document(
+        [*base, _block("u01", "MM / INCH", 1260, 1590, 110, 24)],
+        image_meta=CANVAS_META,
+        coordinate_space="original_pixels",
+    )
+    assert {item["unit"] for item in dual["engineering_items"]} == {None}
+
+
+def test_unit_preposition_in_is_not_inch():
+    """「UNITS IN MM/INCH」里的 IN 是介词，不能当英寸；ISO 引用句保持未知。"""
+
+    cases = {
+        "UNITS IN MM": "mm",
+        "UNITS IN INCH": "inch",
+        "UNITS IN INCHES": "inch",
+        "UNITS IN (MM)": "mm",
+        "UNITS IN [INCH]": "inch",
+        "UNITS OF MEASURE IN MM": "mm",
+        # 冒号后单独写 IN 仍是英寸缩写
+        "UNITS: IN": "inch",
+    }
+    for unit_text, expected in cases.items():
+        result = parse_document(
+            _title_blocks_with_unit_line(unit_text),
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        units = {item["raw_text"]: item["unit"] for item in result["engineering_items"]}
+        assert units == {"174": expected, "Ø19.5": expected}, unit_text
+
+    # ISO 2768 是公差标准，介词 IN 后面不是单位，此时不猜单位
+    for unit_text in (
+        "UNITS IN ACCORDANCE WITH ISO 2768",
+        "UNITS: IN ACCORDANCE WITH ISO 2768",
+        "UNITS IN (ACCORDANCE WITH ISO 2768)",
+        "UNITS: IN (SEE NOTE 3)",
+        # 标识符 IN2 不是英寸缩写
+        "UNITS: IN2",
+    ):
+        result = parse_document(
+            _title_blocks_with_unit_line(unit_text),
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        assert {item["unit"] for item in result["engineering_items"]} == {None}, unit_text
 
 
 def test_single_unit_and_unrelated_suffix_still_infer():
