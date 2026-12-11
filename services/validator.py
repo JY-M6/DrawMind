@@ -29,7 +29,9 @@ from services.mechanical_checks import mechanical_findings
 #   从标题栏 MM 声明传播默认长度/角度单位，拦截外边框刻度、折弯表/修订记录、日历日期与 ANGLE± 假阳性。
 # - 2026.12-b0.10：补裸线性尺寸数量前缀（3X 179.0/5X 37.7）、M3-0.5 连字符螺距、
 #   省前导零公差小数（±.8）、已定位标题栏上方的视图尺寸放行与 0/000/03 整数噪点拦截。
-RULE_VERSION = "2026.12-b0.10"
+# - 2026.12-b0.11：标题栏单位值并列两种单位（UNITS: MM / INCH、UNITS: INCH / MM 及 /、OR、AND 写法）
+#   时不再只取首个单位，整段采集后按冲突处理，默认单位保持未知。
+RULE_VERSION = "2026.12-b0.11"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

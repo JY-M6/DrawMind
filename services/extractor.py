@@ -612,6 +612,18 @@ STANDALONE_UNIT_RE = re.compile(
     r"^(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|英寸)$",
     re.IGNORECASE,
 )
+# 单位值里可能并列多种单位（MM / INCH、MM/INCH、MM OR INCH）。只认显式分隔符，
+# 避免把「UNITS IN MM」「UNITS: MM 0.5」这类相邻文本误当成第二种单位。
+UNIT_CHAIN_SEPARATOR_RE = re.compile(
+    r"(?:\s*(?:[/、,，&;；|+]|\bOR\b|\bAND\b|或|和)\s*)+",
+    re.IGNORECASE,
+)
+CHAINED_UNIT_RE = re.compile(
+    r"(?P<unit>millimeters?|centimeters?|inch(?:es)?|"
+    r"in(?=\s*(?:$|[/、,，&;；|+]|\bOR\b|\bAND\b|或|和|\.(?=\s|$)))|mm|cm|毫米|厘米|英寸)"
+    r"(?![A-Za-z])",
+    re.IGNORECASE,
+)
 DEFAULT_LENGTH_TYPES = frozenset({"linear", "diameter", "radius", "chamfer", "thread"})
 
 _SKIP_TITLE_METADATA_RE = re.compile(
@@ -743,6 +755,53 @@ def _auxiliary_table_block_ids(
     return table_ids
 
 
+def _chained_units_after(text: str, start: int) -> set[str]:
+    """采集单位值中用分隔符串联的后续单位，如「MM / INCH」里的 INCH。"""
+
+    units: set[str] = set()
+    position = start
+    while True:
+        separator = UNIT_CHAIN_SEPARATOR_RE.match(text, position)
+        if not separator:
+            return units
+        token = CHAINED_UNIT_RE.match(text, separator.end())
+        if not token:
+            return units
+        canonical = LENGTH_UNIT_ALIASES.get(token.group("unit").lower())
+        if not canonical:
+            return units
+        units.add(canonical)
+        position = token.end()
+
+
+def _unit_value_units(text: str) -> set[str]:
+    """把独立的单位值整段解析成单位集合，单值与并列写法（MM、IN、MM / INCH）都算。
+
+    标题栏里「UNITS:」与「MM / INCH」常被 OCR 拆成两个块，必须同样按冲突处理。
+    """
+
+    value = text.strip()
+    if not value:
+        return set()
+    parts = [
+        part.strip()
+        for part in UNIT_CHAIN_SEPARATOR_RE.split(value)
+        if part.strip()
+    ]
+    if not parts:
+        return set()
+    units: set[str] = set()
+    for part in parts:
+        token = CHAINED_UNIT_RE.fullmatch(part)
+        if not token:
+            return set()
+        canonical = LENGTH_UNIT_ALIASES.get(token.group("unit").lower())
+        if not canonical:
+            return set()
+        units.add(canonical)
+    return units
+
+
 def _detect_default_length_unit(
     text_blocks: list[dict[str, Any]],
     region_map: dict[str, str],
@@ -759,6 +818,8 @@ def _detect_default_length_unit(
             canonical = LENGTH_UNIT_ALIASES.get(match.group("unit").lower())
             if canonical:
                 found_units.add(canonical)
+            # 同一行并列的单位（UNITS: MM / INCH）只取首个会漏判冲突，必须整段采集。
+            found_units.update(_chained_units_after(text, match.end()))
 
         stripped = text.strip(" \t:：.")
         if (
@@ -775,7 +836,8 @@ def _detect_default_length_unit(
                 if candidate is block:
                     continue
                 cand_text = str(candidate.get("text") or "").strip(" \t:：.")
-                if not STANDALONE_UNIT_RE.fullmatch(cand_text):
+                chained_units = _unit_value_units(cand_text)
+                if not chained_units and not STANDALONE_UNIT_RE.fullmatch(cand_text):
                     continue
                 same_row = (
                     abs(candidate["top"] - block["top"]) <= ROW_TOLERANCE
@@ -788,6 +850,9 @@ def _detect_default_length_unit(
                     or _horizontal_overlap(candidate, block)
                 )
                 if same_row or below_cell:
+                    if chained_units:
+                        found_units.update(chained_units)
+                        continue
                     canonical = LENGTH_UNIT_ALIASES.get(cand_text.lower())
                     if canonical:
                         found_units.add(canonical)

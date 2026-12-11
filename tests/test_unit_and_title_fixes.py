@@ -1,4 +1,4 @@
-"""2026.12-b0.9 规则修复单元测试与负例回归（真实图纸暴露的标题栏/单位/假阳性）。"""
+"""2026.12 规则修复单元测试与负例回归（真实图纸暴露的标题栏/单位/假阳性）。"""
 
 from __future__ import annotations
 
@@ -251,3 +251,110 @@ def test_detected_title_block_frees_drawing_area_dims_above_title_box():
         coordinate_space="original_pixels",
     )
     assert fallback_result["engineering_items"] == []
+
+
+DUAL_UNIT_LINES = (
+    "UNITS: MM / INCH",
+    "UNITS: INCH / MM",
+    "UNITS: MM/INCH",
+    "UNITS: MM OR INCH",
+    "UNITS: MM AND INCH",
+    "UNITS: MM / IN",
+    "UNITS: MM // INCH",
+    "UNITS: MM | INCH",
+    "UNITS: MM + INCH",
+    "UNITS: MM | IN | INCH",
+    "UNITS: MM / IN.",
+    "UNITS: MILLIMETERS / INCHES",
+    "单位：毫米 / 英寸",
+    "ALL DIMENSIONS IN MM / INCH",
+    "UNITS:MM、INCH",
+)
+
+
+def _title_blocks_with_unit_line(unit_text: str) -> list[dict]:
+    """构造一个已定位标题栏，单位声明只用一块文本，避免其他 MM 来源掩盖冲突。"""
+
+    return [
+        _block("b01", "TOLERANCES", 1170, 1521, 140, 28),
+        _block("b04", "Part Numer", 1376, 1609, 148, 28),
+        _block("b05", "MGAALU-001001", 1483, 1641, 219, 28),
+        _block("b09", "Scale", 1780, 1609, 75, 26),
+        _block("b10", "1:3", 1800, 1641, 50, 24),
+        _block("b12", "Sheet", 2140, 1609, 75, 26),
+        _block("b13", "1/1", 2150, 1641, 45, 24),
+        _block("u01", unit_text, 1170, 1554, 260, 24),
+        _block("d01", "174", 700, 260, 52, 28),
+        _block("d02", "Ø19.5", 350, 580, 90, 28),
+    ]
+
+
+def test_dual_unit_lines_keep_default_unit_unknown():
+    """同一行并列 MM 与 INCH（两种顺序及常见分隔写法）时不推断默认单位。"""
+
+    for unit_text in DUAL_UNIT_LINES:
+        result = parse_document(
+            _title_blocks_with_unit_line(unit_text),
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        units = {item["raw_text"]: item["unit"] for item in result["engineering_items"]}
+        assert units == {"174": None, "Ø19.5": None}, unit_text
+
+
+def test_split_unit_label_and_dual_value_cell_conflict():
+    """OCR 把「UNITS:」与「MM / INCH」拆成两块时，同样不能落成单单位。"""
+
+    base = [
+        _block("b01", "TOLERANCES", 1170, 1521, 140, 28),
+        # 图上另一处单单位来源，只有并列单元格也被采集时才会形成冲突
+        _block("b02", "MM", 1252, 1554, 48, 24),
+        _block("b04", "Part Numer", 1376, 1609, 148, 28),
+        _block("b05", "MGAALU-001001", 1483, 1641, 219, 28),
+        _block("b09", "Scale", 1780, 1609, 75, 26),
+        _block("b10", "1:3", 1800, 1641, 50, 24),
+        _block("u00", "UNITS:", 1170, 1590, 70, 24),
+        _block("d01", "174", 700, 260, 52, 28),
+    ]
+    for cell in ("MM / INCH", "INCH / MM", "英寸 / 毫米", "MM / IN", "IN"):
+        result = parse_document(
+            [*base, _block("u01", cell, 1252, 1590, 110, 24)],
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        units = {item["raw_text"]: item["unit"] for item in result["engineering_items"]}
+        assert units == {"174": None}, cell
+
+    single = parse_document(
+        [*base, _block("u01", "MM", 1252, 1590, 48, 24)],
+        image_meta=CANVAS_META,
+        coordinate_space="original_pixels",
+    )
+    assert {item["unit"] for item in single["engineering_items"]} == {"mm"}
+
+
+def test_single_unit_and_unrelated_suffix_still_infer():
+    """单单位声明仍要正常传播，分隔符后的非单位文本不能被当成第二种单位。"""
+
+    cases = {
+        "UNITS: MM": "mm",
+        "UNITS: INCH": "inch",
+        "UNITS: MILLIMETERS": "mm",
+        "ALL DIMENSIONS IN MM": "mm",
+        # 数值、孤立分隔符与并列表头都不是第二种单位
+        "UNITS: MM 0.5": "mm",
+        "UNITS: MM /": "mm",
+        "TOLERANCES IN MM AND ANGLE ±2.0": "mm",
+        # 裸 IN 只在行尾/分隔符前按英寸缩写处理，不能把单词 in 吃成单位
+        "UNITS: MM, IN HOUSE": "mm",
+        "UNITS: MM / IN ACCORDANCE": "mm",
+        "UNITS: MM / IN.STAINLESS": "mm",
+    }
+    for unit_text, expected in cases.items():
+        result = parse_document(
+            _title_blocks_with_unit_line(unit_text),
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        units = {item["raw_text"]: item["unit"] for item in result["engineering_items"]}
+        assert units == {"174": expected, "Ø19.5": expected}, unit_text
