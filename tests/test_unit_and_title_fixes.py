@@ -266,6 +266,11 @@ DUAL_UNIT_LINES = (
     "UNITS: MM-INCH",
     "UNITS: MM | IN | INCH",
     "UNITS: MM / IN.",
+    # 单位被括号包起来时，斜杠后的第二个单位也要采集
+    "UNITS IN (MM) / (INCH)",
+    "UNITS IN [INCH] / [MM]",
+    "UNITS IN (MM) / (IN)",
+    "UNITS: (MM)/(INCH)",
     "UNITS: MILLIMETERS / INCHES",
     "单位：毫米 / 英寸",
     "ALL DIMENSIONS IN MM / INCH",
@@ -301,6 +306,25 @@ def test_dual_unit_lines_keep_default_unit_unknown():
         )
         units = {item["raw_text"]: item["unit"] for item in result["engineering_items"]}
         assert units == {"174": None, "Ø19.5": None}, unit_text
+
+
+def test_parenthesized_dual_unit_lines_keep_unit_unknown():
+    """括号包裹的并列单位不能把首个单位传播给无单位尺寸；单个括号单位仍要推断。"""
+
+    for unit_text in ("UNITS IN (MM) / (INCH)", "UNITS IN [INCH] / [MM]"):
+        result = parse_document(
+            _title_blocks_with_unit_line(unit_text),
+            image_meta=CANVAS_META,
+            coordinate_space="original_pixels",
+        )
+        assert {item["unit"] for item in result["engineering_items"]} == {None}, unit_text
+
+    single = parse_document(
+        _title_blocks_with_unit_line("UNITS IN (MM)"),
+        image_meta=CANVAS_META,
+        coordinate_space="original_pixels",
+    )
+    assert {item["unit"] for item in single["engineering_items"]} == {"mm"}
 
 
 def test_split_unit_label_and_dual_value_cell_conflict():
@@ -370,6 +394,8 @@ def test_unit_preposition_in_is_not_inch():
         "UNITS IN INCHES": "inch",
         "UNITS IN (MM)": "mm",
         "UNITS IN [INCH]": "inch",
+        # 括号里的 IN 仍是英寸缩写
+        "UNITS IN (IN)": "inch",
         "UNITS OF MEASURE IN MM": "mm",
         # 冒号后单独写 IN 仍是英寸缩写
         "UNITS: IN": "inch",

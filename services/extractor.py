@@ -621,10 +621,13 @@ UNIT_CHAIN_SEPARATOR_RE = re.compile(
 )
 CHAINED_UNIT_RE = re.compile(
     r"(?P<unit>millimeters?|centimeters?|inch(?:es)?|"
-    r"in(?=\s*(?:$|[/、,，&;；|+\-]|\bOR\b|\bAND\b|或|和|\.(?=\s|$)))|mm|cm|毫米|厘米|英寸)"
+    r"in(?=\s*(?:$|[/、,，&;；|+\-)\]]|\bOR\b|\bAND\b|或|和|\.(?=\s|$)))|mm|cm|毫米|厘米|英寸)"
     r"(?![A-Za-z])",
     re.IGNORECASE,
 )
+# 单位值可能被括号包起来（UNITS IN (MM) / (INCH)），匹配与串联时都要容许括号。
+_UNIT_WRAP_OPEN_RE = re.compile(r"\s*[(\[]\s*")
+_UNIT_WRAP_CLOSE_RE = re.compile(r"(?:\s*[)\]]\s*)+")
 DEFAULT_LENGTH_TYPES = frozenset({"linear", "diameter", "radius", "chamfer", "thread"})
 
 _SKIP_TITLE_METADATA_RE = re.compile(
@@ -756,23 +759,40 @@ def _auxiliary_table_block_ids(
     return table_ids
 
 
+def _match_unit_token(text: str, position: int) -> tuple[str, int] | None:
+    """匹配一个可带括号的单位 token，返回（规范单位, 结束位置）。"""
+
+    opened = _UNIT_WRAP_OPEN_RE.match(text, position)
+    token = CHAINED_UNIT_RE.match(text, opened.end() if opened else position)
+    if not token:
+        return None
+    canonical = LENGTH_UNIT_ALIASES.get(token.group("unit").lower())
+    if not canonical:
+        return None
+    end = token.end()
+    closed = _UNIT_WRAP_CLOSE_RE.match(text, end)
+    if closed:
+        end = closed.end()
+    return canonical, end
+
+
 def _chained_units_after(text: str, start: int) -> set[str]:
-    """采集单位值中用分隔符串联的后续单位，如「MM / INCH」里的 INCH。"""
+    """采集单位值中用分隔符串联的后续单位，如「(MM) / (INCH)」里的 INCH。"""
 
     units: set[str] = set()
     position = start
+    trailing = _UNIT_WRAP_CLOSE_RE.match(text, position)
+    if trailing:
+        position = trailing.end()
     while True:
         separator = UNIT_CHAIN_SEPARATOR_RE.match(text, position)
         if not separator:
             return units
-        token = CHAINED_UNIT_RE.match(text, separator.end())
-        if not token:
+        matched = _match_unit_token(text, separator.end())
+        if not matched:
             return units
-        canonical = LENGTH_UNIT_ALIASES.get(token.group("unit").lower())
-        if not canonical:
-            return units
+        canonical, position = matched
         units.add(canonical)
-        position = token.end()
 
 
 def _unit_value_units(text: str) -> set[str]:
@@ -793,11 +813,11 @@ def _unit_value_units(text: str) -> set[str]:
         return set()
     units: set[str] = set()
     for part in parts:
-        token = CHAINED_UNIT_RE.fullmatch(part)
-        if not token:
+        matched = _match_unit_token(part, 0)
+        if not matched:
             return set()
-        canonical = LENGTH_UNIT_ALIASES.get(token.group("unit").lower())
-        if not canonical:
+        canonical, end = matched
+        if part[end:].strip():
             return set()
         units.add(canonical)
     return units
