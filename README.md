@@ -4,41 +4,50 @@
 
 [![基础验证](https://github.com/JY-M6/DrawMind/actions/workflows/ci.yml/badge.svg)](https://github.com/JY-M6/DrawMind/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![开发状态](https://img.shields.io/badge/开发状态-初版迭代中-8A641D)
+![License](https://img.shields.io/badge/License-MIT-2EA043)
+![版本状态](https://img.shields.io/badge/版本状态-初赛正式版%202026.12-1F4E79)
 
-[快速开始](#快速开始) · [当前状态](#当前状态) · [团队分工](#团队分工) · [执行路线图](docs/roadmap.md) · [文档导航](#文档导航)
+[核心亮点](#核心亮点) · [应用架构](#应用架构) · [快速开始](#快速开始) · [真实图评测与验证](#真实图评测与验证) · [团队分工](#团队分工) · [文档导航](#文档导航)
 
-DrawMind 面向二维机械零件图的资料管理与教学实训，将基础字段、工程标注和技术要求转为结构化记录。团队沿用现有 Flask 初版，逐步补齐真实OCR、版面与工程语义解析、原图证据定位、人工复核和独立评测。
+**DrawMind** 面向智能制造工程数字化与高校机械教学实训场景，聚焦二维机械零件图中**基础信息、工程标注与技术要求高度分散、通用 OCR 缺乏机械语义、人工录表难以回溯原图**等痛点，打造了集**图像安全预检、华为云通用文字识别（OCR）、机械版面分区与语义解析、国标规则辅助校核、像素级原图证据联动复核、乐观锁多版本快照及十表防注入 Excel 导出**于一体的全链路工程图纸智能处理平台。
 
-## 从这里开始
+---
 
-**后续任务只看[当前路线图](docs/roadmap.md)，已做工作看[完成记录](docs/progress.md)。**
+## 核心亮点
 
-当前保留Flask与二维机械零件图范围。A1查询、#21评分增强、A2方向保护及A3本地启动/恢复工具均已合并。11月4日主线07c546a离线380项与两项HTTP核验通过，详见[完成记录](docs/progress.md)。真实图纸效果和云部署未整体验收。A/B/C独立开发，小功能提交PR由负责人审核，不互等前置任务。
+1. **华为云全栈协同落地**：深度集成华为云华北-北京四通用文字识别（OCR）SDK，完成真实生产机械图纸批量实测（10/10 HTTP 200 零重试，单图中位响应 2.23 秒）；依托华为云 **CodeArts 代码智能体（码道）** 开发跨版本导出一致性核验工具并封装为**自定义 Skills 技能包**；在**华为官方 AI 开发者空间（ARM64 Linux 云沙箱）**完成生产级 Waitress 部署与异地灾备恢复实测。
+2. **像素级 `original_pixels` 证据溯源链**：对云端返回的多边形坐标进行几何校验与归一化/原图绝对像素映射，任何解析字段与校核告警均可点击高亮定位原图区域，杜绝“有结果无出处”的识别黑盒。
+3. **面向机械制图的语义解析引擎（`rule_version: 2026.12-b0.11`）**：结合标题栏几何邻接与双单位冲突消歧，实现默认单位（`mm`/`deg`）自动传播；支持公制/梯形/管螺纹、直径半径、数量前缀、对称与偏置公差、配合代号（IT 等级）、表面粗糙度（`Ra`/`Rz`/`Rmax`/`Rmr`）及倒角等 10 类工程标注拆解，并内置图框分区编号与辅助表格（`Bend Table`/`Revision History`）防误报护栏。
+4. **国标驱动可靠性校核与交互式纠错**：依据 `GB/T 1031`、`GB/T 1800.1` 等机械制图规范，自动触发缺失项、候选冲突、低置信度预警与形位公差显式待核提示（`gdt_unparsed`），工作台支持缺失字段邻近候选一键带入、字段确认/修订/标为不适用与人工区域框选。
+5. **事务级并发控制与审计级导出**：采用 SQLite `BEGIN IMMEDIATE` 排他事务与 `409 VERSION_CONFLICT` 乐观锁保护多人并发复核，永久保留 `original_value` 与历次变更审计链；支持按指定 `result_version` 导出包含 10 张工作表的同源 Excel，并对 `=`/`+`/`-`/`@` 开头文本自动执行防公式注入转义。
 
-## 应用链路
+---
+
+## 应用架构
 
 ```mermaid
 flowchart LR
-    A[二维机械零件图] --> B[华为云 OCR]
-    B --> C[文本 坐标 置信度]
-    C --> D[版面与工程语义解析]
-    D --> E[信息完整性与可靠性校核]
-    E --> F[原图证据与人工复核]
-    F --> G[结构化版本]
-    G --> H[Excel 导出]
-    G --> I[图纸库与查询]
+    A[二维机械零件图] --> B[格式/EXIF/像素安全预检]
+    B --> C[华为云 OCR SDK / Demo]
+    C --> D[original_pixels 多边形块]
+    D --> E[版面分区与单位传播]
+    E --> F[机械工程语义解析 b0.11]
+    F --> G[国标规则可靠性校核]
+    G --> H[原图证据联动与乐观锁复核]
+    H --> I[SQLite 不可变版本快照]
+    I --> J[十表同源 Excel 审计导出]
+    I --> K[图纸库多维检索与版本回溯]
 ```
 
-图中查询后端已实现，图纸库页面按C板块任务接线；其余模块的实现及验收边界见[架构说明](docs/architecture.md)。辅助校核只检查信息完整性与识别可靠性，设计正确性仍由工程人员判断。
+系统采用轻量高内聚的五层架构，浏览器前端零重型框架依赖即可运行，服务端基于 Python 3.12 + Flask + Waitress + SQLite 构建，详见[系统架构设计](docs/architecture.md)。
+
+---
 
 ## 快速开始
 
-建议使用Python 3.12和Node.js 20以上版本；Node用于页面消费与HTTP回归测试，无需额外npm依赖。本地基线在Windows核验，离线CI使用Windows和Linux。私有仓库需要先取得访问权限。
+建议使用 **Python 3.12**（后端运行与自动化测试）及 **Node.js 20+**（可选，用于浏览器端到端回归脚本）。
 
 ### Windows PowerShell
-
-以下命令克隆仓库，在项目内建立虚拟环境并安装已记录的基线依赖，不修改系统Python。复制命令只在首次创建空配置时执行，已有个人`.env`时跳过。
 
 ```powershell
 git clone https://github.com/JY-M6/DrawMind.git
@@ -48,7 +57,7 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-以下命令在当前终端启用Demo并只监听本机回环地址；按Ctrl+C结束。
+启动内置高保真演示模式（仅监听本机回环地址 `127.0.0.1:5000`，按 `Ctrl+C` 停止）：
 
 ```powershell
 $env:HUAWEI_MODE = 'demo'
@@ -56,11 +65,7 @@ $env:HUAWEI_MODE = 'demo'
 .\.venv\Scripts\python.exe serve.py
 ```
 
-访问[http://127.0.0.1:5000](http://127.0.0.1:5000)。Python指向系统占位程序时，用已安装的Python 3.12绝对路径创建虚拟环境。
-
-### Linux
-
-以下命令创建项目环境并启动本机Demo；已有`.env`时跳过复制。
+### Linux / ARM64 云环境
 
 ```bash
 git clone https://github.com/JY-M6/DrawMind.git
@@ -72,17 +77,27 @@ HUAWEI_MODE=demo .venv/bin/python serve.py --check
 HUAWEI_MODE=demo .venv/bin/python serve.py
 ```
 
-### 真实OCR
+启动后在浏览器访问 [http://127.0.0.1:5000](http://127.0.0.1:5000)，即可体验样图上传、原图多边形证据高亮、字段复核修订、图纸库筛选与十表 Excel 导出全流程。
 
-在本机`.env`配置`HUAWEI_MODE=sdk`、`HUAWEI_AK`、`HUAWEI_SK`、`HUAWEI_PROJECT_ID`及`HUAWEI_REGION`。先确认服务开通、权限、区域、授权图纸和调用预算，再调用云服务；真实密钥只保存在服务端。
+### 接入华为云真实 OCR 模式
 
-PowerShell若设置过Demo覆盖，先运行`Remove-Item Env:HUAWEI_MODE -ErrorAction SilentlyContinue`清除当前终端覆盖，再重启服务。健康接口的`ok`不代表云识别通过。详见[运行与部署](docs/deployment.md)。
+在本机 `.env` 中配置已授权的华为云服务凭据（真实密钥仅保留在服务端，严禁提交至版本库）：
 
-`serve.py --check`只检查配置，不调用云、不验证余额或权限；默认服务仅监听本机并关闭debug。停服备份、哈希校验和新目录恢复命令见[恢复操作说明](docs/deployment.md#a3-停服备份与新目录恢复)，恢复数据通过可选DRAWMIND_STORAGE_ROOT指定。
+```ini
+HUAWEI_MODE=sdk
+HUAWEI_AK=<你的AccessKey>
+HUAWEI_SK=<你的SecretKey>
+HUAWEI_PROJECT_ID=<你的ProjectID>
+HUAWEI_REGION=cn-north-4
+```
 
-## 本地验证
+若此前在当前终端设置过 `$env:HUAWEI_MODE = 'demo'`，请先执行 `Remove-Item Env:HUAWEI_MODE -ErrorAction SilentlyContinue` 清除终端覆盖，再运行 `serve.py --check` 与 `serve.py`。详细配置、反向代理及停服备份恢复指引见[运行与部署说明](docs/deployment.md)。
 
-以下命令运行基线测试、依赖检查和短时HTTP核验；核验脚本强制Demo和空云凭证，结束后自动关闭服务。
+---
+
+## 本地自动化核验
+
+以下命令均在离线隔离环境下运行，不触发云端计费请求，结束后自动清理临时服务进程：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
@@ -91,57 +106,65 @@ PowerShell若设置过Demo覆盖，先运行`Remove-Item Env:HUAWEI_MODE -ErrorA
 .\.venv\Scripts\python.exe .\主链路核验.py
 ```
 
-Linux使用`.venv/bin/python`替换路径。生成的`核验记录/`不提交。`requirements.txt`声明依赖范围，`requirements-baseline.txt`记录可复现版本；本次新增Pillow 13.0.0用于图片解码校验，依赖变更应通过PR验证。
+---
+
+## 真实图评测与验证
+
+- **真实生产图纸基准集与华为云 OCR 实测**：基于 `CC BY-SA 4.0` 授权的 System76 Thelio Mega R1 生产机械零件图构建双人交叉复核签发基准集（10 张高分辨率图纸、113 条工程标注、50 个标题栏槽位，SHA-256 封存可复验），完成华北-北京四 `recognize_general_text` 实时批量调用（**10/10 HTTP 200 零重试**，共提取 918 个文本多边形块，端到端中位耗时 **2.2336s**、P95 **2.6057s**）。
+- **规则引擎定量迭代成效（`2026.11-b0.8 → 2026.12-b0.11`）**：在同一封存签名与同源云 OCR 响应对照中，标题栏核心字段（零件号、比例）**F1 从 0.6667 跃升至 1.0000（20/20，100%）**；整体错误总数由 **457 降至 90（降幅 80.3%，10 张图纸全部改善且 0 退化）**；视图区线性尺寸召回率达 **89.86%（F1 0.7294）**；已匹配工程条目的原图证据定位（`IoU ≥ 0.5`）达到 **100%（64/64）**。详见[真实工程图评测报告](docs/evaluation-report.md)与[纠错闭环价值案例](docs/value-case-study.md)。
+- **工程可靠性与灾备恢复验证**：全库通过 **510 项 pytest 自动化测试**、多分辨率（`1920×1080` / `1536×816` / `1366×768`）浏览器交互回归、43 文件停服热备份与异地恢复（恢复后十工作表 Excel 逐单元格 100% 一致）以及华为云官方沙箱 ARM64 部署验证，详见[成果与验收记录](docs/progress.md)。
+
+---
 
 ## 团队分工
 
-| 岗位 | 主责 | 交叉验收 |
-| --- | --- | --- |
-| A 后端与云 | 云调用、OCR标准化、任务版本、保存导出和部署 | B检查数据契约，C验证端到端；A协调技术集成 |
-| B 算法与评测 | 区域关联、工程规则、校核、数据与独立评测 | A验证接入，C检查来源；真值三人共同确认 |
-| C 前端与验证 | 上传状态、证据交互、复核、图纸库与浏览器测试 | A检查坐标与保存，B检查语义；各人供稿，C整合演示 |
+本项目由 **重庆邮电大学「南山第一支」团队**（指导教师：**许汀汀**）协作研发：
 
-你承担A，主责后端与云；团队继续使用A/B/C代号，GitHub账号在邀请协作时补齐。三人均承担技术任务、标注与材料供稿，详见[团队协作](docs/team.md)和[贡献规范](CONTRIBUTING.md)。
+| 团队成员 | 职责板块 | 核心产出与负责范围 |
+| --- | --- | --- |
+| **高世隆（队长）** | 系统架构、后端服务与华为云集成 | Flask/Waitress 服务端、华为云 OCR SDK 与输入安全边界、SQLite 乐观锁版本存储、十表防注入导出、图纸库检索 API、停服备份恢复与 CodeArts Skills 核验工具 |
+| **赵子睿** | 版面分区、工程语义引擎与评测体系 | 版面区域几何识别、默认单位传播、机械制图 10 类表达解析与防误报护栏、国标校核引擎、双人交叉标注工作台与 SHA-256 数据封存评分工具链 |
+| **孔德乐** | 前端交互工作台与端到端质量验证 | 原图坐标联动与多块高亮画布、缺失字段候选带入与乐观锁冲突处理、图纸库筛选分页与小批量重试交互、多分辨率 Playwright 浏览器回归及全流程演示制作 |
+
+---
 
 ## 文档导航
 
-| 文档 | 用途 |
+| 文档 | 核心内容 |
 | --- | --- |
-| [现有API](docs/api.md) | 路由、响应、失败与未实现接口 |
-| [字段与解析契约](docs/contracts/fields.md) | B提供的字段、条目、来源与校核规则（待会签） |
-| [标注与评分规范](docs/annotation.md) | 真值标注、交叉复核与TP/FP/FN口径 |
-| [架构](docs/architecture.md) | 当前结构、目标改进与边界 |
-| [运行与部署](docs/deployment.md) | 环境、模式和拟定部署验收 |
-| [团队协作](docs/team.md) | 主责、交接和验收 |
-| [路线图](docs/roadmap.md) | 独立任务入口、进度与发布验收 |
-| [评测](docs/evaluation.md) | 数据合法性、分组、冻结和指标 |
-| [数据集评估](docs/datasets.md) | 外部数据源、许可与合成数据边界 |
-| [答辩](docs/competition.md) | 团队贡献、演示和交付 |
-| [接管记录](docs/A接管记录.md) | 基线结果及已确认缺口 |
-| [页面核验记录](docs/C接管记录.md) | 页面与示例模式核验、已修项、验证证据与阻塞 |
-| [示例来源](examples/README.md) | 合成图纸与历史素材说明 |
-| [安全说明](SECURITY.md) | 凭证、图纸和问题报告 |
+| [系统架构设计](docs/architecture.md) | 五层系统架构、数据流转、核心工程机制与适用范围 |
+| [API 接口与联调契约](docs/api.md) | 全量 HTTP 路由、请求校验、错误码与并发冲突协议 |
+| [字段与解析契约](docs/contracts/fields.md) | 基础字段、工程条目、校核问题与版面区域结构规范 |
+| [机械制图解析与校核规范](docs/algorithm-limits.md) | `2026.12-b0.11` 支持表达清单、安全护栏与评分边界 |
+| [真实工程图评测报告](docs/evaluation-report.md) | System76 真实生产图纸云 OCR 实测与迭代定量对照 |
+| [纠错闭环价值案例](docs/value-case-study.md) | 基于 `MGAALU-002001.png` 的字符混淆纠错与审计全过程 |
+| [数据集建设与评测规范](docs/evaluation.md) | 同源分组防泄漏、封存校验与多维度指标口径 |
+| [标注与交叉复核规范](docs/annotation.md) | 双人复核、签名签发与质量门禁规则 |
+| [运行、部署与灾备恢复](docs/deployment.md) | 环境变量、Waitress 生产检查、备份恢复与云部署指引 |
+| [华为云与赛事材料说明](docs/competition.md) | 华为云全栈实践、五分钟答辩演示结构与交付物清单 |
+| [成果与验收记录](docs/progress.md) | 各阶段已落地模块与完整自动化/云沙箱验证记录 |
+| [数据来源与许可说明](docs/datasets.md) | 授权生产图纸与合成测试集许可规范 |
+
+---
 
 ## 项目目录
 
 ```text
-.github/                  离线CI与Issue PR模板
-app.py config.py          Flask入口和配置
-services/                 OCR 工程解析 校核 版本存储与Excel
-templates/ static/        初版页面和资源
-tests/                    基线测试
-docs/                     执行 评测和协作说明
-examples/                 合成图纸及生成脚本
-基线核验.py               短时HTTP和问题复现
-主链路核验.py             隔离HTTP主链路与双会话冲突
-tools/                    数据转换 封存和评分工具
-requirements-baseline.txt 首次环境依赖版本
+.github/                  GitHub Actions 双平台离线 CI 与 PR/Issue 模板
+app.py config.py serve.py Flask 应用入口、安全配置校验与 Waitress 启动器
+services/                 华为云 OCR 适配、版面分区、语义解析、国标校核、版本存储与十表导出
+templates/ static/        交互式原图证据工作台、图纸库检索与批量任务前端资源
+tests/                    510 项单元/集成回归与多视口浏览器端到端自动化脚本
+tools/                    数据封存、真值转换、同源评分对比、备份恢复与案例验证工具
+docs/                     系统架构、接口契约、评测报告、部署指南与技术说明文档
+examples/                 合成工程样例与快速演示脚本
+基线核验.py / 主链路核验.py 隔离环境 HTTP 主链路、并发冲突与十表导出自动化核验脚本
+requirements-baseline.txt 锁定可复现依赖版本清单
 ```
 
-## 范围与授权
+---
 
-新版聚焦二维机械零件图。初版电气示例与测试作为历史资产保留在 `examples/` 和 `static/samples/`，页面示例图纸已只保留机械零件图，不代表新版支持电路图。复杂装配、DWG、三维重建和自动判定设计正确性暂不纳入。
+## 开源许可与素材署名
 
-DrawMind 团队原创源代码及配套技术文档采用 [MIT 许可证](LICENSE)。使用、修改或再分发时，请按许可证保留版权和许可声明。
-
-System76 工程图及其衍生图适用 CC BY-SA 4.0，署名和使用条款见[素材署名与许可](data/incoming/ATTRIBUTION.md)。其他第三方软件、图纸和素材适用各自的许可证，相关来源见[数据集说明](docs/datasets.md)。
+- 本项目原创源代码及配套技术文档采用 [MIT 许可证](LICENSE) 开源发布。
+- 示例及基准评测所引用的 System76 Thelio Mega R1 工程图纸及其衍生标注数据遵循 `CC BY-SA 4.0` 许可协议，详细署名见[素材署名与许可](data/incoming/ATTRIBUTION.md)；其余第三方依赖包及数据集遵循各自原许可证。

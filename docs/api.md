@@ -1,19 +1,10 @@
-# 现有API与联调边界
+# DrawMind HTTP API 与联调契约
 
-2026年11月1日T06修订：识别接口把上传图真实宽高传入结构化解析，区域判定改用原图坐标系；响应新增`result.region_meta`（判定依据与退化标记），`result.regions[]`增加`name`，`blocks[]`增加`region_id`。缺少原图尺寸时区域明确标记退化，演示坐标不划分区域。见[T06记录](tasks/T06.md)。
-2026年11月1日云输入检查见[T02补充记录](tasks/T02.md)：SDK类模式要求边长15至30000、总像素不超过1.6亿，Base64按本地保守10000000字节上限检查。不合规返回400/CLOUD_IMAGE_INVALID，在保存图片和构建OCR客户端前结束，不创建任务。Demo保持小图兼容，Pillow原有安全保护不放宽。
-
-2026年11月1日[T12同版Excel](tasks/T12.md)：网页下载绑定当前result_version；接口按所选完整快照生成十张工作表，保留原三表，新增任务、字段复核、问题、证据、工程条目、历史与人工区域明细。各表标注任务与版本，缺失置信度不补分。C逐项对照尚待验收。
-
-2026年10月30日T10后端基础见[T10记录](tasks/T10.md)：新增当前/历史任务读取、基础字段复核PATCH及SQLite不可变版本。成功结果同时提供顶层fields/issues/completeness/engineering_items，保留旧result。修订载荷采用C的PR #11格式，草案中的base_result_version/changes不是当前实现。真实浏览器与B/C整体验收仍待完成。
-
-2026年10月28日T05后端增量见[T05记录](tasks/T05.md)：成功响应增加task.task_id及原图image_width/image_height、coordinate_space；blocks增加block_id/text_raw/polygon。task不是完整版本接口，原始OCR响应仅服务端关联保存。原有job_id/provider/result/blocks继续保留。
-
-本页路由按2026年11月2日已合并实现更新。基础字段修订、当前/历史任务读取、同版导出和图纸库查询已实现；识别仍使用同步的 `POST /api/recognize`，没有异步任务创建接口。
+本文档记录 DrawMind 服务端（`app.py` / `serve.py`）当前对外提供的全部 HTTP 路由、输入安全预检、结构化返回格式、版本并发控制（`409`）与十工作表同版导出契约。
 
 | 方法与路径 | 用途 | 当前响应 |
 | --- | --- | --- |
-| GET / | 初版页面 | HTML |
+| GET / | 交互工作台首页 | HTML |
 | GET /api/health | 应用健康与模式 | status、ocr_mode、service |
 | GET /api/drawings | 图纸库查询与分页 | items、total、page、page_size；每任务最新成功快照 |
 | GET /api/tasks/{task_id} | 当前任务及结果 | 完整快照；可选result_version读取历史，缺失404 |
@@ -23,7 +14,7 @@
 
 ## 图纸库查询
 
-`GET /api/drawings` 已随 PR #30 合并，C可直接接入。完整字段取值、排序与已执行验证见[A1实际契约](tasks/A1.md)，以下为当前实现摘要，非拟议接口。
+`GET /api/drawings` 提供图纸库分页检索与多条件筛选能力，完整契约细节见[A1实际契约](tasks/A1.md)：
 
 | 参数 | 当前规则 |
 | --- | --- |
@@ -35,7 +26,7 @@
 
 只读取SQLite中每任务的最新快照并筛选 `status=completed`；最新快照失败时不回退到历史成功版，旧JSON文件不自动扫描入库。按创建时间降序、task_id升序稳定排序。空库、无匹配、越过末页均返回200及空items，total保留当前筛选总数；非法分页返回400与 `INVALID_PAGINATION`。
 
-打开详情和导出时必须使用列表条目的同一 `task_id` 与 `result_version`，分别调用 `GET /api/tasks/{task_id}?result_version=2` 和 `GET /api/export/{task_id}?result_version=2`。查询后端已实现，不表示C页面或真实图纸效果已验收。
+打开详情和导出时必须使用列表条目的同一 `task_id` 与 `result_version`，分别调用 `GET /api/tasks/{task_id}?result_version=2` 和 `GET /api/export/{task_id}?result_version=2`。
 
 ## 识别请求与结果
 
@@ -64,7 +55,7 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.11`（T09 起），均未冻结 |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.11` |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |
