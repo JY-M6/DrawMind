@@ -35,7 +35,8 @@ from services.mechanical_checks import mechanical_findings
 #   ISO 引用句保持未知。
 # - 2026.12-b0.12：一般公差表独立成条，保留攻丝孔尾缀，支持可选原图局部复识。
 # - 2026.12-b0.13：原图直径符号和前导小数点复核，支持英制尺寸、钻孔说明和小数比例。
-RULE_VERSION = "2026.12-b0.13"
+# - 2026.12-b0.14：区分局部比例与标题栏，复核尺寸线干扰、分行孔标注和深度字形。
+RULE_VERSION = "2026.12-b0.14"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

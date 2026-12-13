@@ -441,6 +441,8 @@ FIELD_LABEL_ONLY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 NON_VALUE_LABEL_RE = re.compile(
     r"(?:TOLERANCES?|DATE|DRAWN(?:\s+BY)?|APPROVED(?:\s+BY)?|SHEET|REV(?:\.|ISION)?|"
     r"FINISH|WEIGHT|UNITS?|MM|MILLIMETERS?|CM|INCH(?:ES)?|毫米|厘米|英寸|日期|页码|审核|制图|版次|"
+    r"签名|签字|设计|校核|批准|工艺|标准化|重量|修订|图纸|工程图号|不调整工程图比例|"
+    r"图纸\s*\d+\s*\(共\s*\d+\)|(?:重量|WEIGHT)\s*[:：]?\s*\d+(?:[.,]\d+)?|"
     r"(?:DATE|日期)\s*[:：]?\s*\d[\d\-/]+|(?:SHEET|页码)\s*[:：]?\s*\d+\s*/\s*\d+)",
     re.IGNORECASE,
 )
@@ -525,7 +527,8 @@ def _find_below_value(
         if candidate is label:
             continue
         delta_top = candidate["top"] - label["top"]
-        if delta_top <= 0 or delta_top > NEXT_ROW_TOLERANCE:
+        # 标题格的字号随整图分辨率变化。只在列对齐且已贴近标签下沿时放宽固定像素上限。
+        if delta_top <= 0 or delta_top > max(NEXT_ROW_TOLERANCE, 1.5 * label.get("height", 0)):
             continue
         left_gap = abs(candidate["left"] - label["left"])
         if left_gap > COLUMN_TOLERANCE and not _horizontal_overlap(candidate, label):
@@ -601,7 +604,7 @@ LENGTH_UNIT_ALIASES: dict[str, str] = {
 }
 EXPLICIT_UNIT_LINE_RE = re.compile(
     r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?(?:\s+IN\b)?|"
-    r"ALL\s+DIMENSIONS\s+(?:ARE\s+)?IN|TOLERANCES?\s+IN)"
+    r"尺寸\s*(?:使用|采用|均为)|ALL\s*DIMENSIONS\s*(?:ARE\s*)?IN|TOLERANCES?\s+IN)"
     r"\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|"
     r"in(?!\s*[A-Za-z0-9_(\[])|英寸)",
     re.IGNORECASE,
@@ -894,13 +897,11 @@ def _apply_default_units(
     engineering_items: list[dict[str, Any]],
     default_length_unit: str | None,
 ) -> None:
-    if not default_length_unit:
-        return
     for item in engineering_items:
         if item.get("unit") is not None:
             continue
         item_type = item.get("type")
-        if item_type in DEFAULT_LENGTH_TYPES:
+        if item_type in DEFAULT_LENGTH_TYPES and default_length_unit:
             item["unit"] = default_length_unit
         elif item_type == "angle":
             item["unit"] = "deg"
@@ -959,7 +960,7 @@ def _bare_number_allowed(
     if title_block_boxes:
         # 已检出真实标题栏时，只拦标题栏真实边界（含 24px 缓冲）及其右侧底带，不误伤上方视图尺寸。
         for bbox in title_block_boxes:
-            tb_left = min(float(bbox.get("left") or width), width * TITLE_CORNER_X)
+            tb_left = float(bbox.get("left") or width * TITLE_CORNER_X)
             tb_top = float(bbox.get("top") or height)
             if left >= tb_left - 24.0 and top >= tb_top - 24.0:
                 return False
@@ -1032,6 +1033,13 @@ def _scan_fields(
             continue
 
         stripped = text.strip(" \t:：")
+        if stripped == "名称" and any(
+            other["text"] in ("签名", "签字") and other["left"] > block["left"]
+            and abs(other["top"] - block["top"]) <= ROW_TOLERANCE
+            for other in text_blocks
+        ):
+            # 会签表第一列的“名称”是人员栏，不指代零件名称。
+            continue
         for field_type, pattern in FIELD_LABEL_ONLY_PATTERNS:
             if not pattern.fullmatch(stripped):
                 continue
@@ -1208,6 +1216,13 @@ def parse_document(
         engineering_items = [
             item for item in engineering_items if item["item_id"] not in dangling
         ]
+    # 跨块公差按复识后的框配对，完成后再补回合并标注所依据的每个原始块。
+    if local_review is not None:
+        sources = local_review.sources
+        for item in engineering_items:
+            ids = item["source_block_ids"]
+            if ids and ids[0] in sources:
+                item["source_block_ids"] = list(dict.fromkeys([*ids, *sources[ids[0]]]))
 
     # 条目的几何表达是权威来源；只有完全没有条目时才退回旧正则以兼容历史样例。
     dimensions = geometry_raw_texts(engineering_items)

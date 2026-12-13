@@ -233,7 +233,7 @@ def recognize():
         review = None
         if refine and provider.name != "demo":
             stage = "局部复识"
-            review = LocalReview(image_bytes, blocks)
+            review = LocalReview(image_bytes, blocks, discover=local_mode)
             stage = "结构化解析"
         result = extract_structured(
             blocks,
