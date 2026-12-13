@@ -1,6 +1,6 @@
 # 字段与解析契约
 
-状态：草案，未冻结。`schema_version` 为 `2026.10-b0.1`（结果结构未变）；`rule_version` 为 `2026.12-b0.12`（T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed，再补 Rmax/Rmr 范围与旋合长度 S/N/L、⌀ 归一、原文尾缀保留与视图区裸数字尺寸、梯形螺纹 Tr、分布标记数值、形位公差帧排除与角度单位符号，再补 ISO 小数逗号与 X 数量前缀，再补 X 乘号与锥角数值保留、数量前缀紧贴主体 `3xR5` 与 `X` 两侧带空格乘号、`2026.12-b0.9` 标题栏/默认单位传播与日期/边框/辅助表格假阳性过滤；`2026.12-b0.10` 补裸线性数量前缀 `3X 179.0`、`M3-0.5` 连字符螺距、省前导零公差 `±.8`、已定位标题栏上方的视图放行及 `0`/`000`/`system76` 标识符数字拦截；`2026.12-b0.11` 再补标题栏单位值并列写法 `UNITS: MM / INCH`、`UNITS: INCH / MM` 的冲突识别，两种顺序都保持默认单位未知，并修正 `UNITS IN MM/INCH` 里介词 `IN` 被读成英寸的问题）。
+状态：草案，未冻结。`schema_version` 为 `2026.10-b0.1`（结果结构未变）；`rule_version` 为 `2026.12-b0.13`（T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed，再补 Rmax/Rmr 范围与旋合长度 S/N/L、⌀ 归一、原文尾缀保留与视图区裸数字尺寸、梯形螺纹 Tr、分布标记数值、形位公差帧排除与角度单位符号，再补 ISO 小数逗号与 X 数量前缀，再补 X 乘号与锥角数值保留、数量前缀紧贴主体 `3xR5` 与 `X` 两侧带空格乘号、`2026.12-b0.9` 标题栏/默认单位传播与日期/边框/辅助表格假阳性过滤；`2026.12-b0.10` 补裸线性数量前缀 `3X 179.0`、`M3-0.5` 连字符螺距、省前导零公差 `±.8`、已定位标题栏上方的视图放行及 `0`/`000`/`system76` 标识符数字拦截；`2026.12-b0.11` 再补标题栏单位值并列写法 `UNITS: MM / INCH`、`UNITS: INCH / MM` 的冲突识别，两种顺序都保持默认单位未知，并修正 `UNITS IN MM/INCH` 里介词 `IN` 被读成英寸的问题）。
 本文件由 B 维护字段口径、来源约定和校核规则，A 在 T04 会签接口样例，C 会签展示与证据消费。
 开发与审核按[当前路线图](../roadmap.md)执行，评测口径仍需冻结。
 
@@ -108,6 +108,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `thread` | 螺纹 | `M8×1.25-6H` | thread={nominal_diameter:8, pitch:1.25, tolerance_class:"6H", hand:null, engagement:null} |
 | `thread`（带旋合长度） | 螺纹 | `M10-6H-S` | thread={nominal_diameter:10, pitch:null, tolerance_class:"6H", hand:null, engagement:"S"} |
 | `thread`（管螺纹） | 管螺纹 | `G1/2` | thread={series:"G", size:"1/2", tolerance_class:null, kind:"pipe"} |
+| `thread`（统一英制） | 带 UNC 或 UNF 的螺纹 | `10-32 UNF Thread` | thread={series:"UNF", size:"10-32"}，value 为空，不推算公称直径或螺距 |
 | `thread`（梯形螺纹） | 梯形螺纹 | `Tr16×4` | thread={nominal_diameter:16, pitch:4, series:"TR", kind:"trapezoidal"} |
 | `roughness` | 粗糙度 | `Ra3.2` | value=3.2，roughness={kind:"ra"} |
 | `chamfer` | 倒角 | `C2` | value=2 |

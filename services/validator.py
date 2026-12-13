@@ -34,7 +34,8 @@ from services.mechanical_checks import mechanical_findings
 #   （UNITS IN (MM) / (INCH)）同样采集；UNITS IN MM/INCH 里的介词 IN 不再被读成英寸缩写，
 #   ISO 引用句保持未知。
 # - 2026.12-b0.12：一般公差表独立成条，保留攻丝孔尾缀，支持可选原图局部复识。
-RULE_VERSION = "2026.12-b0.12"
+# - 2026.12-b0.13：原图直径符号和前导小数点复核，支持英制尺寸、钻孔说明和小数比例。
+RULE_VERSION = "2026.12-b0.13"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9

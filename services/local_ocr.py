@@ -19,8 +19,9 @@ MAX_CROPS = 64
 STACK = re.compile(r"[.Xx×]{2,}")
 FRAGMENT = re.compile(r"(?:\d{1,3}|[\u4e00-\u9fff]|∞\.?)")
 NUMBER = re.compile(r"\d{1,5}(?:\.\d{1,3})?")
+POSSIBLE_DIAMETER = re.compile(r"(?P<prefix>\d{1,3}\s*[xX×]\s*)?0(?=\d|\.\d)")
 BROKEN_LIMIT = re.compile(r"\d+\.\d+\.\d+")
-DEPTH = re.compile(r"(?P<head>.*(?:Ø\d+(?:\.\d+)?|TAPPED HOLE))\s+V(?P<value>\d+\.\d+)$", re.IGNORECASE)
+DEPTH = re.compile(r"(?P<head>.*(?:Ø\d+(?:\.\d+)?|TAPPED HOLE))\s*V(?P<value>\d+\.\d+)$", re.IGNORECASE)
 
 
 def _box(b):
@@ -124,6 +125,30 @@ def _vertical(parts, box):
     return (x, y, r, d), len(run)
 
 
+def _slashed_ring(mask):
+    """直径符号须有两侧出头的斜线，且圆环内的两块留白位于斜线两侧。"""
+    h, w = mask.shape
+    if h < 12 or not 0.8 * h <= w <= 1.2 * h:
+        return False
+    edge = max(2, round(min(h, w) * 0.14))
+    if not (mask[-edge:, :edge].any() and mask[:edge, -edge:].any()):
+        return False
+    contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None:
+        return False
+    holes = []
+    for contour, info in zip(contours, hierarchy[0]):
+        if info[3] < 0:
+            continue
+        m = cv2.moments(contour)
+        if m["m00"] >= 0.07 * w * h:
+            holes.append((m["m10"] / m["m00"] / (w - 1), m["m01"] / m["m00"] / (h - 1)))
+    if len(holes) != 2:
+        return False
+    (x1, y1), (x2, y2) = sorted(holes)
+    return x1 < 0.44 and y1 < 0.44 and x2 > 0.56 and y2 > 0.56
+
+
 class LocalReview:
     """每张图独立维护复识块，原始 b 编号全部保留。"""
 
@@ -194,6 +219,60 @@ class LocalReview:
             return rows
         return []
 
+    def _diameter(self, b):
+        match = POSSIBLE_DIAMETER.match(b["text"])
+        if not match:
+            return None
+        l, u, r, d = _box(b)
+        h = d - u
+        if not 12 <= h <= 200 or r - l < h:
+            return None
+        # 数量前缀和直径字形按连通域逐个对齐，不搜索整行中任意一个斜圈。
+        parts = _inside(self.parts, (l - 2, u - 2, r + 2, d + 2))
+        glyphs = sorted(parts[parts[:, 3] >= h * 0.4], key=lambda p: p[0])
+        index = len("".join((match["prefix"] or "").split()))
+        if len(glyphs) <= index + 1:
+            return None
+        x, y, w, height, _ = glyphs[index]
+        if x - l > (index + 0.6) * h:
+            return None
+        mask = (self.gray[y:y + height, x:x + w] < 150).astype(np.uint8)
+        if not _slashed_ring(mask):
+            return None
+        text = (match["prefix"] or "") + "Ø" + b["text"][match.end():]
+        return self._depth({**b, "text": text}) or (text, (l, u, r, d), None)
+
+    def _leading_dot(self, b):
+        """只补有原图墨点、且重读结果仅多一个前导点的数字。"""
+        l, u, r, d = _box(b)
+        h = d - u
+        if not 14 <= h <= 150 or not h < r - l <= 4 * h:
+            return None
+        parts = _inside(self.parts, (l - h, u - 2, r + 2, d + 2))
+        digits = parts[parts[:, 3] >= h * 0.5]
+        if len(digits) != len(b["text"]) or digits[:, 0].min() < l - 2:
+            return None
+        x, y, right, bottom = _bounds(digits)
+        size = bottom - y
+        px, py, pw, ph, area = parts.T
+        dots = parts[
+            (px + pw < x) & (x - px < size * 0.55)
+            & (abs(py + ph - bottom) <= size * 0.12)
+            & (pw >= size * 0.08) & (pw <= size * 0.24)
+            & (ph >= size * 0.08) & (ph <= size * 0.24)
+            & (area >= 0.55 * pw * ph)
+        ]
+        if len(dots) != 1:
+            return None
+        left = int(dots[0, 0])
+        # 不从被切成两块的小数中截取小数部分。
+        if (self.gray[y:bottom, max(0, left - size // 2):left] < 150).any():
+            return None
+        value, score = self._agree(self.gray[y:bottom, left:right])
+        if value == "." + b["text"]:
+            return value, (min(l, left), u, r, d), score
+        return None
+
     def _number(self, b):
         l, u, r, d = _box(b)
         text = b["text"]
@@ -206,6 +285,10 @@ class LocalReview:
                     return value.replace("±", " ±"), (l, u, r, d), score
         if not FRAGMENT.fullmatch(text) or r - l > 140 or d - u > 400:
             return None
+        if text.isdigit() and len(text) >= 2:
+            dotted = self._leading_dot(b)
+            if dotted:
+                return dotted
         if text.isdigit() and len(text) >= 2 and (b["confidence"] or 0) >= 0.99:
             return None
         found = _vertical(self.parts, (l, u, r, d))
@@ -251,9 +334,11 @@ class LocalReview:
         if not match:
             return None
         # 按原图四点的长边方向转正，只检查孔标注尾部的候选符号。
-        polygon = self.original[b["block_id"]].polygon
+        source = self.original.get(b["block_id"])
+        polygon = source.polygon if source else None
         if not polygon:
-            return None
+            l, u, r, d = _box(b)
+            polygon = [{"x": x, "y": y} for x, y in ((l, u), (r, u), (r, d), (l, d))]
         pts = np.float32([[p["x"], p["y"]] for p in polygon])
         edges = np.roll(pts, -1, axis=0) - pts
         sizes = np.linalg.norm(edges, axis=1)
@@ -310,7 +395,7 @@ class LocalReview:
                 ):
                     rows = self._labels(b, limits)
                 elif key in eligible:
-                    candidate = self._depth(b) or self._number(b)
+                    candidate = self._diameter(b) or self._depth(b) or self._number(b)
                     if candidate:
                         rows = [candidate]
                     elif self._noise(b, bend_indices):

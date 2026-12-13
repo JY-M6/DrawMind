@@ -16,6 +16,50 @@ def _issues(result: dict, rule_id: str) -> list[dict]:
     return [issue for issue in result["issues"] if issue["rule_id"] == rule_id]
 
 
+def test_fractional_dimensions_are_not_split_or_guessed():
+    meta = [{"allow_bare_number": True}]
+    for text, kind, value, count in (
+        (".375", "linear", 0.375, None),
+        ("30X .010", "linear", 0.01, 30),
+        ("2X R.350", "radius", 0.35, 2),
+        ('4X Ø.315 ("O" Drill) THRU', "diameter", 0.315, 4),
+        ("Ø.191 (No. 11 Drill) THRU both", "diameter", 0.191, None),
+        ("Ø.250THRU", "diameter", 0.25, None),
+        ("Ø.730 sphere", "diameter", 0.73, None),
+    ):
+        item, = parse_engineering_items([text], meta)
+        assert (item["type"], item["value"], item["quantity"]) == (kind, value, count)
+        assert item["raw_text"] == text
+    assert not parse_engineering_items([".375"])
+    for text in ("Ø.05 A", "±.003", "+.025", "REV.125", "SCALE 1.5:1", "3D printed part"):
+        assert not parse_engineering_items([text], meta), text
+
+
+def test_unified_threads_do_not_become_metric_or_linear():
+    for line, series, size in [('1/4"-20 UNC', "UNC", '1/4"-20'), ("10-32 UNF Thread", "UNF", "10-32")]:
+        item, = parse_engineering_items([line], [{"allow_bare_number": True}])
+        assert item["type"] == "thread" and item["value"] is None
+        assert item["thread"] == {"series": series, "size": size}
+        assert item["raw_text"] == line
+    assert not any(i["type"] == "thread" for i in parse_engineering_items(["10-32"]))
+
+
+def test_repeated_chamfer_does_not_split_into_length_and_angle():
+    item, = parse_engineering_items(["4X 0.5 x 45°"], [{"allow_bare_number": True}])
+    assert (item["type"], item["value"], item["quantity"]) == ("chamfer", 0.5, 4)
+    assert all(i["type"] != "chamfer" for i in parse_engineering_items(["Ø8 × 45°"]))
+
+
+def test_title_scale_takes_precedence_over_detail_scale():
+    from services.extractor import _scan_fields
+
+    blocks = [{"block_id": str(i), "text": text} for i, text in enumerate(
+        ("SCALE 3:1", "SCALE 1.25:1", "SCALE 1:1.5", "SCALE 1.75")
+    )]
+    fields = _scan_fields(blocks, {"0": "view", "1": "title", "2": "title", "3": "title"}, {"title"})
+    assert [f["value"] for f in fields] == ["1.25:1", "1:1.5", "1.75"]
+
+
 def test_quantity_and_diameter_are_kept():
     result = _run("尺寸：4-Φ10")
     items = _items(result, "diameter")

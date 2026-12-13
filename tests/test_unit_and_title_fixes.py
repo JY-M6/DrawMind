@@ -72,6 +72,17 @@ def test_title_block_captures_part_numer_and_indented_value():
     assert "MGAALU-001001" in result["part_numbers"]
 
 
+def test_fractions_inside_title_do_not_produce_dimensions():
+    title = "3/8 x .23 - 1/4 ID Bushing"
+    blocks = _sample_title_blocks() + [
+        _block("b15", "TITLE", 1800, 1550),
+        _block("b16", title, 1910, 1550, 280),
+    ]
+    result = parse_document(blocks, image_meta=CANVAS_META)
+    assert any(f["type"] == "title" and f["value"] == title for f in result["fields"])
+    assert result["engineering_items"] == []
+
+
 def test_default_unit_propagation_and_conflict_guard():
     blocks_with_mm = [
         *_sample_title_blocks(),

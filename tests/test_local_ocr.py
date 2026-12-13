@@ -45,6 +45,20 @@ def test_model_digest_failure():
         ocr_model.check_weights(b"broken")
 
 
+def test_offline_page_keeps_raw_and_local_boxes(local, tmp_path):
+    from tools.eval_local_page import recognize
+
+    image = tmp_path / "page.png"
+    image.write_bytes(image_data())
+    raw = [[[[100, 100], [130, 100], [130, 136], [100, 136]], "88", 0.80]]
+    original, payload = recognize(image, lambda path: (raw, None))
+    assert original == raw and payload["task"]["mode"] == "replay"
+    assert [b["text"] for b in payload["blocks"]] == ["88", "98"]
+    item, = payload["result"]["engineering_items"]
+    assert item["source_block_ids"] == ["local-b0-1"]
+    assert item["review_status"] == "needs_review"
+
+
 def test_missing_model_fails_before_billing(monkeypatch):
     monkeypatch.setitem(app.config, "HUAWEI_MODE", "sdk")
     monkeypatch.setitem(app.config, "DRAWMIND_OCR_REFINE", True)
@@ -133,6 +147,53 @@ def test_plain_v_is_not_depth(local):
     )
     review = local.LocalReview(image_data(), [block])
     assert review._depth(block.to_dict()) is None
+
+
+@pytest.mark.parametrize("mark", ["直径", "圆圈", "八字", "反斜杠", "圈内斜杠"])
+def test_diameter_requires_protruding_slash_and_two_holes(local, mark):
+    image = Image.new("L", (400, 240), 255)
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((103, 103, 129, 129), outline=0, width=3)
+    if mark == "直径":
+        draw.line((102, 130, 130, 102), fill=0, width=3)
+    elif mark == "圈内斜杠":
+        draw.line((107, 125, 125, 107), fill=0, width=3)
+    elif mark == "八字":
+        draw.line((103, 116, 129, 116), fill=0, width=3)
+    elif mark == "反斜杠":
+        draw.line((102, 102, 130, 130), fill=0, width=3)
+    draw.rectangle((140, 104, 143, 129), fill=0)
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    block = OCRBlock("01.5", 99, 99, 78, 36, 0.999, "b1")
+    review = local.LocalReview(buf.getvalue(), [block])
+    result = review.apply([block.to_dict()], {"b1"}, [])
+    assert result[0]["text"] == ("Ø1.5" if mark == "直径" else "01.5")
+    assert block.text == "01.5"
+    assert review.apply([block.to_dict()], set(), []) == [block.to_dict()]
+
+
+@pytest.mark.parametrize("dot,previous,vote,expected", [
+    (True, False, ".300", ".300"),
+    (False, False, ".300", "300"),
+    (True, True, ".300", "300"),
+    (True, False, ".800", "300"),
+])
+def test_leading_dot_requires_ink_and_same_digits(local, dot, previous, vote, expected):
+    image = Image.new("L", (400, 240), 255)
+    draw = ImageDraw.Draw(image)
+    for x in (110, 132, 154):
+        draw.ellipse((x, 103, x + 16, 130), outline=0, width=3)
+    if dot:
+        draw.rectangle((100, 127, 103, 130), fill=0)
+    if previous:
+        draw.rectangle((90, 104, 94, 130), fill=0)
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    block = OCRBlock("300", 102, 96, 74, 40, 0.999, "b1")
+    review = local.LocalReview(buf.getvalue(), [block])
+    review.read = lambda crop, pad: (vote, 0.999)
+    assert review.apply([block.to_dict()], {"b1"}, [])[0]["text"] == expected
 
 
 def test_bend_id_requires_matching_table_and_elbow_not_a_dimension_line(local):

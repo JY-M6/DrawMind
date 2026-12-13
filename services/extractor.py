@@ -394,7 +394,7 @@ FIELD_LABEL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "scale",
         re.compile(
-            r"(?:比例|SCALE)\s*[:：]?\s*(?P<value>\d+\s*[:：]\s*\d+)",
+            r"(?:比例|\bSCALE)\s*[:：]?\s*(?P<value>\d+(?:\.\d+)?\s*[:：]\s*\d+(?:\.\d+)?)",
             re.IGNORECASE,
         ),
     ),
@@ -999,9 +999,15 @@ def _scan_fields(
         matched_field: tuple[str, str] | None = None
         for field_type, pattern in FIELD_LABEL_PATTERNS:
             match = pattern.search(text)
+            if (
+                field_type == "scale" and not match and region_map
+                and region_map.get(block["block_id"]) in title_region_ids
+            ):
+                # 部分标题栏直接印缩放因子。保留原值，不补写 :1。
+                match = re.fullmatch(r"(?:比例|SCALE)\s*[:：]?\s*(?P<value>\d+(?:\.\d+)?)", text, re.I)
             if not match:
                 continue
-            value = _clean_field_value(text, match)
+            value = match.group("value") if field_type == "scale" else _clean_field_value(text, match)
             if value:
                 matched_field = (field_type, value)
                 break
@@ -1065,6 +1071,14 @@ def _scan_fields(
             )
             break
 
+    # 视图区局部放大图有自己的比例。标题栏内的多个候选仍交由校核判冲突。
+    def title_scale(field):
+        return field["type"] == "scale" and all(
+            (region_map or {}).get(key) in title_region_ids for key in field["source_block_ids"]
+        )
+
+    if any(title_scale(f) for f in fields):
+        fields = [f for f in fields if f["type"] != "scale" or title_scale(f)]
     return _merge_fields(fields)
 
 
@@ -1099,6 +1113,10 @@ def parse_document(
         region["region_id"] for region in regions if region["type"] == "title_block"
     }
     fields = _scan_fields(text_blocks, region_map, title_region_ids)
+    title_sources = {
+        key for field in fields if field["type"] == "title"
+        for key in field["source_block_ids"] if region_map.get(key) in title_region_ids
+    }
     # 视图区的裸数字是真实尺寸标注（「25」「22.5」没有符号），标题栏与技术要求区里的
     # 裸数字（图号、比例、日期、序号）不是尺寸。只放行视图区，并拦截辅助表格与边框刻度。
     drawing_region_ids = {
@@ -1143,7 +1161,7 @@ def parse_document(
                     excluded_block_ids=auxiliary_table_ids,
                     title_block_boxes=title_block_boxes,
                 ),
-                "skip_items": item["block_id"] in table_ids or _should_skip_engineering_block(
+                "skip_items": item["block_id"] in title_sources or item["block_id"] in table_ids or _should_skip_engineering_block(
                     item, auxiliary_table_ids, region_map, title_region_ids
                 ),
             }
