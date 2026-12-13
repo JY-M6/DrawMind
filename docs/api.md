@@ -39,6 +39,10 @@
 
 ## 识别请求与结果
 
+显式启用 `HUAWEI_MODE=local` 后，同一上传接口仅把图片交给本机 RapidOCR 和原图复核。忽略 `demo_text`，不读取云端识别结果。成功响应中的来源字段示例为 `{"provider":"rapidocr-ppocrv4","task":{"provider":"rapidocr-ppocrv4","mode":"local","coordinate_space":"original_pixels"},"result":{"provider":"rapidocr-ppocrv4"}}`，这里只展示来源。健康检查的 `ocr_mode`、图纸库的 `mode` 和十张工作表的运行模式均为 `local`。前端显示“本地识别”。原始引擎输出按任务号单独保存在服务端，含模型摘要和原始四点。见[真实接口响应留档方法](local-ocr.md#本地整页识别与全链路验收)。
+
+本机输入要求总像素不超过 1200 万、短边至少 32 像素、长短边比不超过 12，越限在入库前返回 400 与 `LOCAL_IMAGE_INVALID`。方向标记非 1 时也按 `EXIF_ORIENTATION_UNSUPPORTED` 拒绝。空白页未检测到文字时返回 502 与 `RECOGNITION_FAILED`，不回退 Demo。
+
 请求为multipart/form-data，file必填；demo_text可选，仅Demo使用。允许png、jpg、jpeg、bmp、tif、tiff、webp；图片须通过Pillow结构验证及首帧解码，真实格式须与后缀匹配。空文件、损坏图片及触发Pillow像素上限保护的图片在保存和构建OCR客户端前返回400。默认整体请求上限12MiB；云端尺寸和编码体积检查已实现，规则见本页云输入说明。PR #25已合并EXIF方向保护：SDK类模式拒绝非默认方向标记，返回400/EXIF_ORIENTATION_UNSUPPORTED；这不代表已实现自动旋转或坐标逆变换。
 
 ```json

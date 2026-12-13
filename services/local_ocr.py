@@ -10,11 +10,10 @@ import numpy as np
 from PIL import Image
 
 from services.general_tolerances import HEADER, LIMIT, below_header
-from services.ocr_model import recognizer
+from services.ocr_model import MAX_PIXELS, recognizer, rgb_on_white
 from services.ocr_provider import OCRBlock
 
 # 只处理印刷线图，限制整页连通域内存和单次请求的推理次数。
-MAX_PIXELS = 12_000_000
 MAX_CROPS = 64
 STACK = re.compile(r"[.Xx×]{2,}")
 FRAGMENT = re.compile(r"(?:\d{1,3}|[\u4e00-\u9fff]|∞\.?)")
@@ -160,6 +159,8 @@ class LocalReview:
         with Image.open(io.BytesIO(data)) as image:
             if image.width * image.height > MAX_PIXELS:
                 raise ValueError("超出局部复识像素限制")
+            if "A" in image.getbands() or "transparency" in image.info:
+                image = rgb_on_white(image)
             self.gray = np.asarray(image.convert("L"))
         # 在矢量转位图、白底黑字的图上区分孤立字形与长线。复杂扫描页不做硬过滤。
         binary = (self.gray < 150).astype(np.uint8)

@@ -32,7 +32,7 @@ def prepare_task(payload):
         field.setdefault("evidence_type", "ocr_block" if field["source_block_ids"] else "unresolved")
     task = payload.setdefault("task", {"task_id": payload["job_id"]})
     task.setdefault("provider", payload["provider"])
-    task.setdefault("mode", "demo" if task["provider"] == "demo" else "live")
+    task.setdefault("mode", {"demo": "demo", "rapidocr-ppocrv4": "local"}.get(task["provider"], "live"))
     task.update({
         "result_version": 1, "attempt_id": payload["job_id"],
         "schema_version": result["schema_version"], "rule_version": result["rule_version"],

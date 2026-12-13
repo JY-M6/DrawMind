@@ -20,6 +20,8 @@ DrawMind 面向二维机械零件图的资料管理与教学实训，将基础�
 
 [安装、回放和评测边界](docs/local-ocr.md)说明如何用轻量 PP-OCRv4 复核竖排数字、公差标签等疑点。默认关闭，历史响应可完全离线重跑。
 
+需要直接识别本机图片时，安装 `requirements-local.txt` 并校验权重，设置 `HUAWEI_MODE=local`。沿用同一套 Flask 页面、接口、图纸库和 Excel。见[本地整页识别与全链路验收](docs/local-ocr.md#本地整页识别与全链路验收)。默认仍为 Demo。
+
 ## 应用链路
 
 ```mermaid

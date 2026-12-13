@@ -1,6 +1,39 @@
-# 工程图局部复识与开发集回放
+# 工程图本地整页识别、局部复识与开发集回放
 
-## 适用范围
+## 本地整页识别与全链路验收
+
+在项目环境执行下列命令。已有识别权重可在准备步骤加 `--source 本地文件`。检测、方向模型由固定版本的 RapidOCR 提供，识别与复核共用相同摘要的 PP-OCRv4 识别权重。运行时不下载模型，无需云账号。局部复识和整页模式使用不同的可选依赖清单，安装整页版时不再额外安装 `requirements-ocr.txt`。
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -r requirements.txt -r requirements-local.txt
+& $py tools/prepare_local_ocr.py
+$env:HUAWEI_MODE = 'local'
+& $py serve.py --check
+& $py serve.py
+```
+
+本地模式始终执行原图复核，`DRAWMIND_OCR_REFINE` 只控制云模式。原图长边按上限 3100 像素处理，返回坐标映射回上传图片。透明区按白底合成。页面上传、图纸库、复核和版本导出仍访问[原有路由](api.md)。白底或连通域条件不满足时保留整页结果。模式和提供方为 `local`、`rapidocr-ppocrv4`，不得合并到云端 `live` 成绩。
+
+批量验收单独启动临时回环 HTTP 服务，无需先运行上面的常驻服务。传入封存文件与尚不存在的输出目录。服务使用隔离存储，禁用代理，上传名固定为 drawing 加图片后缀。输入不含 PDF 文本、真值或样本编号。先验证封存及每页图片摘要，再实测识别、任务回读、图纸库及导出。
+
+```powershell
+& $py tools/eval_local_pipeline.py --seal .local_eval/mech40/seal.json --split test --revision-check --out .local_eval/response-01
+```
+
+| 路径 | 内容 |
+| --- | --- |
+| `manifest.json` | 样本到请求和任务的映射、状态码、摘要、耗时、成功数及复核检查结果 |
+| `outputs/page-001.ocr.json` | 本机引擎原始四点、文字、置信度及模型信息 |
+| `outputs/page-001.json` | 识别 POST 的完整响应，含原图证据、字段、工程条目、问题和区域 |
+| `task/`、`export/` | 任务版本 1 的 GET 响应及原始十表 Excel |
+| `health.json`、`drawings-*.json` | 模式与版本 1 图纸库分页响应 |
+| `revisions/page-001/` | 可选。标记待复核的请求和响应、过期版本冲突、当前及历史回读、版本 2 导出 |
+| `predictions.jsonl`、`score.json`、`score.md` | 仅从版本 1 的 POST 转换出的预测与原评分器报告，缺预测页面仍在分母中 |
+
+仅成功页面统计耗时，中位数与最近秩 P95 单位为毫秒。模型在配置检查时预加载。总耗时从 POST 开始到第一次导出收完为止，包括中间任务回读、响应检查与落盘，不含模型初始化、Excel 逐行核对、图纸库查询和可选修订。复核仅在临时库中自动标记待复核，字段值不变，不能代表人工审定。导出检查覆盖任务、版本、来源与字段、问题、证据及条目编号。原始材料和响应留在本机，不进入代码仓库。
+
+## 云模式的局部复识范围
 
 华为云先提供文字块和坐标。打开局部复识后，DrawMind 用上传的原图检查可疑块，CPU 执行 PP-OCRv4 短文本识别。每个任务最多复识 64 个裁剪区域，每个区域最多比较 4 种留白。原图和已有响应留在本机，不另发云请求。没有初始 OCR 框时，这个流程不能从整页发现全部文字。
 

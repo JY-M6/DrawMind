@@ -414,6 +414,10 @@ def _parse_ocr_payload(payload: Any) -> list[OCRBlock]:
 
 def build_ocr_provider(config: Mapping[str, Any]) -> OCRProvider:
     mode = str(config.get("HUAWEI_MODE", "demo")).strip().lower()
+    if mode == "local":
+        from services.page_ocr import LocalPageOCRProvider
+
+        return LocalPageOCRProvider()
     if mode in {"demo", "mock", "offline"}:
         return DemoOCRProvider()
     if mode in {"sdk", "huawei", "huaweicloud", "cloud"}:
