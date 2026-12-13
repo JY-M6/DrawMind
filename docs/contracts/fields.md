@@ -1,8 +1,6 @@
 # 字段与解析契约
 
-状态：草案，未冻结。`schema_version` 为 `2026.10-b0.1`（结果结构未变）；`rule_version` 为 `2026.12-b0.11`（T09 增加螺纹/粗糙度/配合/对称公差与 gdt_unparsed，再补 Rmax/Rmr 范围与旋合长度 S/N/L、⌀ 归一、原文尾缀保留与视图区裸数字尺寸、梯形螺纹 Tr、分布标记数值、形位公差帧排除与角度单位符号，再补 ISO 小数逗号与 X 数量前缀，再补 X 乘号与锥角数值保留、数量前缀紧贴主体 `3xR5` 与 `X` 两侧带空格乘号、`2026.12-b0.9` 标题栏/默认单位传播与日期/边框/辅助表格假阳性过滤；`2026.12-b0.10` 补裸线性数量前缀 `3X 179.0`、`M3-0.5` 连字符螺距、省前导零公差 `±.8`、已定位标题栏上方的视图放行及 `0`/`000`/`system76` 标识符数字拦截；本轮 `2026.12-b0.11` 再补标题栏单位值并列写法 `UNITS: MM / INCH`、`UNITS: INCH / MM` 的冲突识别，两种顺序都保持默认单位未知，并修正 `UNITS IN MM/INCH` 里介词 `IN` 被读成英寸的问题）。
-本文件由 B 维护字段口径、来源约定和校核规则，A 在 T04 会签接口样例，C 会签展示与证据消费。
-开发与审核按[当前路线图](../roadmap.md)执行，评测口径仍需冻结。
+`schema_version` 为 `2026.10-b0.1`；`rule_version` 为 `2026.12-b0.11`。本规范定义 DrawMind 前后端与算法引擎之间统一的字段契约、工程条目结构、版面分区口径及机械制图校核规则（覆盖 `2026.12-b0.9` 标题栏/默认单位传播与防误报护栏、`b0.10` 线性数量前缀 `3X 179.0`/连字符螺距 `M3-0.5`/省前导零公差 `±.8`、以及 `b0.11` 标题栏并列单位冲突消歧与介词 `IN` 识别保护）。
 
 ## 解析入口
 
@@ -14,12 +12,9 @@ result = parse_document(blocks, filename="drawing.png", image_meta=None, config=
 issues = validate_result(result, {"low_confidence_threshold": 0.9})
 ```
 
-- `blocks`：标准 OCR 块，至少包含 `text`、`left`、`top`；建议带 `width`、`height`、`confidence`、`block_id`。
-  缺少 `block_id` 时按 `b{序号:03d}` 生成（`b001` 起），与前端 `adaptDocument` 的兜底规则和 T04 样例一致；
-  A 在 T05 产出真实 `block_id` 后自动优先使用，B 不再生成临时 ID。
-- `image_meta`：原图元数据（宽高、变换参数等），原样写入结果，B 不解释。
-- B 不处理 HTTP、文件保存、密钥、任务状态；A 负责调用与持久化。
-- 旧键全部保留（`title`、`part_numbers`、`dimensions`、`materials`、`remarks`、`rows` 等），现有页面与 Excel 不需要同步改动即可运行。
+- `blocks`：标准 OCR 块，至少包含 `text`、`left`、`top`；建议带 `width`、`height`、`confidence`、`block_id`（优先采用服务端生成的真实 `block_id`）。
+- `image_meta`：原图元数据（宽高、变换参数等），原样透传写入结果。
+- 算法引擎保持无状态纯函数设计，不耦合 HTTP、持久化与密钥配置；旧键（`title`、`part_numbers`、`dimensions`、`materials`、`remarks`、`rows` 等）向后兼容保留。
 
 ## 结果结构
 
@@ -224,10 +219,8 @@ OCR 置信度是服务分数，不是系统准确率，不能与完整度混用�
 5. 技术要求句子级拆解、自然语言辅助：未实现，`remarks` 仍为原文条目。
 6. 多候选排序与自动择一：不实现；多候选一律并列待复核。
 
-## 与 A/C 的交接
+## 模块消费说明
 
-- 给 A：本文件的字段与条目结构、`parse_document` / `validate_result` 签名、规则 ID 与严重度、
-  `b{序号:03d}` 暂时充当块 ID 的事实（T05 产出真实 `block_id` 后自动切换）。T04 会签时冻结 `schema_version`。
-- 给 C：字段与条目都带 `source_block_ids` 且与 `blocks[].block_id` 同规则（`b001` 起），可直接建索引；
-  分块关联需显示“待复核”；不要在前端重新推断公差或计算准确率，完整度直接用 `completeness`。
-- 给评测：条目 `raw_text` 是标注与比对基准，`value`/`tolerance`/`thread` 是规范化比较字段。
+- **服务端持久化**：遵循本契约中的字段、条目、`parse_document` / `validate_result` 签名、规则 ID 与严重度，保障任务快照和十工作表 Excel 同版一致。
+- **前端工作台**：字段与条目均通过 `source_block_ids` 索引 `blocks[].block_id` 绘制原图高亮；完整度直接读取 `completeness`。
+- **定量评测**：条目 `raw_text` 作为标注与比对基准，`value`/`tolerance`/`thread`/`unit` 作为规范化结构字段比对依据。

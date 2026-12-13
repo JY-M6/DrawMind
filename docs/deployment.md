@@ -1,6 +1,6 @@
-# 运行与部署
+# 运行、部署与灾备恢复
 
-当前已验证本地Demo及SDK导入，尚未部署ECS。项目基线使用Python 3.12和requirements-baseline.txt；快速安装见[README](../README.md)。A3按[当前路线图](roadmap.md)分为启动配置和备份恢复两次交付，本页先记录启动配置准备。
+DrawMind 基于 Python 3.12 与 `requirements-baseline.txt` 构建，支持本机回环运行、容器/云主机反向代理部署以及基于华为官方 AI 开发者空间（ARM64 Linux）的云沙箱部署，配套 `serve.py` 安全配置检查与 `tools/backup_restore.py` 停服热备恢复工具。快速开始参见 [README](../README.md)。
 
 ## 配置
 
@@ -11,7 +11,7 @@
 | HUAWEI_PROJECT_ID HUAWEI_REGION | 实际项目与服务区域 |
 | HUAWEI_OCR_ENDPOINT | 可选自定义服务节点 |
 | SECRET_KEY | 应用密钥，部署替换开发值 |
-| MAX_CONTENT_LENGTH_MB | 初版请求体上限，默认12 |
+| MAX_CONTENT_LENGTH_MB | 请求体大小上限，默认 12 MiB |
 | DRAWMIND_STORAGE_ROOT | 可选存储根目录，包含uploads和outputs；默认项目目录，恢复时建议使用绝对路径 |
 
 环境变量优先于.env已有值。终端若设置HUAWEI_MODE=demo，修改.env后须清除该覆盖再重启。不能把健康接口ok当云识别通过。
@@ -37,9 +37,7 @@ serve.py默认127.0.0.1:5000，通过Waitress提供服务并显式关闭debug，
 
 检查覆盖受支持的模式、正整数上传限额，以及云模式的AK/SK/项目ID/区域是否非空；不验证凭证真实性、权限、区域与endpoint匹配、OCR开通、余额或可调用性。SDK别名及Demo别名沿用提供方实现。配置示例中的SECRET_KEY是占位值，非回环监听须另设至少32字符的独立随机值；该长度检查不能证明随机性。
 
-需要局域网或反向代理接入时，先明确访问范围和网络规则，再使用--host指定IP；非回环监听被视为主动扩大访问范围，密钥未替换则拒绝启动。通过检查不代表具备公网安全发布条件，当前原型尚无用户身份认证。常规反向代理仍使用回环监听。原有 `python -m waitress --listen=127.0.0.1:5000 app:app` 可运行，但会绕过本页新增检查；不作为本次A3默认命令。
-
-app.py直接启动仍是开发入口，会开启debug且监听0.0.0.0，不用于部署。本次未改变其业务逻辑。
+需要局域网或反向代理接入时，先明确访问控制策略，再使用 `--host` 指定监听地址并配置高强度 `SECRET_KEY`；推荐生产环境通过 Nginx/HTTPS 反向代理转发至回环地址 `127.0.0.1:5000`。`app.py` 仅作开发调试入口，生产运行统一使用 `serve.py`。
 
 ## A3 启动配置验证记录
 

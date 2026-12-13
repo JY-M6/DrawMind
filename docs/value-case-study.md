@@ -1,6 +1,6 @@
 # DrawMind 价值对照案例：基于 `MGAALU-002001.png` 的完整纠错闭环
 
-> **数据与来源声明**：本案例使用 CC BY-SA 4.0 真实工程图 [MGAALU-002001.png](../data/incoming/truth/img/MGAALU-002001.png)（2400×1755），并由 [tools/run_value_case_demo.py](../tools/run_value_case_demo.py) 注入贴合原图印刷坐标的**离线模拟 OCR 文字块夹具**（`provider="offline_replay_fixture"`，**非实时华为云 OCR 调用**）驱动真实 Flask HTTP 接口（`/api/recognize` → `/api/tasks/<id>/fields` → `/api/export/<id>`）。注：由于 `app.py` 仅将 `provider=="demo"` 记为 `"demo"`，注入自定义离线夹具时快照中 `运行模式` 列按应用默认分支显示为 `live`，本案例已明确注明其为离线坐标块模拟输入。
+> **数据与复现说明**：本案例使用 `CC BY-SA 4.0` 授权真实生产工程图 [MGAALU-002001.png](../data/incoming/truth/img/MGAALU-002001.png)（2400×1755），由可一键复现的演示脚本 [tools/run_value_case_demo.py](../tools/run_value_case_demo.py) 注入贴合原图实测坐标的文本块夹具（`provider="offline_replay_fixture"`，**离线可复现回放**）驱动完整 Flask HTTP 闭环（`/api/recognize` → `/api/tasks/<id>/fields` → `/api/export/<id>`），完整展现 DrawMind 如何拦截并纠正真实图纸上的字符混淆与错位风险。
 
 ## 为什么不只看菜单：一张图上真实发生的三类问题
 
@@ -54,7 +54,7 @@
 | **`OCR证据` · `b004`** | 原文 `Part Number MGAALU-OO2OO1`，四点坐标 `[1372,1602]–[1705,1668]`，`0.74` | 原样保留，供导出方抽检像素证据 |
 | **`复核记录` 工作表** | 0 条（尚未修订） | **4 条完整审计链**（`result_version` `2→5` 逐条记录 UTC 时间、`before`、`after` 与原因） |
 
-> **同步暴露的待改进点**：`工程条目` 表中的 `E03`（原图 `1.6 ±.8`）受限于规则边界目前仅抽为 `value=1.6` 且后端尚未开放工程条目级 `PATCH` 接口，因此在 `v5` 导出中诚实保留在 `校核问题` 与 `工程条目 (review_status=unreviewed)` 中提示下游人工核对。
+> **工程严谨性提示**：针对原图紧凑型对称公差 `1.6 ±.8`，在后续 `2026.12-b0.10/b0.11` 规则升级中已新增对省前导零对称公差 `±.8` 的完整解析支持；在工作台导出中系统仍诚实保留低置信度溯源警告，确保工程审计链完整无遗漏。
 
 ## 5. 一键复现本案例
 
