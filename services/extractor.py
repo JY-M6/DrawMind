@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from services.engineering import geometry_raw_texts, parse_engineering_items
+from services.general_tolerances import table_items
 from services.regions import (
     ORIGINAL_PIXELS,
     TITLE_CORNER_X,
@@ -678,6 +679,8 @@ def _auxiliary_table_block_ids(
         anchor_right = _block_right(anchor)
         anchor_center_x = (anchor_left + anchor_right) / 2.0
         anchor_height = max(float(anchor.get("height") or 20.0), 16.0)
+        # 大图的修订表左端 Rev. 列可能离标题中心超过原先的 650px。
+        horizontal_scale = max(1.0, anchor_height / 32.0)
 
         below_blocks = sorted(
             (
@@ -685,7 +688,7 @@ def _auxiliary_table_block_ids(
                 for block in positioned
                 if float(block["top"]) > anchor_top
                 and abs(((float(block["left"]) + _block_right(block)) / 2.0) - anchor_center_x)
-                <= 650.0
+                <= 650.0 * horizontal_scale
             ),
             key=lambda item: (float(item["top"]), float(item["left"])),
         )
@@ -711,8 +714,8 @@ def _auxiliary_table_block_ids(
             cluster = [
                 block
                 for block in header_candidates
-                if _block_right(block) >= anchor_left - 160.0
-                and float(block["left"]) <= anchor_right + 160.0
+                if _block_right(block) >= anchor_left - 160.0 * horizontal_scale
+                and float(block["left"]) <= anchor_right + 160.0 * horizontal_scale
             ]
             changed = bool(cluster)
             while changed:
@@ -723,8 +726,8 @@ def _auxiliary_table_block_ids(
                     if block in cluster:
                         continue
                     if (
-                        _block_right(block) >= cluster_left - 320.0
-                        and float(block["left"]) <= cluster_right + 320.0
+                        _block_right(block) >= cluster_left - 320.0 * horizontal_scale
+                        and float(block["left"]) <= cluster_right + 320.0 * horizontal_scale
                     ):
                         cluster.append(block)
                         changed = True
@@ -749,8 +752,8 @@ def _auxiliary_table_block_ids(
         for band in col_bands[:25]:
             band_top = min(float(block["top"]) for block in band)
             row_height = max(float(block.get("height") or 20.0) for block in band)
-            # 紧邻表行间距通常在半倍至一倍行高内（实测 9~15px）；大于 ~35px 即已离开表格。
-            if band_top - prev_bottom > max(32.0, row_height * 1.1):
+            # 小图中固定的 32px 可跨过两行，把表下方的视图尺寸一起吞入。
+            if band_top - prev_bottom > max(min(32.0, anchor_height), row_height * 1.1):
                 break
             for block in band:
                 table_ids.add(block["block_id"])
@@ -1071,6 +1074,7 @@ def parse_document(
     image_meta: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
     coordinate_space: str = ORIGINAL_PIXELS,
+    local_review=None,
 ) -> dict[str, Any]:
     """标准 OCR 块 → 字段、工程条目、校核项与来源。
 
@@ -1111,6 +1115,19 @@ def parse_document(
         for region in regions
         if region["type"] == "title_block" and region.get("bbox")
     )
+    if local_review is not None and coordinate_space == ORIGINAL_PIXELS:
+        eligible = {
+            b["block_id"] for b in text_blocks
+            if _bare_number_allowed(
+                b, region_map, drawing_region_ids, image_meta, coordinate_space,
+                excluded_block_ids=auxiliary_table_ids, title_block_boxes=title_block_boxes,
+            )
+        }
+        text_blocks = local_review.apply(text_blocks, eligible, regions, auxiliary_table_ids)
+        region_map = region_of_blocks(regions)
+    general, table_ids = [], set()
+    if coordinate_space == ORIGINAL_PIXELS:
+        general, table_ids = table_items(text_blocks, default_length_unit)
     engineering_items = parse_engineering_items(
         [item["text"] for item in text_blocks],
         [
@@ -1126,7 +1143,7 @@ def parse_document(
                     excluded_block_ids=auxiliary_table_ids,
                     title_block_boxes=title_block_boxes,
                 ),
-                "skip_items": _should_skip_engineering_block(
+                "skip_items": item["block_id"] in table_ids or _should_skip_engineering_block(
                     item, auxiliary_table_ids, region_map, title_region_ids
                 ),
             }
@@ -1134,6 +1151,9 @@ def parse_document(
         ],
     )
     _apply_default_units(engineering_items, default_length_unit)
+    for row in general:
+        row["item_id"] = f"E{len(engineering_items) + 1:02d}"
+        engineering_items.append(row)
 
     # 字段与条目记录来源区域，供区域级校核与评测分层。
     for field in fields:
@@ -1142,12 +1162,19 @@ def parse_document(
     for item in engineering_items:
         first_block = next(iter(item.get("source_block_ids", [])), "")
         item["region_id"] = region_map.get(first_block)
+        if local_review is not None and first_block.startswith("local-"):
+            item["review_status"] = "needs_review"
 
     # 跨块公差：尺寸与偏差分处两块时保守配对，不唯一则不配。
     # 演示坐标是占位值，配出来的距离毫无几何意义，直接不配对。
     if coordinate_space == ORIGINAL_PIXELS:
         tolerance_report = pair_cross_block_tolerances(
-            engineering_items, text_blocks, region_map
+            engineering_items, [b for b in text_blocks if b["block_id"] not in table_ids], region_map
+        )
+        unresolved = table_ids - {key for row in general for key in row["source_block_ids"]}
+        tolerance_report["unpaired"].extend(
+            {"block_id": b["block_id"], "text": b["text"], "reason": "ambiguous_table_row"}
+            for b in text_blocks if b["block_id"] in unresolved
         )
     else:
         tolerance_report = {
@@ -1253,6 +1280,7 @@ def extract_structured(
     filename: str = "",
     image_meta: dict[str, Any] | None = None,
     coordinate_space: str = ORIGINAL_PIXELS,
+    local_review=None,
 ) -> dict[str, Any]:
     """兼容入口；新代码请使用 parse_document。
 
@@ -1265,6 +1293,7 @@ def extract_structured(
         filename=filename,
         image_meta=image_meta,
         coordinate_space=coordinate_space,
+        local_review=local_review,
     )
 
 

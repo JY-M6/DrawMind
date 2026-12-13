@@ -196,7 +196,7 @@ def _parse_tolerance(text: str, start: int) -> tuple[dict[str, Any] | None, int]
 
 def _parse_fit_code(text: str, start: int) -> tuple[str | None, int]:
     match = FIT_CODE_RE.match(text, start)
-    if not match:
+    if not match or re.match(r"\.\d", text[match.end():]):
         return None, start
     return match.group("fit").strip(), match.end()
 
@@ -309,6 +309,10 @@ def _build_item(
     # 这些后缀是图上真实存在的内容，raw_text 是「原文与比对基准」，
     # 丢掉它们会让「⌀3 ±0.05 ↧10」被截成「Ø3 ±0.05」——原文没丢，
     # 但评测基准与真值对不上，也让人看不到图纸上写的完整表达。
+    if item_type == "thread":
+        tapped = re.match(r"\s+TAPPED\s+HOLE\b", line[end:], re.I)
+        if tapped:
+            end += tapped.end()
     end = _extend_with_trailing_markers(line, end)
 
     raw_text = line[start:end].strip()

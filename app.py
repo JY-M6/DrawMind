@@ -179,6 +179,17 @@ def recognize():
 
     stage = "初始化"
     try:
+        refine = cloud_mode and app.config.get("DRAWMIND_OCR_REFINE")
+        if refine:
+            # 先确认本地依赖和权重可用，避免模型缺失时仍发生云调用费用。
+            stage = "局部复识初始化"
+            from services.local_ocr import LocalReview, MAX_PIXELS
+            from services.ocr_model import recognizer
+            recognizer()
+            if image_width * image_height > MAX_PIXELS:
+                refine = False
+                app.logger.info("图像超出局部复识范围，仅使用云结果：job_id=%s", job_id)
+            stage = "初始化"
         provider = build_ocr_provider(app.config)
         image_bytes = upload_path.read_bytes()
         stage = "OCR"
@@ -207,16 +218,26 @@ def recognize():
         coordinate_space = (
             "demo_placeholder" if provider.name == "demo" else "original_pixels"
         )
+        review = None
+        if refine and provider.name != "demo":
+            stage = "局部复识"
+            review = LocalReview(image_bytes, blocks)
+            stage = "结构化解析"
         result = extract_structured(
             blocks,
             filename=file.filename,
             image_meta={"image_width": image_width, "image_height": image_height},
             coordinate_space=coordinate_space,
+            local_review=review,
         )
+        provider_name = provider.name
+        if review is not None and review.active:
+            blocks = [*blocks, *review.extra]
+            provider_name += "+ppocrv4"
         result.update(
             {
                 "job_id": job_id,
-                "provider": provider.name,
+                "provider": provider_name,
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
         )
@@ -254,13 +275,13 @@ def recognize():
         "task": {
             "task_id": job_id,
             # provider/mode 必须随 task 下发：前端一旦看到 task 就不再回填默认值。
-            "provider": provider.name,
+            "provider": provider_name,
             "mode": "demo" if provider.name == "demo" else "live",
             "image_width": image_width,
             "image_height": image_height,
             "coordinate_space": coordinate_space,
         },
-        "provider": provider.name,
+        "provider": provider_name,
         "result": result,
         "blocks": block_payload,
     }

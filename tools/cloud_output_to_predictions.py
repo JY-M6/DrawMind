@@ -123,9 +123,10 @@ def convert(
     *,
     mapping: dict[str, str] | None = None,
     allow_positional: bool = False,
+    data_root: Path | None = None,
 ) -> dict[str, Any]:
     seal = load_seal(seal_path)
-    problems = verify_seal(seal)
+    problems = verify_seal(seal, data_root)
     if problems:
         raise SealError(problems)
 

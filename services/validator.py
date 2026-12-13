@@ -33,7 +33,8 @@ from services.mechanical_checks import mechanical_findings
 #   时不再只取首个单位，整段采集后按冲突处理，默认单位保持未知；括号包裹的并列单位
 #   （UNITS IN (MM) / (INCH)）同样采集；UNITS IN MM/INCH 里的介词 IN 不再被读成英寸缩写，
 #   ISO 引用句保持未知。
-RULE_VERSION = "2026.12-b0.11"
+# - 2026.12-b0.12：一般公差表独立成条，保留攻丝孔尾缀，支持可选原图局部复识。
+RULE_VERSION = "2026.12-b0.12"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9
@@ -295,15 +296,17 @@ def _check_tolerance_pairs(
 
     report = result.get("tolerance_pairs") or {}
     for entry in report.get("unpaired", []) or []:
+        in_table = entry.get("reason") == "ambiguous_table_row"
         issues.append(
             _issue(
                 rule_id="tolerance_unpaired",
                 severity=SEVERITY_NEEDS_REVIEW,
-                message=(
+                message=f"公差表中的 {entry.get('text')} 无法唯一对应精度行。" if in_table else (
                     f"公差 {entry.get('text')} 没有唯一尺寸候选"
                     f"（原因：{entry.get('reason')}）。"
                 ),
-                suggested_action="人工确认该公差属于哪个尺寸，禁止自动配对。",
+                suggested_action=("核对未注公差表的行标签和偏差值。" if in_table
+                                  else "人工确认该公差属于哪个尺寸，禁止自动配对。"),
                 source_block_ids=[
                     block_id for block_id in [entry.get("block_id")] if block_id
                 ],
