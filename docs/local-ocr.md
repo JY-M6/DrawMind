@@ -162,3 +162,20 @@ foreach ($side in 2000,3100) {
 模拟降质副本只验证对指定扰动的敏感性，与原图同源，不能计入独立样本数或作为实扫验收依据。
 
 英文 THRU 标注内的小数可能把数字 0 读作字母 O。仅在通孔或螺距格式、符号顺序、字数与整段数字的多次复读一致时还原。锥形沉孔副行向左查找锥孔及斜圈标记，仍需主行唯一配对。
+
+## b0.21 可选粘连数字复核
+
+[数字模型 digit21.onnx](https://github.com/JY-M6/DrawMind/releases/download/ocr-assets-v1/digit21.onnx) 由 RapidOCR 1.4.4 中的 PP-OCRv4 中文识别模型修改，沿用 [Apache 2.0 许可](https://github.com/JY-M6/DrawMind/releases/download/ocr-assets-v1/LICENSE-2.0.txt)。SHA-256 为 `71b2a583a78b41d20839415faef2034871e39155ac4cde82d5c4679df9b9f5a9`。基础模型仍需安装。
+
+```powershell
+python tools/prepare_local_ocr.py --source ch_PP-OCRv4_rec_infer.onnx --digit-source digit21.onnx
+python tools/eval_digit_review.py
+```
+
+在项目本地 OCR 环境执行。安装校验摘要，运行时不下载。移出 .local_eval/models/digit21.onnx 并重启即可关闭。只在本地整页发现模式中复核尺寸线附近低置信单字。对新放行的情况，通用模型读去桥整串，数字模型分别读原图与去桥图，每种裁剪均需多次留白复读一致，最低置信度 0.98。两模型共享特征层，可能同时出错。结果需人工核对，不能用于自动放行加工尺寸。
+
+### 训练和复测
+
+在上述环境另装 `onnx==1.17.0 protobuf==5.29.5`，执行 `python tools/train_digit_review.py 新模型.onnx`，目标文件须不存在。训练使用 NumPy 2.4.6、OpenCV 5.1.0、ONNX Runtime 1.32。冻结特征层，仅保留空白和数字的 11 列，用 CTC 微调输出层。训练用 512 个单字和 2560 个双字，仅用 OpenCV 合成数据。字体编号 2 至 5 用于训练，1 用于选轮次，0 用于另行复测。重新训练的文件不自动替换已校验的发布权重。
+
+固定种子 211214 的合成裁剪，原模型仅取数字和空白列，单字 502/512、双字 454/512。导出模型分别为 512/512 和 494/512。裁剪复测使用同一生成器，包含有连接和无连接的样本，不能代表整图漏检率或实际产线表现。

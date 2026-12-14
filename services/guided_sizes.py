@@ -147,19 +147,19 @@ def split_sizes(gray, source, agree):
     return rows if "".join(row[0] for row in rows) == source.text else []
 
 
-def touching_pair(gray, box, text, confidence, agree):
+def touching_pair(gray, box, text, confidence, agree, *, digits=None):
     l, u, r, d = box
     if d - u > r - l:
         # 竖排按自下而上读，复核结果仍绑定原图坐标。
         rotated = _touching_pair(np.rot90(gray, -1), (gray.shape[0] - d, l, gray.shape[0] - u, r),
-                                 text, confidence, agree)
+                                 text, confidence, agree, digits)
         if rotated:
             return rotated[0], box, rotated[2]
-    return _touching_pair(gray, box, text, confidence, agree)
+    return _touching_pair(gray, box, text, confidence, agree, digits)
 
 
-def _touching_pair(gray, box, text, confidence, agree):
-    """仅复查尺寸线上低置信的单字。细桥切开后，逐字与去桥整串必须读成同一数。"""
+def _touching_pair(gray, box, text, confidence, agree, digits):
+    """仅复查尺寸线上低置信的单字。逐字复核失败时可用数字模型交叉验证。"""
     l, u, r, d = box
     if not re.fullmatch(r"\d", text) or confidence is None or confidence >= 0.9:
         return None
@@ -171,7 +171,7 @@ def _touching_pair(gray, box, text, confidence, agree):
     if count != 2:
         return None
     x, y, w, h, _ = map(int, stats[1])
-    if min(x, y, patch.shape[1] - x - w, patch.shape[0] - y - h) < 1 or not 0.94 < w / h < 1.64:
+    if min(x, y, patch.shape[1] - x - w, patch.shape[0] - y - h) < 1 or not 0.94 < w / h < (1.85 if digits else 1.64):
         return None
     if not _underlined(gray, (l + x, u + y, l + x + w, u + y + h)):
         return None
@@ -179,6 +179,18 @@ def _touching_pair(gray, box, text, confidence, agree):
     projection = (glyph < 180).sum(axis=0)
     bridge = np.flatnonzero(projection <= max(1, round(0.06 * h)))
     bridge = bridge[(bridge > w * 0.34) & (bridge < w * 0.66)]
+    thin = bool(len(bridge))
+    if not thin and digits is not None:
+        middle = np.arange(w)
+        middle = middle[(middle > w * 0.34) & (middle < w * 0.66)]
+        depth = projection[middle].min()
+        if depth > round(0.27 * h):
+            return None
+        bridge = middle[projection[middle] == depth]
+        # 较厚连接必须是连续的窄横条，不能从闭环数字中间挖掉两笔。
+        rows = np.flatnonzero(glyph[:, bridge[0]] < 180)
+        if len(bridge) < 2 or np.any(np.diff(rows) != 1) or not np.all(glyph[np.ix_(rows, bridge)] < 180):
+            return None
     if not len(bridge) or len(bridge) > 0.18 * h or np.any(np.diff(bridge) != 1):
         return None
     left, right = bridge[0], bridge[-1] + 1
@@ -189,9 +201,20 @@ def _touching_pair(gray, box, text, confidence, agree):
     value, score = agree(glyph)
     if score < 0.98 or not re.fullmatch(r"[1-9]\d", value) or text not in value:
         return None
-    for expected, crop in zip(value, (glyph[:, :left], glyph[:, right:])):
-        digit, confidence = agree(crop)
-        if digit != expected or confidence < 0.98:
+    if thin and w / h < 1.64:
+        single_score = score
+        for expected, crop in zip(value, (glyph[:, :left], glyph[:, right:])):
+            digit, confidence = agree(crop)
+            if digit != expected or confidence < 0.98:
+                break
+            single_score = min(single_score, confidence)
+        else:
+            return value, box, single_score
+    if digits is None:
+        return None
+    for crop in (patch[y:y + h, x:x + w], glyph):
+        pair, confidence = digits(crop)
+        if pair != value or confidence < 0.98:
             return None
         score = min(score, confidence)
     return value, box, score

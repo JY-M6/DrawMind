@@ -17,6 +17,14 @@ def check_weights(data):
         raise ValueError("局部复识模型摘要不匹配")
 
 
+DIGIT_PATH = MODEL_PATH.with_name("digit21.onnx")
+
+
+def check_digit_weights(data):
+    if hashlib.sha256(data).hexdigest() != "71b2a583a78b41d20839415faef2034871e39155ac4cde82d5c4679df9b9f5a9":
+        raise ValueError("数字复核模型摘要不匹配")
+
+
 def rgb_on_white(source):
     """整页和局部统一按白色图纸合成透明区域，避免把透明黑底当油墨。"""
     if "A" not in source.getbands() and "transparency" not in source.info:
@@ -48,12 +56,23 @@ def restore_contrast(page):
 @lru_cache(maxsize=1)
 def recognizer():
     """每进程共用只读推理会话，限制并发请求下的线程开销。"""
+    data = MODEL_PATH.read_bytes()
+    check_weights(data)
+    return _reader(data, 320)
+
+
+@lru_cache(maxsize=1)
+def digit_reader():
+    data = DIGIT_PATH.read_bytes()
+    check_digit_weights(data)
+    return _reader(data, 128)
+
+
+def _reader(data, limit):
     import cv2
     import numpy as np
     import onnxruntime as ort
 
-    data = MODEL_PATH.read_bytes()
-    check_weights(data)
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     session = ort.InferenceSession(data, sess_options=options, providers=["CPUExecutionProvider"])
@@ -63,8 +82,8 @@ def recognizer():
     def read(gray, pad):
         # 短文本按高 48 等比例缩放，右侧零填充。CTC 先合并连续重复，再去空白。
         image = np.pad(gray, pad, constant_values=255)
-        width = min(320, max(1, round(48 * image.shape[1] / image.shape[0])))
-        tensor = np.zeros((1, 3, 48, 320), dtype=np.float32)
+        width = min(limit, max(1, round(48 * image.shape[1] / image.shape[0])))
+        tensor = np.zeros((1, 3, 48, limit), dtype=np.float32)
         tensor[0, :, :, :width] = cv2.resize(image, (width, 48)).astype(np.float32) / 127.5 - 1
         probs = session.run(None, {input_name: tensor})[0][0]
         codes = probs.argmax(axis=1)
