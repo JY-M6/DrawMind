@@ -118,3 +118,46 @@ def test_inclined_limits_require_visible_zero_and_no_depth_tail(monkeypatch):
     page[:, 280:] = 255
     page[94:119, 221:232] = 255
     assert not detect()
+
+
+def test_letter_o_needs_a_hole_and_consistent_numeric_reread(monkeypatch):
+    pytest.importorskip("cv2")
+    import numpy as np
+    from services import cad_symbols
+
+    gray = np.zeros((180, 640), np.uint8)
+    box = (100, 60, 550, 110)
+    poly = [{"x": x, "y": y} for x, y in [(100, 60), (550, 60), (550, 110), (100, 110)]]
+    marks = [(-48, 37, 52, "Ø")] + [(i * 36 + 2, 20, 42, "") for i in range(10)]
+    monkeypatch.setattr(cad_symbols, "_glyphs", lambda *a, **kw: marks)
+
+    def recover(text, value="2.50", score=0.99):
+        return cad_symbols.recover_hole(gray, box, text, poly, lambda crop: (value, score))
+
+    assert recover("2.5O THRU ALL")[0] == "Ø2.50 THRU ALL"
+    assert not recover("2.5O THRU ALL", "2.58")
+    assert not recover("2.5O THRU ALL", score=0.7)
+    assert not recover("DWG-2.5O")
+    marks.pop(0)
+    assert not recover("2.5O THRU ALL")
+    marks.extend([(376, 20, 42, "")] * 4)
+    assert recover("M3xO.5 - 6H THRU ALL", "0.5")[0] == "M3x0.5 - 6H THRU ALL"
+    assert not recover("M3xO.5 - 6H THRU ALL", "0.8")
+
+
+def test_countersink_requires_both_marks_in_order(monkeypatch):
+    pytest.importorskip("cv2")
+    import numpy as np
+    from services import cad_symbols
+
+    page = np.full((200, 680), 255, np.uint8)
+    poly = [{"x": x, "y": y} for x, y in [(240, 60), (590, 60), (590, 110), (240, 110)]]
+    marks = [(-180, 92, 44, "⌵"), (-52, 42, 50, "Ø")]
+    monkeypatch.setattr(cad_symbols, "_glyphs", lambda *a, **kw: marks)
+
+    def recover():
+        return cad_symbols.recover_hole(page, (240, 60, 590, 110), "9.40×90.00°", poly, None)
+
+    assert recover()[:2] == ("⌵ Ø9.40×90.00°", (60, 60, 590, 110))
+    marks.pop(0)
+    assert not recover()
