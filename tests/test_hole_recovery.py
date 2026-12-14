@@ -105,3 +105,34 @@ def test_touching_digits_require_thin_bridge_and_three_consistent_reads(page):
     assert not read(score=0.99)
     page[110:120, 176:182] = 0
     assert not read()
+
+
+def test_min_max_and_compact_unit_conflict():
+    from services.extractor import _detect_default_length_unit
+
+    values = ["Ø2.50 ↧6.00 max.", "M3×0.5 - 6H ↧5.00 min.", "5.00 min.", "6.00 max."]
+    items = parse_engineering_items(values, [{"allow_bare_number": True}] * len(values))
+    assert [q["raw_text"] for q in items] == values
+    blocks = [{"text": "DIMENSIONSAREINMM"}]
+    assert _detect_default_length_unit(blocks, {}, set()) == "mm"
+    blocks.append({"text": "UNITS: INCH"})
+    assert _detect_default_length_unit(blocks, {}, set()) is None
+
+
+def test_limited_depth_needs_matching_arrow_and_ring(page, monkeypatch):
+    from services import cad_symbols
+
+    box = (160, 80, 480, 132)
+    glyphs = [(-35, 38, 45, "Ø")] + [(x, 10, 30, "") for x in [12, 34, 55]]
+    glyphs += [(91, 43, 42, "↧")] + [(x, 11, 30, "") for x in [146, 170, 192, 215, 239, 261]]
+    monkeypatch.setattr(cad_symbols, "_glyphs", lambda *args, **kwargs: glyphs)
+
+    def check():
+        return cad_symbols.recover_hole(page, box, "2.50 T 6.00 max.", _polygon(*box), None)
+
+    assert check()[0] == "Ø2.50 ↧6.00 max."
+    glyphs[4] = (91, 43, 42, "")
+    assert not check()
+    glyphs[4] = (91, 43, 42, "↧")
+    glyphs.pop(0)
+    assert not check()

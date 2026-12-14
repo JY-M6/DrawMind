@@ -403,6 +403,8 @@ def _build_item(
             end = len(line)
     if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
         end = len(line)
+    if item_type in ("linear", "diameter", "thread") and re.fullmatch(r"\s+(?:min|max)\.", line[end:], re.I):
+        end = len(line)
     # 独立尺寸的星号是脚注索引。数字间的乘号已在文本归一时处理。
     footnote = re.fullmatch(r"(?:\s+max\.)?\*{1,2}", line[end:], re.I)
     if footnote and item_type in ("diameter", "radius", "linear", "angle"):

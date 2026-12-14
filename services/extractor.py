@@ -886,6 +886,8 @@ def _detect_default_length_unit(
         if not text:
             continue
         stripped = text.strip(" \t:：.")
+        if re.fullmatch(r"DIMENSIONS\s*ARE\s*IN\s*MM", stripped, re.I):
+            found_units.add("mm")
         # 纯标签块（含「UNITS IN」）本身不含单位值，单位在相邻单元格里，
         # 不能让末尾的 IN 被当成英寸缩写。
         label_only = UNIT_LABEL_ONLY_RE.fullmatch(stripped) is not None

@@ -468,7 +468,11 @@ def recover_hole(gray, box, text, polygon, agree):
     through = re.fullmatch(rf"[ØQD]?\s*({_NUM})\s*THRU\s*(ALL)?", text, re.I)
     numbered = re.fullmatch(rf"(\d{{1,3}})\s*-\s*[ØQ@D]?\s*({_NUM})", text)
     damaged = re.fullmatch(r"[ØQOD]?[\d.,]{1,8}[QODVT]?", text)
-    if not (through or numbered or damaged):
+    limited = re.fullmatch(
+        rf"(Ø?{_NUM}|M{_NUM}(?:[x×]{_NUM})?(?:\s*-\s*\d+[Hh])?)\s*[TV↧]\s*({_NUM})\s+((?:min|max)\.)",
+        text, re.I,
+    )
+    if not (through or numbered or damaged or limited):
         return None
     geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0])
     if geometry is None:
@@ -480,13 +484,35 @@ def recover_hole(gray, box, text, polygon, agree):
     glyphs = sorted(_glyphs(patch, pad, h, cutoff=202))
     marks = [(i, g[3]) for i, g in enumerate(glyphs) if g[3]]
     l, u, r, d = box
-    if len(marks) == 1 and marks[0][1] == "Ø" and (through or numbered):
+    if limited:
+        stem, depth, limit = limited.groups()
+        metric = stem.upper().startswith("M")
+        if [m for _, m in marks] != (["↧"] if metric else ["Ø", "↧"]):
+            return None
+        arrow = marks[-1][0]
+        start = 0 if metric else marks[0][0] + 1
+        required = sum(c.isalnum() or c == "×" for c in stem.lstrip("Ø"))
+        if arrow - start != required or len(glyphs) - arrow - 1 != sum(c.isdigit() for c in depth) + 3:
+            return None
+        if not metric:
+            x, w, _, _ = glyphs[start - 1]
+            if not -1.3 * h < x < 0.5 * h or glyphs[start][0] - x - w > 0.8 * h:
+                return None
+            stem = "Ø" + stem.lstrip("Ø")
+            box = (max(0, l + min(0, x)), u, r, d)
+        return f"{stem} ↧{depth} {limit}", box, None
+    plain = re.fullmatch(_NUM, text)
+    if len(marks) == 1 and marks[0][1] == "Ø" and (through or numbered or plain):
         i = marks[0][0]
         x, w, _, _ = glyphs[i]
         tail = glyphs[i + 1:]
         if not tail or not -0.1 * h <= tail[0][0] - x - w <= 0.75 * h:
             return None
-        if through:
+        if plain:
+            if i != 0 or not -1.2 * h < x < 0.45 * h or len(tail) != sum(c.isdigit() for c in text):
+                return None
+            value = "Ø" + text
+        elif through:
             if not -1.2 * h < x < 0.5 * h or x + w < -0.15 * h:
                 return None
             suffix = "THRU ALL" if through[2] else "THRU"
