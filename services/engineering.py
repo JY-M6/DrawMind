@@ -95,11 +95,14 @@ UNIFIED_THREAD_RE = re.compile(
 )
 INCH_THREAD_RE = re.compile(r'^(?P<size>\d+(?:/\d+)?"\s*-\s*\d+)\s+Thread\b', re.I)
 # 有明确重复数量的独立倒角行。不能把沉头孔的锥角或单独的角度归到倒角。
+# 除常见 45° 外，仅接受小尺寸或带小数的倒角边长，避免把等分角数量当边长。
+_CHAMFER_ANGLE = r"(?:[1-8]\d|[1-9])(?:[.,]\d{1,2})?°"
+_CHAMFER_LENGTH = rf"(?:{_LENGTH}(?=\s*×\s*45°)|(?:[1-9]|\d{{0,2}}[.,]\d{{1,2}}))"
 REPEATED_CHAMFER_RE = re.compile(
-    rf"^(?P<count>\d{{1,3}})X\s+(?P<value>{_LENGTH})\s*×\s*45°$"
+    rf"^(?P<count>\d{{1,3}})X\s+(?P<value>{_CHAMFER_LENGTH})\s*×\s*{_CHAMFER_ANGLE}$"
 )
 CHAMFER_DIMS_RE = re.compile(
-    rf"^(?:(?P<count>\d{{1,3}})\s*×\s*)?(?P<value>{_LENGTH})\s*×\s*45°(?=$|\s*\(T[ií]p\.\)$)"
+    rf"^(?:(?P<count>\d{{1,3}})\s*×\s*)?(?P<value>{_CHAMFER_LENGTH})\s*×\s*{_CHAMFER_ANGLE}(?=$|\s*\(T[ií]p\.\)$)"
 )
 SLOT_WIDTH_RE = re.compile(rf"^(?:槽宽|圆柱台高)\s*(?P<value>{_LENGTH})$")
 GROOVE_RE = re.compile(rf"^(?P<value>{_LENGTH})\s*退刀槽$")
@@ -334,6 +337,10 @@ def _build_item(
             end = extra.end()
 
     tolerance, end = _parse_tolerance(line, end)
+    if item_type == "angle" and (dev := re.fullmatch(r"\s*\(±\s*(\d+(?:[.,]\d+)?)°\)", line[end:])):
+        delta = _to_float(dev[1])
+        tolerance = dict(kind="symmetric", upper=delta, lower=-delta, raw_text=dev[0].strip())
+        end = len(line)
     fit_code, end = _parse_fit_code(line, end)
     if tolerance is None:
         # 配合代号后的括号偏差，如 H7(+0.025/0)。
@@ -395,11 +402,15 @@ def _build_item(
             start = 0
     end = _extend_with_trailing_markers(line, end)
     if item_type in ("thread", "diameter"):
+        places = re.fullmatch(r"\s*TYP\s*([1-9]\d{0,2})\s*PLCS", line[end:], re.I)
+        if places and quantity in (None, int(places[1])):
+            quantity = int(places[1])
+            end = len(line)
         count = re.fullmatch(r"\s*Cant\.\s*([1-9]\d{0,2})(?:\s*\(pasante\))?", line[end:], re.I)
         if count and quantity in (None, int(count[1])):
             quantity = int(count[1])
             end = len(line)
-        elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasante\))", line[end:], re.I):
+        elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasante\)|pasante|Prof\.\s*\d+(?:[.,]\d+)?)", line[end:], re.I):
             end = len(line)
     if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
         end = len(line)
@@ -410,7 +421,15 @@ def _build_item(
     if footnote and item_type in ("diameter", "radius", "linear", "angle"):
         end = len(line)
 
+    if item_type == "linear" and line == f"({line[start:end]})" and tolerance is None:
+        start, end = 0, len(line)
+    if item_type == "linear" and re.fullmatch(r"\s*TYP", line[end:], re.I):
+        end = len(line)
     raw_text = line[start:end].strip()
+    if item_type == "linear" and raw_text.endswith("TYP"):
+        raw_text = raw_text[:-3].rstrip() + " TYP"
+    if item_type == "chamfer":
+        raw_text = re.sub(r"\s*×\s*", "×", raw_text)
     item: dict[str, Any] = {
         "item_id": "",
         "type": item_type,
@@ -602,6 +621,11 @@ def parse_engineering_items(
             m.span() for m in re.finditer(r"\b\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?\s+SCALE\b", line, re.I)
         )
         non_dimension_spans.extend(m.span() for m in re.finditer(r"(?<![A-Za-z])Cant\.\s*\d+\b", line, re.I))
+        # 说明中的型号、件数、单独的公差残片和断裂分数均没有独立的线性尺寸语义。
+        if re.search(r"\brodamientos?\s+\d{3,}\b|\bver\s+nota\b|\binstalar\s+los\b", line, re.I):
+            continue
+        if re.fullmatch(r"(?:[(/][±+-]\s*\d+[.,]\d+[)\\]?|\d+/)", line):
+            continue
         date_prefixed = bool(_DATE_LABEL_PREFIX_RE.match(line))
         linear = FRACTION_VALUE_RE if bare_allowed and FRACTION_LINE_RE.fullmatch(line) else LINEAR_RE
         for match in linear.finditer(line):

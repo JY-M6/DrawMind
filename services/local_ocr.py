@@ -9,7 +9,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, recover_hole, thread_callout, title_text
+from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, extended_drill, recover_hole, thread_callout, title_text
+from services.cad_symbols import decimal_separator, degree_tolerance, framed_deviation
 from services.dimension_scan import missed_decimals, missed_numbers, reference_stars, split_decimals
 from services.general_tolerances import HEADER, LIMIT, below_header
 from services.guided_sizes import guided_sizes, spaced_decimal, split_sizes, touching_pair
@@ -604,13 +605,17 @@ class LocalReview:
         if not self.active:
             return blocks
         # 浅色细字会在深色阈值下断开。连通域只用于定位，推理仍读取原图。
-        labels = None
+        labels = dense_parts = None
         if self.discover and self.read is not None:
             bright = (self.gray < 215).astype(np.uint8)
-            if bright.mean() < 0.12:
+            density = bright.mean()
+            if density < 0.16:
                 _, labels, stats, _ = cv2.connectedComponentsWithStats(bright)
                 if len(stats) <= 10001:
-                    self.page_parts = stats[1:]
+                    if density < 0.12:
+                        self.page_parts = stats[1:]
+                    else:
+                        dense_parts = stats[1:]
             del bright
         columns = list(columns)
         merged_limits = []
@@ -652,7 +657,13 @@ class LocalReview:
                         continue
                     candidate = None
                     if self.discover:
-                        candidate = thread_callout(self.gray, (l, u, r, d), b["text"], source.polygon if source else None)
+                        if framed_deviation(self.gray, (l, u, r, d), b["text"]):
+                            changes[key] = []
+                            continue
+                        candidate = decimal_separator(self.gray, (l, u, r, d), b["text"])
+                        candidate = candidate or degree_tolerance(self.gray, (l, u, r, d), b["text"])
+                        candidate = candidate or extended_drill(self.gray, (l, u, r, d), b["text"])
+                        candidate = candidate or thread_callout(self.gray, (l, u, r, d), b["text"], source.polygon if source else None)
                         candidate = candidate or callout(self.gray, (l, u, r, d), b["text"])
                         if not candidate and source:
                             candidate = recover_hole(self.gray, (l, u, r, d), b["text"], source.polygon, self._agree)
@@ -715,7 +726,7 @@ class LocalReview:
                             region["block_ids"].append(local_id)
                         break
         if self.discover and self.remaining:
-            self._discover(blocks, regions, auxiliary_ids, result, columns, labels)
+            self._discover(blocks, regions, auxiliary_ids, result, columns, labels, dense_parts)
         return result
 
     def _notation(self, b):
@@ -836,7 +847,7 @@ class LocalReview:
             b["block_id"] for b in extras
         }
 
-    def _discover(self, blocks, regions, auxiliary_ids, result, columns, labels):
+    def _discover(self, blocks, regions, auxiliary_ids, result, columns, labels, dense_parts=None):
         view = next((reg for reg in regions if reg["type"] == "drawing_area"), None)
         if not view:
             return
@@ -851,6 +862,8 @@ class LocalReview:
             used.append((min(l), min(t), max(r), max(d)))
 
         def candidates():
+            if dense_parts is not None:
+                yield from missed_tilted(self.gray, labels, dense_parts, used, self._agree, angles_only=True)
             yield from missed_decimals(self.gray, self.parts, used, self._agree)
             if self.page_parts is not None:
                 yield from missed_numbers(self.gray, self.page_parts, used, self._agree, references=self.references)

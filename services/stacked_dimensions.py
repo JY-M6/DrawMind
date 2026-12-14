@@ -103,16 +103,18 @@ def _neighbor_tail(gray, geom, rows):
     return options[0] if len(options) == 1 else ("", ())
 
 
-def _separate_limits(rows, vertical):
+def _separate_limits(rows, vertical, gray):
     """主值与上下偏差各一框。只接受有符号的上偏差和明确读出的零或负下偏差。"""
     def rect(b):
         l, u, r, d = _box(b)
         return (-d, l, -u, r) if vertical else (l, u, r, d)
 
-    valid = [(b, s, rect(b)) for b, s in rows if (b.confidence or 0) >= 0.90]
+    valid = [(b, s, rect(b)) for b, s in rows if (b.confidence or 0) >= (
+        0.82 if re.fullmatch(r"[/(][+-]0[.,]\d+[)\\]|0[.,]0+", s) else 0.90
+    )]
     for upper, text, (l, u, r, d) in valid:
         # 上下偏差共用圆括号，框可能仅截到左括号上半部，OCR 读成斜杠。
-        match = re.fullmatch(r"(?:[(/]([+-]\d+[.,]\d+)\)|([+-]\d+[.,]\d+))", text)
+        match = re.fullmatch(r"(?:[(/]([+-]\d+[.,]\d+)[)\\]|([+-]\d+[.,]\d+))", text)
         if not match:
             continue
         high = match[1] or match[2]
@@ -131,17 +133,25 @@ def _separate_limits(rows, vertical):
                 if not re.fullmatch(rf"[ØR]?{_NUMBER}", value) or re.fullmatch(_ZERO, value):
                     continue
                 if not (0.65 * h < bottom - y < 1.7 * h and -0.12 * h <= l - right < 0.77 * h
-                        and abs(bottom + y - b - e) < 0.68 * h and right - x >= 0.8 * h):
+                        and abs(bottom + y - b - e) < 0.68 * h and right - x >= (0.55 if len(value) == 1 else 0.8) * h):
                     continue
                 refs = base, upper, lower
-                yield f"{value} {high}/{low}", _bounds(refs), refs
+                dev = f"{high}/{low}"
+                # OCR 可能把跨行括号识别成斜杠。检查下偏差左侧的括号下半段。
+                if match[1] and gray is not None and a > l:
+                    image = np.rot90(gray, -1) if vertical else gray
+                    left = image[b:e, l:a]
+                    right_side = image[b:e, c:r + round(.2 * h)]
+                    if (left < 180).sum() > .4*h and (right_side < 180).sum() > .4*h:
+                        dev = f"({dev})"
+                yield f"{value} {dev}", _bounds(refs), refs
 
 
 def stacked(gray, blocks, *, vertical=False):
     """仅返回双向唯一的配对及原图包围框。同号偏差仍按上下位置排序。"""
     rows = [(b, normalize_line(b.text)) for b in blocks if b.width > 0 and b.height > 0]
     tops = [(b, s) for b, s in rows if _UPPER.fullmatch(s) or re.fullmatch(_ZERO + "V", s)]
-    candidates = list(_separate_limits(rows, vertical))
+    candidates = list(_separate_limits(rows, vertical, gray))
     if not tops and not candidates:
         return
     for base, text in rows:

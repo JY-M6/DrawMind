@@ -10,7 +10,7 @@ from services.cad_symbols import _slashed_ring, strip
 from services.dimension_scan import _intersects
 
 
-def _rows(parts, occupied, width, height):
+def _rows(parts, occupied, width, height, *, angles_only=False):
     """相近字高的两字确定基线，沿线扩至整串。已覆盖的字形也参与判断，避免补出半个数字。"""
     x, y, w, h, area = parts.T
     cx, cy = x + w / 2, y + h / 2
@@ -25,12 +25,14 @@ def _rows(parts, occupied, width, height):
     covered = np.zeros(len(x), bool)
     for l, u, r, d in occupied:
         covered |= (cx > l) & (cy > u) & (cx < r) & (cy < d)
+    # 密集图仅寻找度号结尾的行，可容纳小数点造成的额外字距和接近竖直的方向。
+    gap = 1.4 if angles_only else 1.17
     for i in np.flatnonzero(letters & ~covered):
         dx, dy = cx - cx[i], cy - cy[i]
         dist = np.hypot(dx, dy)
         next_chars = np.flatnonzero(
-            letters & ~covered & (dx > 0.18 * size[i]) & (abs(dy) > 0.14 * size[i])
-            & (dist < 1.1 * size[i]) & (dist > 0.31 * size[i])
+            letters & ~covered & (dx > (0.08 if angles_only else 0.18) * size[i]) & (abs(dy) > 0.14 * size[i])
+            & (dist < (1.4 if angles_only else 1.1) * size[i]) & (dist > 0.31 * size[i])
             & (size > 0.61 * size[i]) & (size < 1.56 * size[i])
         )
         if len(next_chars) > 4:
@@ -48,7 +50,7 @@ def _rows(parts, occupied, width, height):
             if start > 0 and along[ordered[start - 1]] > -1.22 * scale:
                 continue
             end = start + 1
-            while end < len(ordered) and along[ordered[end]] - along[ordered[end - 1]] < 1.17 * scale:
+            while end < len(ordered) and along[ordered[end]] - along[ordered[end - 1]] < gap * scale:
                 end += 1
             row = ordered[start:end]
             if (not 2 <= len(row) <= 5 or row[1] != j or covered[row].any()
@@ -57,7 +59,7 @@ def _rows(parts, occupied, width, height):
             # 用首尾中心重新估计方向，按同一坐标系区分基线上的小数点和右上角的度号。
             last = row[-1]
             angle = math.degrees(math.atan2(dy[last], dx[last]))
-            if not 11 <= abs(angle) <= 78:
+            if not 11 <= abs(angle) <= (85 if angles_only else 78):
                 continue
             c, s = dx[last] / dist[last], dy[last] / dist[last]
             along, across = dx * c + dy * s, dy * c - dx * s
@@ -163,13 +165,30 @@ def _ring_row(gray, labels, parts, ids, angle, size, decimal, agree):
     return None
 
 
-def missed_tilted(gray, labels, parts, occupied, agree):
+def _leading_ink(gray, first, angle, size):
+    """沿阅读方向检查首字前方，防止与引线相连的首位被连通域筛掉。"""
+    x, y, w, h, _ = first
+    a = math.radians(angle)
+    c, s = math.cos(a), math.sin(a)
+    v, u = np.mgrid[-.36:.37:.04, -1.05:-.42:.04] * size
+    xs = np.rint(x + w / 2 + u * c - v * s).astype(int)
+    ys = np.rint(y + h / 2 + u * s + v * c).astype(int)
+    if xs.min() < 0 or ys.min() < 0 or xs.max() >= gray.shape[1] or ys.max() >= gray.shape[0]:
+        return True
+    return (gray[ys, xs] < 170).mean() > .07
+
+
+def missed_tilted(gray, labels, parts, occupied, agree, *, angles_only=False):
     """旋正局部连通域后复读。去除无关长线，不修改原图与整页识别证据。"""
     if len(parts) > 10000:
         return
     height, width = gray.shape
-    for ids, decimal, upper, angle, size in _rows(parts, occupied, width, height):
+    for ids, decimal, upper, angle, size in _rows(parts, occupied, width, height, angles_only=angles_only):
+        if angles_only and not upper:
+            continue
         if upper:
+            if _leading_ink(gray, parts[ids[0]], angle, size):
+                continue
             k = upper[0]
             x, y, w, h, _ = parts[k]
             if not _degree((labels[y:y + h, x:x + w] == k + 1).astype(np.uint8)):
@@ -192,6 +211,21 @@ def missed_tilted(gray, labels, parts, occupied, agree):
                 continue
         else:
             value, score = agree(crop)
+            if not value and upper and decimal and 3 <= len(ids) <= 5:
+                # 度号和基线标点均已定位。去标点整串、左右分段必须高置信一致。
+                dot = parts[ids[-1]]
+                if max(dot[2:4]) > .35 * size:
+                    continue
+                reads = []
+                for group in (ids[:-1], ids[:decimal], ids[decimal:-1]):
+                    selected = np.isin(labels[u:d, l:r], np.array(group) + 1)
+                    segment = _rotate(np.where(selected, gray[u:d, l:r], 255).astype(np.uint8), angle)
+                    reads.append(agree(segment))
+                (whole, _), (left, _), (right, _) = reads
+                score = min(v for _, v in reads)
+                if score < .98 or whole != left + right or not whole.isdigit():
+                    continue
+                value = left + "." + right
             if score < 0.95 or not _matches(value, len(ids) - int(decimal is not None), decimal, bool(upper)):
                 continue
         pad = round(0.25 * h)

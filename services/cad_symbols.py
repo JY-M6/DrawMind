@@ -601,3 +601,107 @@ def recover_hole(gray, box, text, polygon, agree):
     if depth and re.sub(r"\D", "", text) in (re.sub(r"\D", "", diameter), re.sub(r"\D", "", diameter + depth)):
         return f"⌴ Ø{diameter} ↧{depth}", (max(0, l + min(x, 0)), u, r, d), None
     return None
+
+
+def extended_drill(gray, box, text):
+    """符号可能落在文字框左侧，按数字、乘号、箭头的实际顺序核对。"""
+    thru = re.fullmatch(r"(?:(\d{1,3})×)?(" + _NUM + r")(\s+[Hh]\d+/[GgHh]\d+)?(\s+THRU(?: ALL)?)", text, re.I)
+    depth = re.fullmatch(r"(M\d+(?:×\d+[.,]\d+)?(?: - \d+H)?|" + _NUM + r")\s+T\s+(" + _NUM + r")", text)
+    if not (thru or depth) or (thru and re.match(r"0\d", thru[2])):
+        return None
+    l, u, r, d = box
+    h = d - u
+    if not 16 <= h <= 150 or r - l < 3 * h:
+        return None
+    pad = min(l, round(1.6 * h))
+    top, bottom = max(0, u - h // 4), min(len(gray), d + h // 4)
+    glyphs = sorted(_glyphs(gray[top:bottom, l-pad:r], pad, round(1.25 * h), 170))
+    if not glyphs:
+        return None
+    if thru or not depth[1].startswith("M"):
+        index = len(thru[1]) + 1 if thru and thru[1] else 0
+        if len(glyphs) <= index + 1 or glyphs[index][3] != "Ø":
+            return None
+        x, w, _, _ = glyphs[index]
+        if x < -1.4 * h or not 0 <= glyphs[index+1][0] - x - w <= .8 * h:
+            return None
+        # 首位数字与直径符号重叠时，留给原有的替换路径，避免多出一位。
+        if index == 0 and x >= 0:
+            return None
+        l += min(0, x)
+    if thru:
+        prefix = f"{thru[1]} x " if thru[1] else ""
+        value = prefix + "Ø" + thru[2] + (thru[3] or "") + thru[4]
+    else:
+        arrows = [i for i, g in enumerate(glyphs) if g[3] == "↧"]
+        count = sum(c.isdigit() for c in depth[2])
+        if arrows != [len(glyphs) - count - 1] or arrows[0] < 2:
+            return None
+        stem = depth[1] if depth[1].startswith("M") else "Ø" + depth[1]
+        value = f"{stem} ↧{depth[2]}"
+    return value, (l, top, r, bottom), None
+
+
+def framed_deviation(gray, box, text):
+    """公差值左右有格线，上下边横跨左侧方形符号格。单个基本尺寸方框不排除。"""
+    if not re.fullmatch(r"0[.,]\d{1,4}", text):
+        return False
+    l, u, r, d = box
+    h, w = d - u, r - l
+    if not (14 <= h <= 160 and 1.2*h < w < 5*h and l >= 3*h and u >= h):
+        return False
+    ink = gray[u-h:d+h, l-3*h:r+h] < 150
+    columns = np.flatnonzero(ink[h:2*h].mean(axis=0) > .94) - 3*h
+    left = columns[(columns < 0) & (columns > -.65*h)]
+    right = columns[(columns >= w) & (columns < w + .65*h)]
+    if not left.size or not right.size:
+        return False
+    x = int(left[0])
+    for border in columns[(columns < x - 1.12*h) & (columns > x - 2*h)]:
+        cell = int(x - border)
+        lines = np.flatnonzero(ink[:, 3*h+border:3*h+right[-1]].mean(axis=1) > .96)
+        if not len(lines) or lines[0] >= h or lines[-1] < 2*h:
+            continue
+        if abs(lines[-1] - lines[0] - cell) > .1*cell:
+            continue
+        margin = round(.12*cell)
+        symbol = ink[lines[0]+margin:lines[-1]-margin, 3*h+border+margin:3*h+x-margin]
+        if .015 < symbol.mean() < .5:
+            return True
+    return False
+
+
+def decimal_separator(gray, box, text):
+    """仅在两位数字之间有独立的低位标点时修复误读的撇号、重复标点。"""
+    m = re.fullmatch(r"(Ø?\d)(?:'|\.,)(\d(?:×\d{1,2}°)?)", text)
+    if not m:
+        return None
+    l, u, r, d = box
+    h = d - u
+    stats = cv2.connectedComponentsWithStats((gray[u:d, l:r] < 170).astype(np.uint8))[2][1:]
+    letters = sorted((x, x+w) for x, y, w, ph, _ in stats if ph > .56*h)
+    idx = len(m[1])
+    if len(letters) <= idx:
+        return None
+    marks = [x for x, y, w, ph, _ in stats if letters[idx-1][1] <= x < letters[idx][0]
+             and y > .6*h and .07*h < w < .23*h and .07*h < ph < .27*h]
+    if len(marks) == 1:
+        return m[1] + "," + m[2], box, None
+
+
+def degree_tolerance(gray, box, text):
+    """只有公差数字右上角也存在与主度号等大的空心圈，才将误读的百分号改回度号。"""
+    m = re.fullmatch(r"(\d{1,3}(?:[.,]\d+)?°)\s*\(±(\d+(?:[.,]\d+)?)%\)", text)
+    if not m:
+        return None
+    from services.tilted_dimensions import _degree
+
+    l, u, r, d = box
+    h, w = d - u, r - l
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((gray[u:d, l:r] < 170).astype(np.uint8))
+    rings = sorted((x, ph) for i, (x, y, pw, ph, _) in enumerate(stats[1:], 1)
+                   if .14*h < ph < .46*h and y < .52*h
+                   and _degree((labels[y:y+ph, x:x+pw] == i).astype(np.uint8)))
+    if (len(rings) == 2 and .12*w < rings[0][0] < .5*w and rings[1][0] > .7*w
+            and .8 < rings[1][1] / rings[0][1] < 1.25):
+        return f"{m[1]} (±{m[2]}°)", box, None
