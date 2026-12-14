@@ -73,8 +73,8 @@ def _depth_shape(g):
     )
 
 
-def _glyphs(patch, pad, height):
-    ink = (patch < 150).astype(np.uint8)
+def _glyphs(patch, pad, height, cutoff=150):
+    ink = (patch < cutoff).astype(np.uint8)
     # 尺寸线可能与圆环或箭头端点相接。仅抹去贯穿整行的长线，再检查完整字形。
     width = max(24, round(2.2 * height))
     lines = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, width), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
@@ -95,6 +95,103 @@ _ANGLE = re.compile(rf"({_NUM})\s*[×Xx]\s*({_NUM})\s*°(?:,\s*(近端|远端))?
 _SYMBOL = re.compile(r"^[ØDQPのO@]\s*")
 
 
+def label_axes(polygon, *, vertical=None):
+    """将四点框投影到文字长边和法线；竖排尺寸按自下而上阅读。"""
+    pts = np.float32([[p["x"], p["y"]] for p in polygon])
+    if pts.shape != (4, 2) or not np.isfinite(pts).all():
+        return None
+    edges = np.roll(pts, -1, axis=0) - pts
+    sizes = np.linalg.norm(edges, axis=1)
+    w, h = round(float(sizes.max())), round(float(sizes.min()))
+    if not 12 <= h <= 180 or w < 1.65 * h or w > min(2048, 22 * h):
+        return None
+    dx, dy = edges[sizes.argmax()] / sizes.max()
+    if vertical is not None and (abs(dy) > abs(dx)) != vertical:
+        return None
+    if (dy > 0 if vertical else dx < 0 or (dx == 0 and dy > 0)):
+        dx, dy = -dx, -dy
+    axes = np.array([[dx, dy], [-dy, dx]])
+    return pts.mean(axis=0), axes, w, h
+
+
+def strip(gray, geometry, pad=0):
+    center, axes, w, h = geometry
+    offset = np.array([w / 2 + pad, h / 2]) - axes @ center
+    return cv2.warpAffine(gray, np.column_stack((axes, offset)), (w + pad, h), borderValue=255)
+
+
+def _label_patch(gray, polygon):
+    """按原始四点的长边旋转短标签。返回的裁片仅供验字，证据仍绑定原图。"""
+    geometry = label_axes(polygon)
+    return strip(gray, geometry) if geometry else None
+
+
+_METRIC = re.compile(
+    r"(?:、?([1-9]\d{0,2})\s*([×xX]|xX)\s*)?(M\s*\d[\d., HhVTv√↧-]{0,26}?)(完全贯穿|贯穿)?"
+)
+_METRIC_STEM = re.compile(rf"M\s*({_NUM})(?:\s*-\s*(\d{{1,2}}[Hh]))?")
+
+
+def _metric_text(text, glyphs):
+    """箭头两侧各自验证字符数。没有箭头时仅整理明确写出的贯穿螺纹。"""
+    match = _METRIC.fullmatch(text)
+    if not match:
+        return None
+    qty, cross, main, through = match.groups()
+    arrows = [j for j, g in enumerate(glyphs) if g[3] == "↧"]
+    if len(arrows) > 1 or (not arrows and not through and not qty):
+        return None
+    stem = main.rstrip()
+    before = glyphs
+    tail = through or ""
+    if arrows:
+        offset = arrows[0]
+        before = glyphs[:offset]
+        after = glyphs[offset + 1:]
+        if not after or any(g[3] for g in after):
+            return None
+        if not through:
+            digits = [i for i, c in enumerate(stem) if c.isdigit()]
+            if len(after) >= len(digits):
+                return None
+            cut = digits[-len(after)]
+            stem, tail = stem[:cut], stem[cut:]
+            if not re.fullmatch(_NUM, tail):
+                return None
+        stem = re.sub(r"[VvT√↧]\s*$", "", stem.rstrip()).rstrip()
+        tail = "↧" + tail
+    base = _METRIC_STEM.fullmatch(stem)
+    if not base:
+        return None
+    required = sum(c.isalnum() for c in stem) + (len(qty) + 1 if qty else 0)
+    if (len(before) < required or (arrows and len(before) != required)
+            or any(g[3] for g in before[:required])):
+        return None
+    prefix = ""
+    if qty:
+        last, times, letter = before[len(qty) - 1:len(qty) + 2]
+        gap = min(times[0] - last[0] - last[1], letter[0] - times[0] - times[1])
+        prefix = qty + ("X " if cross == "X" else " x " if gap > 0.26 * letter[2] else "x")
+    suffix = " - " + base[2] if base[2] else ""
+    return f"{prefix}M{base[1]}{suffix} {tail}".rstrip()
+
+
+def thread_callout(gray, box, text, polygon):
+    """以原图旋转框复核带数量或公差带的螺纹，如 2 x M3 ↧7.5。"""
+    if not polygon or not _METRIC.fullmatch(text):
+        return None
+    patch = _label_patch(gray, polygon)
+    if patch is None:
+        return None
+    glyphs = sorted(_glyphs(patch, 0, patch.shape[0]))
+    value = _metric_text(text, glyphs)
+    if value is None and (text.endswith("贯穿") or any(g[3] == "↧" for g in glyphs)):
+        value = _metric_text(text, sorted(_glyphs(patch, 0, patch.shape[0], cutoff=185)))
+    if value and value != text:
+        return value, box, None
+    return None
+
+
 def _read_depth(text, glyphs, height, *, counter=False):
     arrows = [(x, w) for x, w, _, mark in glyphs if mark == "↧" and x > 0]
     if len(arrows) != 1:
@@ -109,11 +206,11 @@ def _read_depth(text, glyphs, height, *, counter=False):
     # 按箭头右边的完整数字个数定位分界。禁止靠小数位数猜测两段长度。
     cut = digits[-len(tail)]
     value = text[cut:]
-    head = re.sub(r"[VT↧]\s*$", "", text[:cut].rstrip()).rstrip()
+    head = re.sub(r"[VT√↧]\s*$", "", text[:cut].rstrip()).rstrip()
     head = re.sub(r"(?<=\d)\s*×\s*(?=\d)", "×", head)
     if not re.fullmatch(_NUM, value) or not (_STEM.fullmatch(head) or (counter and re.fullmatch(_NUM, head))):
         return None
-    if text[cut - 1] not in " VT↧":
+    if text[cut - 1] not in " VT√↧":
         # 数字连写时，任一侧缺笔或黏连都会使分界错一位。数量前缀在直径符号之前。
         left = next((a + b for a, b, _, m in glyphs if m == "Ø" and a < x), 0)
         before = [g for g in glyphs if left <= g[0] < x and g[2] >= 0.36 * height and not g[3]]
@@ -133,7 +230,10 @@ def callout(gray, box, text):
         return None
     if not 15 <= height <= 180 or not 1.16 * height < width <= min(2048, 19 * height):
         return None
-    if not (re.search(r"\d", text) and re.fullmatch(r"[\d.,°×xX* MHRØDQPのO@VT↧完全贯穿近远端-]{1,40}", text)):
+    suffix = re.fullmatch(rf"([ØQD]?{_NUM})\s*(?:Cant\.\s*([1-9]\d{{0,2}})|(pasa))", text, re.I)
+    if suffix:
+        text = suffix[1]
+    if not (re.search(r"\d", text) and re.fullmatch(r"[\d.,°×xX* MHRØDQPのO@VT√↧完全贯穿近远端-]{1,40}", text)):
         return None
     # 左边预留沉孔符号的位置。竖排先按阅读方向转正。
     extra = round(0.12 * height)
@@ -144,7 +244,22 @@ def callout(gray, box, text):
         pad = min(2 * height, l)
         patch = gray[max(0, u - extra):d + extra, l - pad:r]
     glyphs = sorted(_glyphs(patch, pad, height))
+    if (suffix or text.startswith(("Q", "D"))) and not any(g[3] == "Ø" for g in glyphs):
+        glyphs = sorted(_glyphs(patch, pad, height, cutoff=185))
     rings = [(x, w) for x, w, _, mark in glyphs if mark == "Ø" and -0.3 * height < x < width - 0.45 * height]
+    if suffix:
+        if text.startswith("Ø") or (len(rings) == 1 and rings[0][0] < 0.4 * height):
+            label = f"Cant. {suffix[2]}" if suffix[2] else suffix[3]
+            return f"Ø{_SYMBOL.sub('', text)} {label}", box, None
+        return None
+    if not rings and re.fullmatch(_NUM, text):
+        # 直径符号可能恰好在检测框外。只接收紧挨首位、字高接近的单个斜圈。
+        left = [x for x, w, h, m in glyphs if m == "Ø" and -1.2 * height < x <= -0.3 * height
+                and -0.16 * height <= x + w < 0.24 * height and h >= 0.62 * height]
+        if len(left) == 1 and not any(m in ("↧", "⌴", "⌵") for _, _, _, m in glyphs):
+            delta = left[0]
+            box = (l, u, r, d - delta) if vertical else (l + delta, u, r, d)
+            return "Ø" + text, box, None
     if len(rings) > 1:
         return None
     prefix, body = "", text
@@ -186,11 +301,37 @@ def callout(gray, box, text):
     return prefix + body, box, None
 
 
+def _title_words(compact, stats):
+    """按字间隙补回大写名称的空格。允许一个双字连通域，字数不符时不改写。"""
+    if not re.fullmatch(r"[A-Z0-9]{5,40}", compact):
+        return None
+    wide = 0
+    positions = []
+    for x, y, w, h in stats:
+        if w <= 1.25 * h:
+            positions.append((x, w, h))
+        elif 1.55 * h < w < 2.1 * h and not wide:
+            wide += 1
+            positions.extend(((x, w // 2, h), (x + w // 2, w - w // 2, h)))
+        else:
+            return None
+    if len(positions) != len(compact):
+        return None
+    cuts = [
+        j for j, ((x, w, h), (a, _, k)) in enumerate(zip(positions, positions[1:]), 1)
+        if a - x - w >= 0.36 * max(h, k)
+    ]
+    ends = [0, *cuts, len(compact)]
+    if not cuts or min(b - a for a, b in zip(ends, ends[1:])) < 2:
+        return None
+    return " ".join(compact[a:b] for a, b in zip(ends, ends[1:]))
+
+
 def title_text(gray, box, text, agree):
     """标题栏的比例、词间空格和短名称复读。只产生待复核候选。"""
     l, u, r, d = box
     if not (0 <= l < r <= gray.shape[1] and 0 <= u < d <= gray.shape[0]
-            and 12 <= d - u <= 180 and r - l <= 1200):
+            and 12 <= d - u <= 180 and r - l <= min(2048, 36 * (d - u))):
         return text
     patch = gray[max(0, u - 3):d + 3, max(0, l - 2):r + 2]
     _, labels, stats, _ = cv2.connectedComponentsWithStats((patch < 150).astype(np.uint8))
@@ -221,6 +362,12 @@ def title_text(gray, box, text, agree):
                 if value == "1" and score >= 0.96:
                     left = value
         return left + sep + right
+    if compact.isupper():
+        components = sorted(
+            (int(x), int(y), int(w), int(h)) for x, y, w, h, _ in stats[1:] if h >= 0.43 * (d - u)
+        )
+        if spaced := _title_words(compact, components):
+            return spaced
     if not re.fullmatch(r"[A-Za-z]{4,24}", text) or len(glyphs) != len(text):
         return text
     x = glyphs[0][0]

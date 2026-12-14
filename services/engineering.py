@@ -99,7 +99,7 @@ REPEATED_CHAMFER_RE = re.compile(
     rf"^(?P<count>\d{{1,3}})X\s+(?P<value>{_LENGTH})\s*×\s*45°$"
 )
 CHAMFER_DIMS_RE = re.compile(
-    rf"^(?:(?P<count>\d{{1,3}})\s*×\s*)?(?P<value>{_LENGTH})\s*×\s*45°$"
+    rf"^(?:(?P<count>\d{{1,3}})\s*×\s*)?(?P<value>{_LENGTH})\s*×\s*45°(?=$|\s*\(T[ií]p\.\)$)"
 )
 SLOT_WIDTH_RE = re.compile(rf"^(?:槽宽|圆柱台高)\s*(?P<value>{_LENGTH})$")
 GROOVE_RE = re.compile(rf"^(?P<value>{_LENGTH})\s*退刀槽$")
@@ -130,12 +130,12 @@ EXTRA_VALUE_RE = re.compile(
 # 「5×Ø8 PCD 100」被截成「5×Ø8 PCD」后，100 就不在基准里了。
 TRAILING_MARKER_RE = re.compile(
     r"\s*(?:"
-    rf"↧\s*{_LENGTH}"
+    rf"↧\s*(?:{_LENGTH}|(?:完全)?贯穿)"
     rf"|[⌴⌵]\s*{_LENGTH}"
     r"|(?:完全)?贯穿|通孔|打穿"
     rf"|\(有效\s*[≥≤]\s*{_LENGTH}\)"
     r"|[ØΦφ⌀]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))"            # 后续直径（沉孔第二段）
-    r"|(?:THRU(?:\s+(?:first|both))?|\b(?:DEEP|EQUALLY|EQ|SP|PCD|SF))\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))?"  # 通孔/深孔/分布标记（可带数值）
+    r"|(?:THRU(?:\s+(?:first|both|ALL))?|\b(?:DEEP|EQUALLY|EQ|SP|PCD|SF))\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))?"  # 通孔/深孔/分布标记（可带数值）
     r"|[A-F]/[A-F]"                        # A/F 形状公差
     r"|(?<![A-Za-z0-9])[Hh]\d{1,2}(?![A-Za-z0-9])"  # 配合代号 H5/h6
     r")(?![A-Za-z0-9])",
@@ -394,6 +394,15 @@ def _build_item(
         elif re.fullmatch(r"SPHERE\s+", line[:start], re.I):
             start = 0
     end = _extend_with_trailing_markers(line, end)
+    if item_type in ("thread", "diameter"):
+        count = re.fullmatch(r"\s*Cant\.\s*([1-9]\d{0,2})(?:\s*\(pasante\))?", line[end:], re.I)
+        if count and quantity in (None, int(count[1])):
+            quantity = int(count[1])
+            end = len(line)
+        elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasante\))", line[end:], re.I):
+            end = len(line)
+    if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
+        end = len(line)
     # 独立尺寸的星号是脚注索引。数字间的乘号已在文本归一时处理。
     footnote = re.fullmatch(r"(?:\s+max\.)?\*{1,2}", line[end:], re.I)
     if footnote and item_type in ("diameter", "radius", "linear", "angle"):
@@ -574,11 +583,15 @@ def parse_engineering_items(
         label_line = bool(DIMENSION_LABEL_RE.search(line))
         bare_allowed = bool(meta.get("allow_bare_number"))
         non_dimension_spans = [item.span() for item in _CALENDAR_DATE_RE.finditer(line)]
-        if serial := re.match(r"^\d{1,2}、(?=[\u4e00-\u9fff])", line):
-            non_dimension_spans.append(serial.span())
+        non_dimension_spans.extend(
+            m.span() for m in re.finditer(
+                r"(?:^|(?<=[;:]))[☆★*]?\s*\d{1,2}\s*[.、)]\s*(?=[\u4e00-\u9fff])", line
+            )
+        )
         non_dimension_spans.extend(
             m.span() for m in re.finditer(r"\b\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?\s+SCALE\b", line, re.I)
         )
+        non_dimension_spans.extend(m.span() for m in re.finditer(r"(?<![A-Za-z])Cant\.\s*\d+\b", line, re.I))
         date_prefixed = bool(_DATE_LABEL_PREFIX_RE.match(line))
         linear = FRACTION_VALUE_RE if bare_allowed and FRACTION_LINE_RE.fullmatch(line) else LINEAR_RE
         for match in linear.finditer(line):

@@ -9,15 +9,16 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, title_text
+from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, thread_callout, title_text
 from services.dimension_scan import missed_decimals, missed_numbers, reference_stars, split_decimals
 from services.general_tolerances import HEADER, LIMIT, below_header
 from services.hole_marks import callout_groups
 from services.ocr_model import MAX_PIXELS, recognizer, rgb_on_white
 from services.ocr_provider import OCRBlock
+from services.stacked_dimensions import stacked
 from services.textnorm import normalize_line
 from services.tilted_dimensions import missed_tilted
-from services.vertical_ocr import BEND, replacements
+from services.vertical_ocr import BEND, _overlap, replacements
 
 # 只处理印刷线图，限制整页连通域内存和单次请求的推理次数。
 MAX_CROPS = 64
@@ -593,13 +594,17 @@ class LocalReview:
                 if len(stats) <= 10001:
                     self.page_parts = stats[1:]
             del bright
+        columns = list(columns)
+        merged_limits = []
+        if self.discover:
+            blocks, merged_limits = self._stacked_rows(blocks, regions, auxiliary_ids, columns)
         if self.turned:
             blocks, eligible = self._turned_rows(blocks, eligible, regions, auxiliary_ids, columns)
         self.references = self.discover and any(
             re.search(r"\*+\s*(?:Reference\s*dimensions?|Dimensions?\s*provided|参考尺寸)", b["text"], re.I)
             for b in blocks
         )
-        result = []
+        result = merged_limits
         seen = set()
         bend_indices = _bend_indices([b for b in blocks if b["block_id"] in auxiliary_ids])
         limits = [b for b in blocks if LIMIT.fullmatch(b["text"])]
@@ -623,7 +628,11 @@ class LocalReview:
                     if self.discover and (rows := self._round_sizes(b)):
                         changes[key] = rows
                         continue
-                    candidate = callout(self.gray, (l, u, r, d), b["text"]) if self.discover else None
+                    candidate = None
+                    if self.discover:
+                        source = self.original.get(key)
+                        candidate = thread_callout(self.gray, (l, u, r, d), b["text"], source.polygon if source else None)
+                        candidate = candidate or callout(self.gray, (l, u, r, d), b["text"])
                     candidate = candidate or self._counter(b) or self._leader(b) or self._diameter(b) or self._depth(b)
                     if candidate is None:
                         candidate = self._notation(b)
@@ -715,6 +724,48 @@ class LocalReview:
         if re.fullmatch(r"(?:[ØR])?\d+(?:[.,]\d+)?(?:\s*\*){1,2}", text):
             text = text.replace(" ", "")
         return (text, _box(b), None) if text != b["text"] else None
+
+    def _stacked_rows(self, blocks, regions, auxiliary_ids, columns):
+        """先在各自阅读方向完成公差配对，再处理整页转正时可能重复的框。"""
+        view = next((r for r in regions if r["type"] == "drawing_area"), None)
+        if not view:
+            return blocks, []
+        height, width = self.gray.shape
+        excluded = [_box(r["bbox"]) for r in regions if r is not view and r.get("bbox")]
+        allowed = (set(view["block_ids"]) - set(auxiliary_ids)) & {b["block_id"] for b in blocks}
+        raw = [b for key, b in self.original.items() if key in allowed]
+        primaries = [(b["block_id"], _box(b)) for b in blocks]
+        suppressed, merged = set(), []
+        for vertical, rows in ((False, raw), (True, self.turned)):
+            for text, box, refs in stacked(self.gray, rows, vertical=vertical):
+                l, u, r, d = box
+                if not (0 <= l < r <= width and 0 <= u < d <= height):
+                    continue
+                if any(_overlap(box, rect) > 0.25 for rect in excluded + columns):
+                    continue
+                if vertical:
+                    old = [key for key, q in primaries if _overlap(box, q) > 0.48]
+                    if any(key not in allowed for key in old):
+                        continue
+                    evidence = []
+                    for b in refs:
+                        key = "local-turn-" + b.block_id
+                        part = OCRBlock(normalize_line(b.text), b.left, b.top, b.width, b.height, b.confidence,
+                                        key, b.text_raw, b.polygon)
+                        self.extra.append(part)
+                        evidence.append(key)
+                        _include(view, part)
+                else:
+                    old = evidence = [b.block_id for b in refs]
+                key = f"local-stack-{len(merged) + 1}"
+                block = OCRBlock(text, l, u, r - l, d - u, None, key, text)
+                self.extra.append(block)
+                self.sources[key] = evidence
+                _include(view, block)
+                merged.append(block.to_dict())
+                suppressed.update(old)
+                columns.append(box)
+        return [b for b in blocks if b["block_id"] not in suppressed], merged
 
     def _turned_rows(self, blocks, eligible, regions, auxiliary_ids, columns):
         view = next((r for r in regions if r["type"] == "drawing_area"), None)
