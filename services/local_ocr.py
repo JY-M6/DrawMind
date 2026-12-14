@@ -12,6 +12,7 @@ from PIL import Image
 from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, thread_callout, title_text
 from services.dimension_scan import missed_decimals, missed_numbers, reference_stars, split_decimals
 from services.general_tolerances import HEADER, LIMIT, below_header
+from services.guided_sizes import guided_sizes, split_sizes
 from services.hole_marks import callout_groups
 from services.ocr_model import MAX_PIXELS, recognizer, rgb_on_white
 from services.ocr_provider import OCRBlock
@@ -165,6 +166,7 @@ class LocalReview:
         self.sources = {}
         self.remaining = MAX_CROPS
         self.page_parts = None
+        self.turn_splits = {}
         with Image.open(io.BytesIO(data)) as image:
             if image.width * image.height > MAX_PIXELS:
                 raise ValueError("超出局部复识像素限制")
@@ -622,6 +624,10 @@ class LocalReview:
                 ):
                     rows = self._labels(b, limits)
                 elif key in eligible:
+                    source = self.original.get(key)
+                    if key in self.turn_splits:
+                        changes[key] = self.turn_splits[key]
+                        continue
                     if self.discover and (rows := bend_tokens(self.gray, (l, u, r, d), b["text"], b.get("confidence"))):
                         changes[key] = rows
                         continue
@@ -630,10 +636,12 @@ class LocalReview:
                         continue
                     candidate = None
                     if self.discover:
-                        source = self.original.get(key)
                         candidate = thread_callout(self.gray, (l, u, r, d), b["text"], source.polygon if source else None)
                         candidate = candidate or callout(self.gray, (l, u, r, d), b["text"])
                     candidate = candidate or self._counter(b) or self._leader(b) or self._diameter(b) or self._depth(b)
+                    if not candidate and self.discover and source and (rows := split_sizes(self.gray, source, self._agree)):
+                        changes[key] = rows
+                        continue
                     if candidate is None:
                         candidate = self._notation(b)
                     notes[key] = candidate or (b["text"], _box(b), b.get("confidence"))
@@ -713,6 +721,8 @@ class LocalReview:
                 if not angle.startswith("0") and int(count) * int(angle) == 360:
                     text = f"{count}-M{digits[:j]} {angle}°{suffix}"
                     break
+        if m := re.fullmatch(r"(\d+[.,]\d+)X\s*45°", text):
+            text = m[1] + "×45°"
         if m := BEND.fullmatch(text):
             text = f"{m['angle']}° R {m['radius']}"
         if re.fullmatch(r"(?:\d+\s*[xX×-]\s*)?Ø\s*\d+(?:[.,]\s*\d+)?(?:\s*\*){0,2}", text):
@@ -777,12 +787,19 @@ class LocalReview:
             excluded.append((0.45 * width, 0.6 * height, width, height))
         view_ids = set(view["block_ids"]) - set(auxiliary_ids)
         suppressed, extras = set(), []
-        for b, old in replacements(blocks, self.turned, view_ids, width, height, excluded):
+        split = {}
+        if self.discover:
+            for b in self.turned:
+                if (b.confidence or 0) >= 0.95 and (rows := split_sizes(self.gray, b, self._agree)):
+                    split[b.block_id] = rows
+        for b, old in replacements(blocks, self.turned, view_ids, width, height, excluded, split_ids=split):
             key = "local-turn-" + b.block_id
             block = OCRBlock(normalize_line(b.text), b.left, b.top, b.width, b.height, b.confidence,
                              key, b.text_raw, b.polygon)
             self.extra.append(block)
             extras.append(block.to_dict())
+            if b.block_id in split:
+                self.turn_splits[key] = split[b.block_id]
             suppressed.update(old)
             _include(view, block)
         return [b for b in blocks if b["block_id"] not in suppressed] + extras, set(eligible) | {
@@ -807,6 +824,8 @@ class LocalReview:
             yield from missed_decimals(self.gray, self.parts, used, self._agree)
             if self.page_parts is not None:
                 yield from missed_numbers(self.gray, self.page_parts, used, self._agree, references=self.references)
+                if self.remaining and not self.references:
+                    yield from guided_sizes(self.gray, used, self._agree)
                 if self.remaining:
                     yield from missed_tilted(self.gray, labels, self.page_parts, used, self._agree)
 
