@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
+from services.annotation_zones import reference_tables
 from services.engineering import geometry_raw_texts, parse_engineering_items
 from services.general_tolerances import table_items
 from services.regions import (
@@ -15,7 +16,7 @@ from services.regions import (
 )
 from services.textnorm import normalize_line as _normalize_line
 from services.textnorm import normalize_text as normalize_engineering_text
-from services.title_cells import cells
+from services.title_cells import cells, grade_options
 from services.tolerance_pairs import pair_cross_block_tolerances
 from services.validator import RULE_VERSION, compute_completeness, validate_result
 
@@ -442,7 +443,7 @@ FIELD_LABEL_ONLY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 NON_VALUE_LABEL_RE = re.compile(
     r"(?:TOLERANCES?|DATE|DRAWN(?:\s+BY)?|APPROVED(?:\s+BY)?|SHEET|REV(?:\.|ISION)?|"
     r"FINISH|WEIGHT|UNITS?|MM|MILLIMETERS?|CM|INCH(?:ES)?|毫米|厘米|英寸|日期|页码|审核|制图|版次|"
-    r"签名|签字|设计|校核|批准|工艺|标准化|重量|修订|图纸|工程图号|不调整工程图比例|"
+    r"签名|签字|设计|校核|批准|工艺|标准化|重量|修订|图纸|工程图号|不调整工程图比例|版本|图纸标记|图样标记|阶段标记|"
     r"图纸\s*\d+\s*\(共\s*\d+\)|(?:重量|WEIGHT)\s*[:：]?\s*\d+(?:[.,]\d+)?|"
     r"(?:DATE|日期)\s*[:：]?\s*\d[\d\-/]+|(?:SHEET|页码)\s*[:：]?\s*\d+\s*/\s*\d+)",
     re.IGNORECASE,
@@ -652,6 +653,8 @@ _NON_DIMENSION_NOTE = re.compile(
     r"(?:[\d.]+mm\s*)?\d{3,4}(?:-[A-Z]\d+)?\s*(?:铝合金|不锈钢(?:方管|管|板)?)$"
     r"|(?:\d+[*×]?/?\s*)?(?:外径\s*[\d.]+×[\d.]+(?:\s*mm)?\s*(?:壁厚|$)|[\d.]+×[\d.]+\s*mm\s*壁厚)"
     r"|(?:\d+\s*(?:[根件]一组|个.+焊接)|\d{3,4}不锈钢圆管$)"
+    r"|(?:ESCALA\s*\d+(?:[.,]\d+)?\s*:\s*\d+(?:[.,]\d+)?\s*$|Parte\s*del\s*c[ou]njunto\s*:)"
+    r"|(?:\d+\s*\)\s*(?:Pintar|Aplicar|Acabado)\b|Ajustar\s*las\s*medidas|Las\s+\d+\s+tuercas\b)"
     r"|(?:Sheet\s*Size\s*:?\s*[AB]\d\b|\d+\s*[*]+\s*(?:Reference\s*dimensions?|Dimensions?\s*provided))"
     r"|(?:\d+\s*)?(?:File\s*.*\.dxf|General\s*[tf]olerance(?:s?\b|s?(?:DIN|IS[O0]))|Deburr\s*and\s*break|Coating\s*:)"
     r"|(?:\d+\s*)?(?:Inner\s*b[ae]nding\s*)?R\s*=.*\bK\s*(?:-?\s*Factor\s*)?="
@@ -1026,6 +1029,18 @@ def _bare_number_allowed(
     return True
 
 
+def _candidate(kind, value, evidence):
+    """相邻、多格及复读结果统一待核，包含最弱一块的置信度。"""
+    scores = [b["confidence"] for b in evidence if b["confidence"] is not None]
+    return {
+        "field_id": "", "type": kind, "type_label": FIELD_TYPE_LABELS[kind],
+        "value": value, "raw_text": " ".join(b["text"] for b in evidence),
+        "source_block_ids": [b["block_id"] for b in evidence],
+        "ocr_confidence": min(scores) if scores else None, "value_origin": "ocr_adjacent_block",
+        "review_status": "needs_review",
+    }
+
+
 def _scan_fields(
     text_blocks: list[dict[str, Any]],
     region_map: dict[str, str] | None = None,
@@ -1088,6 +1103,10 @@ def _scan_fields(
         for field_type, pattern in FIELD_LABEL_ONLY_PATTERNS:
             if not pattern.fullmatch(stripped):
                 continue
+            if (field_type == "material" and region_map and region_map.get(block["block_id"]) in title_region_ids
+                    and (options := grade_options(block, text_blocks))):
+                fields.extend(_candidate(field_type, value, evidence) for value, evidence in options)
+                break
             neighbor = (
                 _find_right_value(block, text_blocks, max_gap=RIGHT_VALUE_MAX_GAP)
                 or _find_below_value(block, text_blocks)
@@ -1165,11 +1184,16 @@ def parse_document(
     title_region_ids = {
         region["region_id"] for region in regions if region["type"] == "title_block"
     }
-    fields = _scan_fields(text_blocks, region_map, title_region_ids)
+    panel_ids = {
+        key for r in regions if r.get("method") == "signature_row+plan" for key in r["block_ids"]
+    }
+    panel = [b for b in text_blocks if b["block_id"] in panel_ids]
+    # 工艺表头有时连成 MaterialPeso[g]，不能交给单行材料标签匹配。
+    fields = _scan_fields([b for b in text_blocks if b["block_id"] not in panel_ids], region_map, title_region_ids)
     if title_region_ids and image_meta and coordinate_space == ORIGINAL_PIXELS:
         existing = {f["type"] for f in fields}
         read_cell = local_review.cell_text if local_review is not None else None
-        for kind, value, evidence in cells(text_blocks, image_meta, read_cell):
+        for kind, value, evidence in cells(text_blocks, image_meta, read_cell, panel):
             ids = [b["block_id"] for b in evidence]
             if kind in existing:
                 for field in fields:
@@ -1177,13 +1201,9 @@ def parse_document(
                             and field["value"].replace(" ", "") != value):
                         field.update(value=value, review_status="needs_review")
                 continue
-            scores = [b["confidence"] for b in evidence if b["confidence"] is not None]
-            fields.append({
-                "field_id": f"F{len(fields) + 1:02d}", "type": kind, "type_label": FIELD_TYPE_LABELS[kind],
-                "value": value, "raw_text": " ".join(b["text"] for b in evidence), "source_block_ids": ids,
-                "ocr_confidence": min(scores) if scores else None, "value_origin": "ocr_adjacent_block",
-                "review_status": "needs_review",
-            })
+            candidate = _candidate(kind, value, evidence)
+            candidate["field_id"] = f"F{len(fields) + 1:02d}"
+            fields.append(candidate)
             existing.add(kind)
     title_sources = {
         key for field in fields for key in field["source_block_ids"]
@@ -1204,6 +1224,14 @@ def parse_document(
     default_length_unit = _detect_default_length_unit(
         text_blocks, region_map, title_region_ids
     )
+    # 分段查表值不参与尺寸提取、局部复识或跨块配对，原始块和区域仍供查看。
+    chart_ids = set()
+    if coordinate_space == ORIGINAL_PIXELS:
+        chart_ids, chart_boxes = reference_tables(text_blocks)
+        chart_ids.update(panel_ids)
+        if chart_ids:
+            text_blocks = [b for b in text_blocks if b["block_id"] not in chart_ids]
+            columns.extend(chart_boxes)
     title_block_boxes = tuple(
         region["bbox"]
         for region in regions
@@ -1298,7 +1326,7 @@ def parse_document(
     # 条目的几何表达是权威来源；只有完全没有条目时才退回旧正则以兼容历史样例。
     dimensions = geometry_raw_texts(engineering_items)
     if not engineering_items:
-        dimensions = _extract_dimensions(lines)
+        dimensions = _extract_dimensions(blocks_to_lines(text_blocks) if chart_ids else lines)
 
     field_part_numbers = [
         str(item["value"])
@@ -1313,7 +1341,8 @@ def parse_document(
     if not materials:
         materials = _extract_materials(lines)
 
-    title = _extract_title(lines, filename)
+    names = _unique(field["value"] for field in fields if field["type"] == "title")
+    title = names[0] if len(names) == 1 else _extract_title(lines, filename)
     remarks = _extract_remarks(lines)
     quantity = _extract_labeled_value(lines, QUANTITY_LABEL_RE)
     surface_treatment = _extract_labeled_value(lines, SURFACE_LABEL_RE)

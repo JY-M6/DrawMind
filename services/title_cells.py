@@ -2,6 +2,8 @@
 
 import re
 
+from services.annotation_zones import PLAN_LABEL
+
 
 _FORMAT = re.compile(
     r"(?:A[0-6]|[A-Z]|图纸\s*\d.*|比例.*|重量.*|共\d+张.*|图样.*|"
@@ -10,11 +12,11 @@ _FORMAT = re.compile(
 _DRAWING_CODE = re.compile(r"(?!ISO|DIN|GB|ASTM|EN\b)[A-Z]{2,8}(?:[.-]\d{1,5}){3,}(?:[-_][A-Z0-9]+)?", re.I)
 _SHEET = re.compile(r"(Sheet)\s*(\d+(?:[.,]\d+)?)\s*(Steel|Aluminium|Aluminum)\s*(EN|DIN|ISO)\s*([\d.]+)", re.I)
 _ALLOY = re.compile(
-    r"(?:(?:AISI|ASTM|SUS|EN|DIN)\s*[\d.]+[A-Za-z]*|"
+    r"(?:(?:AISI|ASTM|SUS|EN|DIN)\s*[A-Z]?[\d.]+[A-Za-z]*|"
     r"(?:Steel|Aluminium|Aluminum)\s*[\dA-Za-z.-]+|"
     r"[\dA-Za-z.-]*(?:铝合金|不锈钢(?:管)?|碳纤维片|号钢|黄铜|铝板|铝材|钢板)|"
-    r"(?:PTFE|ABS|POM|PEEK|尼龙)(?:\([\u4e00-\u9fff]+\))?|"
-    r"(?:[1-9]\d{3}-T\d+|Q\d{3}[A-Z]?))", re.I,
+    r"(?:PTFE|ABS|POM|PEEK|PLA\+?|PETG|尼龙)(?:\([\u4e00-\u9fff]+\))?|"
+    r"(?:[1-9]\d{3}-T\d+|Q\d{3}[A-Z]?|\d{2,3}钢))", re.I,
 )
 _RATIO = re.compile(r"\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?")
 
@@ -27,14 +29,119 @@ def _material(text):
     if row := _SHEET.fullmatch(re.sub(r"^(Sheet\s*)O(?=[.,]\d)", r"\g<1>0", text, flags=re.I)):
         return " ".join(row.groups())
     if _ALLOY.fullmatch(text):
-        return re.sub(r"^(AISI|ASTM|EN|DIN)(?=\d)", r"\1 ", text)
+        return re.sub(r"^(AISI|ASTM|EN|DIN)(?=[A-Z]?\d)", r"\1 ", text)
     return None
 
 
-def cells(blocks, image_meta, read_cell=None):
+_GRADE_NOTE = re.compile(r"(\d{4})\s*(?:铝(?:合金)?|钢)\s*\d+\s*件")
+_CODE_NAME = re.compile(r"(?=[A-Z0-9_-]*\d)[A-Z][A-Z0-9]{1,11}(?:[-_][A-Z0-9]+){1,4}", re.I)
+_PART_NAME = re.compile(r"[A-Z]{1,8}\d{2,10}[-_][A-Z0-9]{1,5}[-_][\w()（）.\-]{2,40}", re.I)
+
+
+def grade_options(label, blocks):
+    """标题栏里的独立牌号与带件数的材料说明同时出现时，保留两处证据。"""
+    h = label["height"]
+    if h <= 0:
+        return []
+    grades = [
+        b for b in blocks if re.fullmatch(r"[1-9]\d{3}", b["text"])
+        and 0.55 * h <= b["top"] - label["top"] <= 2.25 * h
+        and -h < b["left"] - label["left"] <= label["width"] + 1.5 * h
+    ]
+    notes = [
+        (b, m[1]) for b in blocks if (m := _GRADE_NOTE.fullmatch(b["text"]))
+        and abs(b["top"] - label["top"]) <= 1.5 * h
+        and 0 < b["left"] - label["left"] <= 14 * h
+    ]
+    if len(grades) != 1 or len(notes) != 1:
+        return []
+    grade, (note, value) = grades[0], notes[0]
+    if grade["text"] == value:
+        return [(value, [label, grade, note])]
+    return [(grade["text"], [label, grade]), (value, [note])]
+
+
+def _name_cells(group):
+    """查找紧靠名称标签的代号，或与阶段、重量、比例栏对齐的单一复合名称。"""
+    anchors = [[b] for b in group if b["text"].strip(" :") in {"名称", "图名", "零件名称"}]
+    for first in group:
+        if first["text"] != "名":
+            continue
+        anchors.extend(
+            [first, b] for b in group if b["text"] == "称"
+            and 0 < b["left"] - first["left"] <= 1.5 * first["height"]
+            and abs(b["top"] - first["top"]) < 0.5 * first["height"]
+        )
+    for label in anchors:
+        anchor = label[0]
+        h = anchor["height"]
+        names = [
+            b for b in group if _CODE_NAME.fullmatch(b["text"])
+            and -0.4 * h < b["top"] - anchor["top"] < 1.5 * h
+            and 0 < b["left"] - anchor["left"] < 7 * h
+        ]
+        if len(names) == 1:
+            yield "title", names[0]["text"], [*label, *names]
+            return
+    tags = {b["text"] for b in group}
+    if not (tags & {"重量", "质量"} and tags & {"阶段标记", "图样标记"}):
+        return
+    names = [
+        b for b in group if _PART_NAME.fullmatch(b["text"]) and re.search(r"[\u4e00-\u9fff]", b["text"])
+        and any(a["text"] == "比例" and 0 < b["left"] - a["left"] < 12 * a["height"]
+                and abs(a["top"] - b["top"]) < 3 * a["height"] for a in group)
+    ]
+    if len(names) == 1:
+        yield "title", names[0]["text"], names
+
+
+def panel_cells(panel, read_cell):
+    """用会签行、图号格和材料表头取候选；不从装配图号、签名或打印参数推断零件。"""
+    sign = next(b for b in panel if b["text"].upper() == "FIRMA")
+    names = [
+        b for b in panel if b["left"] >= sign["left"] + sign["width"]
+        and abs(b["top"] - sign["top"]) < 0.75 * sign["height"]
+        and b["height"] >= sign["height"] and re.fullmatch(r"[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ \d()./-]{3,55}", b["text"])
+    ]
+    if len(names) == 1:
+        title = names[0]
+        yield "title", read_cell(title) if read_cell else title["text"], [sign, title]
+    for label in panel:
+        h = label["height"]
+        if PLAN_LABEL.fullmatch(label["text"]):
+            codes = [
+                b for b in panel if 0 < b["top"] - label["top"] <= 3 * h
+                and abs(b["left"] - label["left"]) < 2 * h
+                and re.fullmatch(r"[A-Z0-9]+(?:[-_.][A-Z0-9]+)+", b["text"], re.I)
+                and re.search(r"\d", b["text"])
+            ]
+            if len(codes) == 1:
+                yield "drawing_number", codes[0]["text"], [label, *codes]
+        elif re.fullmatch(r"Esc(?:ala)?\.?\s*:?", label["text"], re.I):
+            values = [
+                b for b in panel if _RATIO.fullmatch(b["text"]) and abs(b["top"] - label["top"]) < 1.4 * h
+                and 0 < b["left"] - label["left"] - label["width"] <= 4 * h
+            ]
+            if len(values) == 1:
+                yield "scale", values[0]["text"].replace(" ", ""), [label, *values]
+        elif "MATERIAL" in label["text"].upper() and label["top"] < sign["top"]:
+            materials = [
+                (b, m) for b in panel if label["top"] < b["top"] < sign["top"]
+                and label["left"] - h <= _middle(b) <= label["left"] + label["width"] + h
+                and (m := _material(b["text"]))
+            ]
+            if len(materials) == 1:
+                value, material = materials[0]
+                yield "material", material, [label, value]
+
+
+def cells(blocks, image_meta, read_cell=None, panel=()):
     """仅考虑原图右下方具有多个标题栏标签的区域，保留每个候选的来源块。"""
     w, h = image_meta.get("image_width", 0), image_meta.get("image_height", 0)
     if not w or not h:
+        return
+    if panel:
+        yield from panel_cells(panel, read_cell)
         return
     group = [b for b in blocks if b["left"] > 0.45 * w and b["top"] > 0.58 * h and b["height"] > 0]
     tags = {b["text"].strip(" :") for b in group}
@@ -44,7 +151,7 @@ def cells(blocks, image_meta, read_cell=None):
         for v in group:
             if not (0 < v["top"] - b["top"] <= 3.2 * b["height"]
                     and abs(_middle(v) - _middle(b)) <= max(v["width"], b["width"]) * 0.6
-                    and (_RATIO.fullmatch(v["text"]) or re.fullmatch(r"\d+\.\d+", v["text"]))):
+                    and (_RATIO.fullmatch(v["text"]) or re.fullmatch(r"\d+\.\s*\d+", v["text"]))):
                 continue
             value = read_cell(v) if read_cell else v["text"]
             if _RATIO.fullmatch(value):
@@ -53,7 +160,8 @@ def cells(blocks, image_meta, read_cell=None):
             cell, value = values[0]
             yield "scale", value.replace(" ", ""), [b, cell]
 
-    if len(tags & {"材料", "标题", "工程图号", "件号", "重量", "图号", "版次", "比例", "零件号"}) >= 2:
+    if len(tags & {"材料", "标题", "工程图号", "件号", "重量", "质量", "图号", "版次", "比例", "零件号"}) >= 2:
+        yield from _name_cells(group)
         materials = [(v, _material(v["text"])) for v in group if _material(v["text"])]
         if len(materials) == 1:
             block, value = materials[0]

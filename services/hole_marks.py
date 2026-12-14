@@ -9,6 +9,11 @@ BLIND = re.compile(rf"{_PATH}\s*↧\s*\d+(?:[.,]\d+)?", re.I)
 SINK_HEAD = re.compile(rf"(?:{THROUGH.pattern}|{BLIND.pattern})", re.I)
 SLOT_HEAD = re.compile(r"\d+(?:×\d+(?:[.,]\d+)?){2}\s*↧\d+(?:[.,]\d+)?")
 _EFFECTIVE = re.compile(r"\(有效\s*[≥≤]\s*\d+(?:[.,]\d+)?\)")
+_COUNT = re.compile(r"Cant\.\s*[1-9]\d{0,2}", re.I)
+_COUNT_HEAD = re.compile(rf"(?:{_PATH}|(?:inserto|tuerca)?\s*M\s*\d+(?:[.,]\d+)?)", re.I)
+_PASS_HEAD = re.compile(rf"{_PATH}(?:\s*{_COUNT.pattern})?", re.I)
+_CABLE_HEAD = re.compile(rf"{_PATH}\s+pasa", re.I)
+_TYPICAL = re.compile(r"(?:R\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*×\s*45°)", re.I)
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 DRILL = re.compile(
     rf'(?:⌴\s*)?{_PATH}(?:\s*\(\s*(?:No\.\s*\d+|"[A-Z]")\s*Drill\s*\))?'
@@ -32,11 +37,19 @@ def _adjacent(a, b):
 def callout_groups(rows):
     """只返回双向唯一且左右边或中心对齐的组，最多包含孔、沉孔、深度三行。"""
     links, incoming = {}, {}
-    heads = (SINK_HEAD, DRILL, SLOT_HEAD, _NUMBER)
+    heads = (SINK_HEAD, DRILL, SLOT_HEAD, _NUMBER, _COUNT_HEAD, _PASS_HEAD, _CABLE_HEAD, _TYPICAL)
     holes = [(k, s, box) for k, (s, box, _) in rows.items() if any(p.fullmatch(s) for p in heads)]
     for key, (text, box, _) in rows.items():
         if DEPTH_LINE.fullmatch(text):
             pattern = DRILL
+        elif _COUNT.fullmatch(text):
+            pattern = _COUNT_HEAD
+        elif text.casefold() == "(pasante)":
+            pattern = _PASS_HEAD
+        elif text.casefold() == "cables":
+            pattern = _CABLE_HEAD
+        elif re.fullmatch(r"\(T[ií]p\.\)", text, re.I):
+            pattern = _TYPICAL
         elif _EFFECTIVE.fullmatch(text):
             pattern = _NUMBER
         elif text.startswith("⌵") and text.endswith("°"):
@@ -60,5 +73,8 @@ def callout_groups(rows):
             group.append(pairs[group[-1]])
         texts, boxes, _ = zip(*(rows[k] for k in group))
         left, top, right, bottom = zip(*boxes)
+        if _COUNT.fullmatch(texts[-1]):
+            # 只把螺纹规格与数量并成一条，原语种的安装说明仍可通过证据块查到。
+            texts = (re.sub(r"^(?:tuerca|inserto)\s*(?=M\d)", "", texts[0], flags=re.I), *texts[1:])
         sep = "" if _EFFECTIVE.fullmatch(texts[-1]) else " "
         yield group, (sep.join(texts), (min(left), min(top), max(right), max(bottom)), None)

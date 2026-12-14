@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from services.annotation_zones import signature_panel
+
 TITLE_BLOCK_LABEL_RE = re.compile(
-    r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|材料|材质|比例|数量|"
+    r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|材料|材质|比例|数量|阶段标记|图样标记|"
     r"表面处理|图纸名称|图纸标题|图名|名称|日期|标题|"
     r"TITLE|MATERIAL|SCALE|QTY|PART\s*(?:NO\.?|NUM(?:BER)?)|DWG\s*(?:NO\.?|NUM(?:BER)?)|"
     r"DRAWING\s*(?:NO\.?|NUM(?:BER)?)|TOLERANCES?|DRAWN(?:\s+BY)?|APPROVED|SHEET|REV(?:\.|ISION)?|DATE)",
@@ -166,7 +168,15 @@ def analyze_regions(
         and TITLE_BLOCK_LABEL_RE.search(block["text"])
         and not _detail_scale(block, usable)
     ]
-    if len(label_blocks) >= 2:
+    panel = signature_panel(usable, meta) if meta["basis"] == REGION_BASIS_IMAGE else []
+    if panel:
+        assigned.update(b["block_id"] for b in panel)
+        regions.append({
+            "region_id": "", "type": "title_block", "name": REGION_NAMES["title_block"],
+            "bbox": _bbox(panel), "block_ids": sorted(assigned),
+            "method": "signature_row+plan", "confidence": "high",
+        })
+    elif len(label_blocks) >= 2:
         min_label_left = min(label["left"] for label in label_blocks) - 4
         title_blocks: list[dict[str, Any]] = []
         for label in label_blocks:
