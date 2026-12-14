@@ -14,7 +14,7 @@ from services.dimension_scan import missed_decimals, missed_numbers, reference_s
 from services.general_tolerances import HEADER, LIMIT, below_header
 from services.guided_sizes import guided_sizes, spaced_decimal, split_sizes, touching_pair
 from services.hole_marks import callout_groups
-from services.ocr_model import MAX_PIXELS, recognizer, restore_contrast, rgb_on_white
+from services.ocr_model import DIGIT_PATH, MAX_PIXELS, digit_reader, recognizer, restore_contrast, rgb_on_white
 from services.ocr_provider import OCRBlock
 from services.stacked_dimensions import inclined_limits, stacked
 from services.textnorm import normalize_line
@@ -182,6 +182,16 @@ class LocalReview:
         _, _, stats, _ = cv2.connectedComponentsWithStats(binary)
         self.parts = stats[1:]
         self.active = len(self.parts) <= 30000
+
+    def _digits(self, crop):
+        if self.remaining <= 0:
+            return "", 0
+        self.remaining -= 1
+        read = digit_reader()
+        first, second = [read(crop, round(len(crop) * m)) for m in (0.15, 0.3)]
+        if first[0] != second[0]:
+            return "", 0
+        return first[0], min(first[1], second[1])
 
     def _agree(self, crop, *, label=False):
         if self.read is None or self.remaining <= 0:
@@ -494,7 +504,8 @@ class LocalReview:
         if not FRAGMENT.fullmatch(text) or r - l > 140 or d - u > 400:
             return None
         if self.discover and self.remaining >= 3:
-            pair = touching_pair(self.gray, (l, u, r, d), text, b.get("confidence"), self._agree)
+            pair = touching_pair(self.gray, (l, u, r, d), text, b.get("confidence"), self._agree,
+                                 digits=self._digits if DIGIT_PATH.is_file() else None)
             if pair:
                 return pair
         if text.isdigit() and len(text) >= 2:
