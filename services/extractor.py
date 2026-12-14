@@ -608,7 +608,7 @@ LENGTH_UNIT_ALIASES: dict[str, str] = {
 }
 EXPLICIT_UNIT_LINE_RE = re.compile(
     r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?(?:\s+IN\b)?|"
-    r"尺寸\s*(?:使用|采用|均为)|ALL\s*DIMENSIONS\s*(?:ARE\s*)?IN|TOLERANCES?\s+IN)"
+    r"尺寸\s*(?:使用|采用|均为)|(?:ALL\s*DIMENSIONS\s*(?:ARE\s*)?|^\s*DIMENSIONS\s+ARE\s+)IN|TOLERANCES?\s+IN)"
     r"\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|"
     r"in(?!\s*[A-Za-z0-9_(\[])|英寸)",
     re.IGNORECASE,

@@ -209,3 +209,29 @@ def test_stacked_tolerance_recovers_only_an_aligned_printed_zero():
     gray[88:108, 132:140] = 255
     gray[88:108, 106:114] = 0
     assert not list(stacked(gray, [size, upper]))
+
+def test_dimension_declaration_and_through_all():
+    result = parse_document([
+        block("units", "Dimensions are in mm.", 70, 650),
+        block("drill", "Ø3.20 THRU ALL", 120, 260),
+        block("length", "57.00", 220, 130),
+    ], image_meta=CANVAS)
+    assert [(i["raw_text"], i["unit"]) for i in result["engineering_items"]] == [
+        ("Ø3.20 THRU ALL", "mm"), ("57.00", "mm"),
+    ]
+    for line in ("Some dimensions are in mm.", "Dimensions are in mm / inch"):
+        doc = parse_document([block("u", line, 100, 600), block("d", "Ø7", 200, 200)], image_meta=CANVAS)
+        assert doc["engineering_items"][0]["unit"] is None
+
+
+def test_author_and_revision_title_needs_both_anchors():
+    blocks = [
+        block("author", "Created by:", 755, 680), block("edit", "Last edited:", 910, 680),
+        block("ratio", "SCALE: 2:1", 780, 780), block("sheet", "SHEET 1 OF 1", 960, 780),
+        block("alloy", "7075 Aluminum", 610, 780), block("t", "Wheel Plate", 790, 637),
+    ]
+    result = parse_document(blocks, image_meta=CANVAS)
+    assert result["title"] == "Wheel Plate"
+    assert result["materials"] == ["7075 Aluminum"]
+    missing = parse_document(blocks[1:], image_meta=CANVAS)
+    assert not [f for f in missing["fields"] if f["type"] == "title"]

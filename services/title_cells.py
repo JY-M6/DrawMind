@@ -16,7 +16,7 @@ _ALLOY = re.compile(
     r"(?:Steel|Aluminium|Aluminum)\s*[\dA-Za-z.-]+|"
     r"[\dA-Za-z.-]*(?:铝合金|不锈钢(?:管)?|碳纤维片|号钢|黄铜|铝板|铝材|钢板)|"
     r"(?:PTFE|ABS|POM|PEEK|PLA\+?|PETG|尼龙)(?:\([\u4e00-\u9fff]+\))?|"
-    r"(?:[1-9]\d{3}-T\d+|Q\d{3}[A-Z]?|\d{2,3}钢))", re.I,
+    r"(?:[1-9]\d{3}-T\d+(?:\s*\([A-Z]{1,4}\))?|Q\d{3}[A-Z]?|\d{2,3}钢|\d{4}\s*合金))", re.I,
 )
 _RATIO = re.compile(r"\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?")
 
@@ -61,6 +61,31 @@ def grade_options(label, blocks):
     return [(grade["text"], [label, grade]), (value, [note])]
 
 
+def _signed_title(group):
+    """英文标题格位于制图者与编辑日期上方，材料和图幅在比例行分列。"""
+    makers = [b for b in group if re.fullmatch(r"Created\s+by\s*:?", b["text"], re.I)]
+    scales = [b for b in group if re.match(r"SCALE\s*:\s*\d", b["text"], re.I)]
+    if len(makers) != 1 or len(scales) != 1:
+        return
+    maker, scale = makers[0], scales[0]
+    h = maker["height"]
+    if not (0 < scale["top"] - maker["top"] < 6 * h and any(
+        re.fullmatch(r"Last\s+edited\s*:?", b["text"], re.I)
+        and b["left"] > maker["left"] and abs(b["top"] - maker["top"]) < h for b in group
+    )):
+        return
+    names = [b for b in group if 0.7 * h < maker["top"] - b["top"] < 3 * h
+             and abs(b["left"] - maker["left"]) < 4 * h and b["height"] >= h
+             and re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{2,42}", b["text"])]
+    if len(names) == 1:
+        yield "title", names[0]["text"], [maker, *names]
+    materials = [b for b in group if abs(scale["top"] - b["top"]) < h
+                 and 0 < scale["left"] - b["left"] < 14 * h
+                 and re.fullmatch(r"\d{3,4}(?:-T\d+)?\s+(?:Alumini?um|Stainless Steel)", b["text"], re.I)]
+    if len(materials) == 1:
+        yield "material", materials[0]["text"], materials
+
+
 def _name_cells(group):
     """查找紧靠名称标签的代号，或与阶段、重量、比例栏对齐的单一复合名称。"""
     anchors = [[b] for b in group if b["text"].strip(" :") in {"名称", "图名", "零件名称"}]
@@ -87,7 +112,13 @@ def _name_cells(group):
     if not (tags & {"重量", "质量"} and tags & {"阶段标记", "图样标记"}):
         return
     names = [
-        b for b in group if _PART_NAME.fullmatch(b["text"]) and re.search(r"[\u4e00-\u9fff]", b["text"])
+        b for b in group if (_PART_NAME.fullmatch(b["text"]) or (
+            re.fullmatch(r"[\u4e00-\u9fff][\u4e00-\u9fff\d-]{1,24}", b["text"])
+            and not _FORMAT.fullmatch(b["text"]) and not _material(b["text"])
+            and not re.search(r"审核|更改|签名|标记|替代|版本|工艺|日期|批准|标准化|校对|处数", b["text"])
+            and any(a["text"] == "比例" and 0 < b["top"] - a["top"] < 1.35 * a["height"]
+                    and b["left"] > a["left"] + a["width"] for a in group)
+        )) and re.search(r"[\u4e00-\u9fff]", b["text"])
         and any(a["text"] == "比例" and 0 < b["left"] - a["left"] < 12 * a["height"]
                 and abs(a["top"] - b["top"]) < 3 * a["height"] for a in group)
     ]
@@ -144,6 +175,7 @@ def cells(blocks, image_meta, read_cell=None, panel=()):
         yield from panel_cells(panel, read_cell)
         return
     group = [b for b in blocks if b["left"] > 0.45 * w and b["top"] > 0.58 * h and b["height"] > 0]
+    yield from _signed_title(group)
     tags = {b["text"].strip(" :") for b in group}
     scales = [b for b in group if b["text"].strip(" :").upper() in ("比例", "SCALE")]
     for b in scales:
