@@ -963,6 +963,8 @@ def _should_skip_engineering_block(
     if block_id in auxiliary_table_ids:
         return True
     text = str(block.get("text") or "").strip()
+    if re.match(r"^(?:TOLERANCES?\s*(?:ARE|:)\s*(?:±|\+/-)|Realizar\s+roscado\b)", text, re.I):
+        return True
     if _NON_DIMENSION_NOTE.match(text):
         return True
     if region_map.get(block_id) in title_region_ids:
