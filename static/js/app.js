@@ -2302,7 +2302,7 @@
       tr.dataset.taskId = item.task_id;
       tr.dataset.version = String(item.result_version);
       [item.drawing_number, item.name, item.material, "v" + item.result_version,
-       item.mode, item.created_at].forEach((value) => {
+       MODE_TEXT[item.mode] || item.mode, item.created_at].forEach((value) => {
         const td = document.createElement("td");
         td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
         tr.appendChild(td);
