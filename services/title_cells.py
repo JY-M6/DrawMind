@@ -195,6 +195,12 @@ def cells(blocks, image_meta, read_cell=None, panel=()):
     if len(tags & {"材料", "标题", "工程图号", "件号", "重量", "质量", "图号", "版次", "比例", "零件号"}) >= 2:
         yield from _name_cells(group)
         materials = [(v, _material(v["text"])) for v in group if _material(v["text"])]
+        if not materials and "比例" in tags and "阶段标记" in tags:
+            # 纯数字铝牌号只在重量栏正上方识别，不影响视图中的同值尺寸。
+            weights = [b for b in group if b["text"] in ("重量", "质量")]
+            materials = [(v, v["text"]) for v in group if v["text"] in ("6061", "7075") and any(
+                0 < b["top"] - v["top"] <= 4.5 * b["height"] and abs(_middle(v) - _middle(b)) < v["width"]
+                for b in weights)]
         if len(materials) == 1:
             block, value = materials[0]
             yield "material", value, [block]

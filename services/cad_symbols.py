@@ -127,7 +127,7 @@ def _label_patch(gray, polygon):
 
 
 _METRIC = re.compile(
-    r"(?:、?([1-9]\d{0,2})\s*([×xX]|xX)\s*)?(M\s*\d[\d., HhVTv√↧-]{0,26}?)(完全贯穿|贯穿)?"
+    r"(?:、?([1-9]\d{0,2})\s*([-×xX]|xX)\s*)?(M\s*\d[\d., HhVTv√↧-]{0,26}?)(完全贯穿|贯穿)?"
 )
 _METRIC_STEM = re.compile(rf"M\s*({_NUM})(?:\s*-\s*(\d{{1,2}}[Hh]))?")
 
@@ -163,12 +163,17 @@ def _metric_text(text, glyphs):
     base = _METRIC_STEM.fullmatch(stem)
     if not base:
         return None
-    required = sum(c.isalnum() for c in stem) + (len(qty) + 1 if qty else 0)
+    required = sum(c.isalnum() for c in stem) + (len(qty) + int(cross != "-") if qty else 0)
     if (len(before) < required or (arrows and len(before) != required)
             or any(g[3] for g in before[:required])):
         return None
     prefix = ""
-    if qty:
+    if cross == "-":
+        # 短横低于最小字高，不计作数字。必须有箭头，不能仅凭连写推断孔深。
+        if not arrows:
+            return None
+        prefix = qty + "-"
+    elif qty:
         last, times, letter = before[len(qty) - 1:len(qty) + 2]
         gap = min(times[0] - last[0] - last[1], letter[0] - times[0] - times[1])
         prefix = qty + ("X " if cross == "X" else " x " if gap > 0.26 * letter[2] else "x")
@@ -185,7 +190,7 @@ def thread_callout(gray, box, text, polygon):
         return None
     glyphs = sorted(_glyphs(patch, 0, patch.shape[0]))
     value = _metric_text(text, glyphs)
-    if value is None and (text.endswith("贯穿") or any(g[3] == "↧" for g in glyphs)):
+    if value is None and (re.match(r"\d+\s*-\s*M", text) or text.endswith("贯穿") or any(g[3] == "↧" for g in glyphs)):
         value = _metric_text(text, sorted(_glyphs(patch, 0, patch.shape[0], cutoff=185)))
     if value and value != text:
         return value, box, None
@@ -438,3 +443,75 @@ def bend_tokens(gray, box, text, confidence):
         return (l, d - b, r, d - a) if vertical else (l + a, u, l + b, d)
 
     return [(angle + "°", span(start, split), confidence), ("R " + radius, span(split, w), confidence)]
+
+
+def _read_segment(patch, parts, pad, agree):
+    """仅复读符号之间的数字。保留字底小数点，拒绝缺字、噪声或不一致读数。"""
+    if not 1 <= len(parts) <= 6 or any(mark for _, _, _, mark in parts):
+        return None
+    x = parts[0][0] + pad
+    end = parts[-1][0] + pad + parts[-1][1]
+    crop = patch[:, x:end]
+    rows = np.flatnonzero((crop < 180).any(axis=1))
+    if not rows.size:
+        return None
+    text, score = agree(crop[rows[0]:rows[-1] + 1])
+    if score >= 0.97 and re.fullmatch(_NUM, text) and sum(c.isdigit() for c in text) == len(parts):
+        return text
+    return None
+
+
+def recover_hole(gray, box, text, polygon, agree):
+    """整页识别遗漏斜圈或沉孔副行时，按原图字形复核。"""
+    if not polygon:
+        return None
+    through = re.fullmatch(rf"[ØQD]?\s*({_NUM})\s*THRU\s*(ALL)?", text, re.I)
+    numbered = re.fullmatch(rf"(\d{{1,3}})\s*-\s*[ØQ@D]?\s*({_NUM})", text)
+    damaged = re.fullmatch(r"[ØQOD]?[\d.,]{1,8}[QODVT]?", text)
+    if not (through or numbered or damaged):
+        return None
+    geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0])
+    if geometry is None:
+        return None
+    _, axes, width, h = geometry
+    pad = 2 * h
+    patch = strip(gray, geometry, pad)
+    # 浅灰细线在默认阈值下可能断开，斜圈仍须有两个封闭留白区。
+    glyphs = sorted(_glyphs(patch, pad, h, cutoff=202))
+    marks = [(i, g[3]) for i, g in enumerate(glyphs) if g[3]]
+    l, u, r, d = box
+    if len(marks) == 1 and marks[0][1] == "Ø" and (through or numbered):
+        i = marks[0][0]
+        x, w, _, _ = glyphs[i]
+        tail = glyphs[i + 1:]
+        if not tail or not -0.1 * h <= tail[0][0] - x - w <= 0.75 * h:
+            return None
+        if through:
+            if not -1.2 * h < x < 0.5 * h or x + w < -0.15 * h:
+                return None
+            suffix = "THRU ALL" if through[2] else "THRU"
+            if len(tail) != sum(c.isalnum() for c in through[1] + suffix):
+                return None
+            value = "Ø" + through[1] + " " + suffix
+        else:
+            before = [g for g in glyphs[:i] if g[0] >= -0.1 * h]
+            if len(before) != len(numbered[1]) or len(tail) != sum(c.isdigit() for c in numbered[2]):
+                return None
+            value = numbered[1] + "-Ø" + numbered[2]
+        if x < 0:
+            dx, dy = np.rint(axes[0] * x).astype(int)
+            box = (max(0, l + min(0, int(dx))), u, r, min(gray.shape[0], d + max(0, int(dy))))
+        return value, box, None
+    if not damaged or [m for _, m in marks] != ["⌴", "Ø", "↧"] or abs(axes[0, 1]) > 0.1:
+        return None
+    first, ring, arrow = (i for i, _ in marks)
+    x, w, _, _ = glyphs[first]
+    if ring != first + 1 or not 0 <= glyphs[ring][0] - x - w < h:
+        return None
+    diameter = _read_segment(patch, glyphs[ring + 1:arrow], pad, agree)
+    if not diameter or not text.lstrip("ØQOD").startswith(diameter):
+        return None
+    depth = _read_segment(patch, glyphs[arrow + 1:], pad, agree)
+    if depth and re.sub(r"\D", "", text) in (re.sub(r"\D", "", diameter), re.sub(r"\D", "", diameter + depth)):
+        return f"⌴ Ø{diameter} ↧{depth}", (max(0, l + min(x, 0)), u, r, d), None
+    return None

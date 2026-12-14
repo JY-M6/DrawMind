@@ -1059,6 +1059,8 @@ def _scan_fields(
             continue
         matched_field: tuple[str, str] | None = None
         for field_type, pattern in FIELD_LABEL_PATTERNS:
+            if field_type == "material" and re.search(r"<\s*material\s*>", text, re.I):
+                continue
             match = pattern.search(text)
             if (
                 field_type == "scale" and not match and region_map
@@ -1404,6 +1406,11 @@ def parse_document(
         result["image_meta"] = dict(image_meta)
 
     result["issues"] = validate_result(result, config)
+    if local_review is not None and local_review.discover:
+        low = {issue.get("item_id") for issue in result["issues"] if issue["rule_id"] == "low_confidence"}
+        for item in engineering_items:
+            if item.get("item_id") in low and item["review_status"] == "unreviewed":
+                item["review_status"] = "needs_review"
     result["completeness"] = compute_completeness(result["fields"])
     return result
 
