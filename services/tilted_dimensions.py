@@ -6,6 +6,9 @@ import re
 import cv2
 import numpy as np
 
+from services.cad_symbols import _slashed_ring, strip
+from services.dimension_scan import _intersects
+
 
 def _rows(parts, occupied, width, height):
     """相近字高的两字确定基线，沿线扩至整串。已覆盖的字形也参与判断，避免补出半个数字。"""
@@ -105,6 +108,61 @@ def _matches(text, count, decimal, degree):
     return True
 
 
+def _ring_row(gray, labels, parts, ids, angle, size, decimal, agree):
+    """斜排直径先核实斜圈，再读圈右数字。短横左边的数量也要单独复读。"""
+    x, y, w, h, _ = parts[ids[0]]
+    if min(w, h) < 0.70 * max(w, h) or decimal == 1:
+        return None
+    mask = labels[y:y + h, x:x + w] == ids[0] + 1
+    ring = _rotate(np.where(mask, 0, 255).astype(np.uint8), angle)
+    ink = (ring < 155).astype(np.uint8)
+    a, b, cw, ch = cv2.boundingRect(ink)
+    if not _slashed_ring(ink[b:b + ch, a:a + cw]):
+        return None
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    axes = np.array([[c, s], [-s, c]])
+    center = np.array([x + w / 2, y + h / 2])
+    before = strip(gray, (center - axes[0] * (cw / 2 + size), axes, round(2 * size), round(1.8 * size)))
+    stats = cv2.connectedComponentsWithStats((before < 185).astype(np.uint8))[2][1:]
+    prefix = ""
+    start = center
+    chars = [(a, b, ww, hh) for a, b, ww, hh, _ in stats if hh > 0.55 * size]
+    dash = [(a, ww) for a, b, ww, hh, _ in stats if 0.35 * size < ww < size and hh < 0.23 * size
+            and 0.25 * size < b < 1.45 * size]
+    if chars or dash:
+        if len(chars) != 1 or len(dash) != 1:
+            return None
+        a, b, ww, hh = chars[0]
+        if a == 0 or a + ww > dash[0][0] or b == 0 or b + hh == before.shape[0]:
+            return None
+        qty, score = agree(before[b:b + hh, a:a + ww])
+        if score < 0.97 or not re.fullmatch(r"[1-9]", qty):
+            return None
+        prefix = qty + "-"
+        start = center + np.array([a - 2 * size - cw / 2, b + hh / 2 - before.shape[0] / 2]) @ axes
+    glyphs = parts[ids[1:]]
+    l, u = glyphs[:, :2].min(axis=0)
+    r, d = (glyphs[:, :2] + glyphs[:, 2:4]).max(axis=0)
+    # 数值右侧若有上下两行小字，单独补回直径会截掉偏差。
+    last = parts[ids[-2 if decimal is not None else -1]]
+    end = last[:2] + last[2:4] / 2
+    along, across = (parts[:, :2] + parts[:, 2:4] / 2 - end).dot(axes.T).T
+    sizes = parts[:, 2:4].max(axis=1)
+    nearby = (along > 0.35 * size) & (along < 1.9 * size) & (sizes > 0.3 * size) & (sizes < 1.35 * size)
+    if (nearby & (across < -0.22 * size) & (across > -1.2 * size)).any() and (
+        nearby & (across > 0.22 * size) & (across < 1.2 * size)
+    ).any():
+        return None
+    mask = np.isin(labels[u:d, l:r], np.array(ids[1:]) + 1)
+    crop = _rotate(np.where(mask, gray[u:d, l:r], 255).astype(np.uint8), angle)
+    value, score = agree(crop)
+    count = len(ids) - 1 - int(decimal is not None)
+    point = None if decimal is None else decimal - 1
+    if score >= 0.97 and value[:1].isdigit() and _matches(value, count, point, False):
+        return prefix + "Ø" + value, score, start
+    return None
+
+
 def missed_tilted(gray, labels, parts, occupied, agree):
     """旋正局部连通域后复读。去除无关长线，不修改原图与整页识别证据。"""
     if len(parts) > 10000:
@@ -126,9 +184,16 @@ def missed_tilted(gray, labels, parts, occupied, agree):
         h, w = crop.shape
         if not (0.69 * size < h < 1.48 * size and 0.60 * h < w < 7 * h):
             continue
-        value, score = agree(crop)
-        if score < 0.95 or not _matches(value, len(ids) - int(decimal is not None), decimal, bool(upper)):
-            continue
+        ring = None if upper else _ring_row(gray, labels, parts, ids, angle, size, decimal, agree)
+        if ring:
+            value, score, (x, y) = ring
+            l, u, d = min(l, round(x)), min(u, round(y)), max(d, round(y))
+            if _intersects((l, u, r, d), occupied):
+                continue
+        else:
+            value, score = agree(crop)
+            if score < 0.95 or not _matches(value, len(ids) - int(decimal is not None), decimal, bool(upper)):
+                continue
         pad = round(0.25 * h)
         yield value + ("°" if upper else ""), (
             max(0, l - pad), max(0, u - pad), min(width, r + pad), min(height, d + pad)

@@ -4,7 +4,7 @@ import re
 
 
 _PATH = r"(?:\d+\s*[-X×]\s*)?Ø\s*(?:\.\d+|\d+(?:[.,]\d+)?)"
-THROUGH = re.compile(rf"{_PATH}\s*(?:THRU|(?:完全)?贯穿|通孔)", re.I)
+THROUGH = re.compile(rf"{_PATH}\s*(?:THRU(?:\s+ALL)?|(?:完全)?贯穿|通孔)", re.I)
 BLIND = re.compile(rf"{_PATH}\s*↧\s*\d+(?:[.,]\d+)?", re.I)
 SINK_HEAD = re.compile(rf"(?:{THROUGH.pattern}|{BLIND.pattern})", re.I)
 SLOT_HEAD = re.compile(r"\d+(?:×\d+(?:[.,]\d+)?){2}\s*↧\d+(?:[.,]\d+)?")

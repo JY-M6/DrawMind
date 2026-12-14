@@ -92,8 +92,13 @@ def guided_sizes(gray, occupied, agree):
         if score < (0.98 if count == 1 else 0.965):
             continue
         l, u, r, d = box
-        pad = round(0.29 * crop.shape[0])
-        yield text, (max(0, l - pad), max(0, u - pad), min(width, r + pad), min(height, d + pad)), score
+        # 留出约半个字高，便于核对相邻界线。密集处退回到最小留白。
+        for ratio in (0.50, 0.29, 0):
+            pad = round(ratio * crop.shape[0])
+            bounds = max(0, l - pad), max(0, u - pad), min(width, r + pad), min(height, d + pad)
+            if not _intersects(bounds, occupied):
+                yield text, bounds, score
+                break
 
 
 def split_sizes(gray, source, agree):
@@ -140,3 +145,42 @@ def split_sizes(gray, source, agree):
         box = tuple(map(round, (*bounds.min(axis=0), *bounds.max(axis=0))))
         rows.append((text, box, score))
     return rows if "".join(row[0] for row in rows) == source.text else []
+
+
+def touching_pair(gray, box, text, confidence, agree):
+    """仅复查尺寸线上低置信的单字。细桥切开后，逐字与去桥整串必须读成同一数。"""
+    l, u, r, d = box
+    if not re.fullmatch(r"\d", text) or confidence is None or confidence >= 0.9:
+        return None
+    if not 18 <= d - u <= 120 or not 0.85 < (r - l) / (d - u) < 1.8:
+        return None
+    patch = gray[u:d, l:r]
+    ink = (patch < 180).astype(np.uint8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(ink)
+    if count != 2:
+        return None
+    x, y, w, h, _ = map(int, stats[1])
+    if min(x, y, patch.shape[1] - x - w, patch.shape[0] - y - h) < 1 or not 0.94 < w / h < 1.64:
+        return None
+    if not _underlined(gray, (l + x, u + y, l + x + w, u + y + h)):
+        return None
+    glyph = patch[y:y + h, x:x + w].copy()
+    projection = (glyph < 180).sum(axis=0)
+    bridge = np.flatnonzero(projection <= max(1, round(0.06 * h)))
+    bridge = bridge[(bridge > w * 0.34) & (bridge < w * 0.66)]
+    if not len(bridge) or len(bridge) > 0.18 * h or np.any(np.diff(bridge) != 1):
+        return None
+    left, right = bridge[0], bridge[-1] + 1
+    glyph[:, left:right] = 255
+    pieces = cv2.connectedComponentsWithStats((glyph < 180).astype(np.uint8))[2][1:]
+    if len(pieces) != 2 or any(ph < 0.9 * h or pw < 0.32 * h for _, _, pw, ph, _ in pieces):
+        return None
+    value, score = agree(glyph)
+    if score < 0.98 or not re.fullmatch(r"[1-9]\d", value) or text not in value:
+        return None
+    for expected, crop in zip(value, (glyph[:, :left], glyph[:, right:])):
+        digit, confidence = agree(crop)
+        if digit != expected or confidence < 0.98:
+            return None
+        score = min(score, confidence)
+    return value, box, score

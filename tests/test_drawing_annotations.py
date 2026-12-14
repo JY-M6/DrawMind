@@ -377,3 +377,14 @@ def test_grouped_thousands_are_not_signed_decimal_deviations():
     assert pair["upper"] == 0.025 and pair["lower"] == -0.001
     items = parse_engineering_items(["Ø25 H7 +1,000"])
     assert not items[0]["tolerance"]
+
+
+@pytest.mark.parametrize("threshold, expected", [(0.9, "needs_review"), (0.7, "unreviewed")])
+def test_local_low_confidence_tracks_configured_threshold(local, threshold, expected):
+    old = [block("old", "M8", 220, 240, confidence=0.8)]
+    review = local.LocalReview(sample(lambda d: None), old, discover=True)
+    result = parse_document(old, image_meta=CANVAS, local_review=review,
+                            config={"low_confidence_threshold": threshold})
+    item, = result["engineering_items"]
+    assert item["review_status"] == expected
+    assert item["ocr_confidence"] == 0.8

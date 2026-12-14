@@ -9,10 +9,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, thread_callout, title_text
+from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, recover_hole, thread_callout, title_text
 from services.dimension_scan import missed_decimals, missed_numbers, reference_stars, split_decimals
 from services.general_tolerances import HEADER, LIMIT, below_header
-from services.guided_sizes import guided_sizes, split_sizes
+from services.guided_sizes import guided_sizes, split_sizes, touching_pair
 from services.hole_marks import callout_groups
 from services.ocr_model import MAX_PIXELS, recognizer, rgb_on_white
 from services.ocr_provider import OCRBlock
@@ -492,6 +492,10 @@ class LocalReview:
                     return value.replace("±", " ±"), (l, u, r, d), score
         if not FRAGMENT.fullmatch(text) or r - l > 140 or d - u > 400:
             return None
+        if self.discover and self.remaining >= 3:
+            pair = touching_pair(self.gray, (l, u, r, d), text, b.get("confidence"), self._agree)
+            if pair:
+                return pair
         if text.isdigit() and len(text) >= 2:
             dotted = self._leading_dot(b)
             if dotted:
@@ -638,6 +642,8 @@ class LocalReview:
                     if self.discover:
                         candidate = thread_callout(self.gray, (l, u, r, d), b["text"], source.polygon if source else None)
                         candidate = candidate or callout(self.gray, (l, u, r, d), b["text"])
+                        if not candidate and source:
+                            candidate = recover_hole(self.gray, (l, u, r, d), b["text"], source.polygon, self._agree)
                     candidate = candidate or self._counter(b) or self._leader(b) or self._diameter(b) or self._depth(b)
                     if not candidate and self.discover and source and (rows := split_sizes(self.gray, source, self._agree)):
                         changes[key] = rows

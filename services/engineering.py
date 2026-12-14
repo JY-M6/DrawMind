@@ -288,7 +288,7 @@ def _extend_with_trailing_markers(line: str, end: int) -> int:
     position = end
     while True:
         match = None
-        if line[:position].upper().endswith(("THRU", "贯穿", "通孔")):
+        if line[:position].upper().endswith(("THRU", "THRU ALL", "贯穿", "通孔")):
             match = COUNTER_TAIL_RE.match(line, position)
         elif line[position:].lstrip().startswith("⌵") and re.search(rf"↧\s*{_LENGTH}$", line[:position]):
             match = COUNTER_TAIL_RE.match(line, position)
@@ -377,7 +377,7 @@ def _build_item(
     # 丢掉它们会让「⌀3 ±0.05 ↧10」被截成「Ø3 ±0.05」——原文没丢，
     # 但评测基准与真值对不上，也让人看不到图纸上写的完整表达。
     if item_type == "thread":
-        tapped = re.match(r"(?:\s+(?:TAPPED\s+HOLE|THREAD)\b|\s*[内外]?螺纹)", line[end:], re.I)
+        tapped = re.match(r"(?:\s+(?:TAPPED\s+HOLE|THREAD)\b|\s*[内外]?螺纹|\s*通$)", line[end:], re.I)
         if tapped:
             end += tapped.end()
         elif quantity and (spacing := re.fullmatch(r"\s+(\d+(?:[.,]\d+)?)°(?:均分|均布)", line[end:])):
@@ -402,6 +402,8 @@ def _build_item(
         elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasante\))", line[end:], re.I):
             end = len(line)
     if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
+        end = len(line)
+    if item_type in ("linear", "diameter", "thread") and re.fullmatch(r"\s+(?:min|max)\.", line[end:], re.I):
         end = len(line)
     # 独立尺寸的星号是脚注索引。数字间的乘号已在文本归一时处理。
     footnote = re.fullmatch(r"(?:\s+max\.)?\*{1,2}", line[end:], re.I)
@@ -517,6 +519,14 @@ _GENERAL_TOL_PREFIX_RE = re.compile(
 _DATE_LABEL_PREFIX_RE = re.compile(r"^\s*(?:DATE|日期)\b", re.IGNORECASE)
 
 
+# 料号模板、备选材质和质量说明中的 M61、6061 等不能按螺纹或裸尺寸提取。
+_PART_NOTE = re.compile(
+    r"(?:Example:\s*)?[A-Z0-9]+-[A-Z]{2,}-\d+-(?:[A-Z0-9]+-[A-Z0-9]+|<material>\s*-\s*<machinist specified>)"
+    r"|[A-Z0-9]{2,8}:\s*Machined\s+[\w.-]+(?:\s+Aluminum)?"
+    r"|Total mass:\s*~?\s*[\d.]+\s*(?:kg|g)(?:\s+from\s+[\w.-]+\s+Aluminum)?", re.I,
+)
+
+
 def parse_engineering_items(
     lines: list[str],
     line_meta: list[dict[str, Any]] | None = None,
@@ -539,7 +549,7 @@ def parse_engineering_items(
             continue
         meta = (line_meta or [{}] * len(lines))[line_index] if line_meta else {}
         meta = meta or {}
-        if meta.get("skip_items") or SCALE_LINE_RE.fullmatch(line):
+        if meta.get("skip_items") or SCALE_LINE_RE.fullmatch(line) or _PART_NOTE.fullmatch(line):
             continue
 
         occupied: list[tuple[int, int]] = []
