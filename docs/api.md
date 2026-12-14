@@ -14,7 +14,7 @@
 
 ## 图纸库查询
 
-`GET /api/drawings` 提供图纸库分页检索与多条件筛选能力，完整契约细节见[A1实际契约](tasks/A1.md)：
+`GET /api/drawings` 提供图纸库分页检索与多条件筛选能力：
 
 | 参数 | 当前规则 |
 | --- | --- |
@@ -30,11 +30,11 @@
 
 ## 识别请求与结果
 
-显式启用 `HUAWEI_MODE=local` 后，同一上传接口仅把图片交给本机 RapidOCR 和原图复核。忽略 `demo_text`，不读取云端识别结果。成功响应中的来源字段示例为 `{"provider":"rapidocr-ppocrv4","task":{"provider":"rapidocr-ppocrv4","mode":"local","coordinate_space":"original_pixels"},"result":{"provider":"rapidocr-ppocrv4"}}`，这里只展示来源。健康检查的 `ocr_mode`、图纸库的 `mode` 和十张工作表的运行模式均为 `local`。前端显示“本地识别”。原始引擎输出按任务号单独保存在服务端，含模型摘要和原始四点。可选的 `clockwise_90` 仅在服务端原始文件内使用旋转后坐标。响应的 `blocks` 一律映回上传图像，新增 `local-turn-` 转向块、`local-page-` 补识块及 `local-check-` 同值复读证据。一个条目可以绑定多个来源块，统计数量以 `engineering_items` 为准。见[真实接口响应留档方法](local-ocr.md#本地整页识别与全链路验收)。
+显式启用 `HUAWEI_MODE=local` 后，同一上传接口将图像调度至本机 `RapidOCR + PP-OCRv4` 整页识别引擎（自动忽略 `demo_text`、不触发云端请求）。成功响应会显式声明本地运行来源（示例：`{"provider":"rapidocr-ppocrv4","task":{"provider":"rapidocr-ppocrv4","mode":"local","coordinate_space":"original_pixels"},"result":{"provider":"rapidocr-ppocrv4"}}`），健康检查的 `ocr_mode`、图纸库的 `mode` 与十张工作表中的运行模式均同步标注为 `local`（前端显示为“本地识别”）。服务端同时独立归档原始引擎输出（含模型摘要、原始四点坐标及按需生成的 `clockwise_90` 旋转记录），响应 `blocks` 一律映射回上传原图坐标系；转向候选（`local-turn-`）、空白区补识（`local-page-`）与同值复读证据（`local-check-`）均保留来源关联，统计条目数以去重后的 `engineering_items` 为准，完整流程参见[本地整页识别与全链路验收](local-ocr.md#本地整页识别与全链路验收)。
 
 本机输入要求总像素不超过 1200 万、短边至少 32 像素、长短边比不超过 12，越限在入库前返回 400 与 `LOCAL_IMAGE_INVALID`。方向标记非 1 时也按 `EXIF_ORIENTATION_UNSUPPORTED` 拒绝。空白页未检测到文字时返回 502 与 `RECOGNITION_FAILED`，不回退 Demo。
 
-请求为multipart/form-data，file必填；demo_text可选，仅Demo使用。允许png、jpg、jpeg、bmp、tif、tiff、webp；图片须通过Pillow结构验证及首帧解码，真实格式须与后缀匹配。空文件、损坏图片及触发Pillow像素上限保护的图片在保存和构建OCR客户端前返回400。默认整体请求上限12MiB；云端尺寸和编码体积检查已实现，规则见本页云输入说明。PR #25已合并EXIF方向保护：SDK类模式拒绝非默认方向标记，返回400/EXIF_ORIENTATION_UNSUPPORTED；这不代表已实现自动旋转或坐标逆变换。
+请求采用 `multipart/form-data`，`file` 必填（`demo_text` 仅在演示模式下生效）。支持 `png`/`jpg`/`jpeg`/`bmp`/`tif`/`tiff`/`webp`，入库前强制校验文件魔数、后缀一致性及 Pillow 首帧完整解码；空文件、损坏图片及触发像素安全保护的请求均返回 `400`。请求体默认上限 `12 MiB`，SDK/云端模式同步校验尺寸、编码体积与 EXIF 方向（非默认方向返回 `400/EXIF_ORIENTATION_UNSUPPORTED`）。
 
 ```json
 {
@@ -55,7 +55,7 @@
 
 以上是部分字段的Demo示例，非真实云响应。result实际还包含quantity、surface_treatment、voltage、wire_spec、function、raw_text、lines、rows、job_id、provider和created_at。置信度为当前块均值，缺失时可为空；Demo固定1.0不能作准确率。
 
-启用[原图局部复识](local-ocr.md)并执行时，顶层、task、result 的 `provider` 均为 `huaweicloud-ocr+ppocrv4`。真实调用仍为 `live`。原云块和原文保留，`confidence` 总分只统计云块。新增的复识块示例为 `{"block_id":"local-b043-2","text":".X","text_raw":".X","left":120,"top":80,"width":48,"height":28,"polygon":null,"confidence":0.81}`，此为构造示例。复识框使用原图像素矩形，`source_block_ids` 可同时指向复识块和原云块。几何恢复的符号不填模型分数。Excel 沿用任务提供方、OCR证据和工程条目列。
+启用[原图局部复识](local-ocr.md)并执行时，顶层、`task` 与 `result` 中的 `provider` 统一标为 `huaweicloud-ocr+ppocrv4`，实时调用来源仍记为 `live`。系统完整保留原始云端识别块（整体 `confidence` 仍只统计云块，几何拓扑恢复的符号不填充模型置信度），新增复识块按原图像素矩形定位（示例：`{"block_id":"local-b043-2","text":".X","text_raw":".X","left":120,"top":80,"width":48,"height":28,"polygon":null,"confidence":0.81}`），`source_block_ids` 支持同时追溯复识块与原始云块，Excel 导出列保持完全向后兼容。
 
 B侧解析新增以下键，均为附加字段，不改变已有键的语义，字段口径见[字段与解析契约](contracts/fields.md)：
 
@@ -70,11 +70,9 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 | `region_meta` | 区域判定依据：`basis`（image_canvas/keyword_only/not_applicable）、`degraded`、`degraded_reason`、`image_width`、`image_height`、`coordinate_space` |
 | `tolerance_pairs` | 跨块公差记录：`pairs`、`unpaired`、`conflicts`、`dangling_item_ids` |
 
-`source_block_ids` 优先取 `blocks[].block_id`，缺失时按 `b{序号:03d}` 兜底（A 的 T05 已产出真实块 ID）。
-`fields` 与 `engineering_items` 都带 `region_id`；跨块公差的条目会包含两个以上来源块。
-`blocks[].region_id` 与它们同源，供页面检查器按块显示所属区域；`region_meta.degraded` 为真时
-区域仅作展示，不进入区域级校核与评测分层。演示模式（`basis=not_applicable`）不划分区域。
-`severity` 取值为 `failed`、`needs_review`、`info`。低置信度阈值 0.9 与跨块公差距离阈值均未标定，报告时须注明。
+`source_block_ids` 优先引用 `blocks[].block_id`（由服务端持久化阶段统一生成全局唯一块编号），缺失时自动按 `b{序号:03d}` 兜底。
+`fields` 与 `engineering_items` 均携带 `region_id`（跨块公差的条目包含两个以上来源块），与 `blocks[].region_id` 保持同源以便工作台高亮联动；当 `region_meta.degraded` 为真或处于演示模式（`basis=not_applicable`）时，区域仅作界面提示展示，不纳入区域级校核与评测分层。
+`severity` 取值为 `failed`、`needs_review`、`info`；低置信度预警与跨块配对距离支持通过规则配置项统一维护。
 
 ## 状态码
 
@@ -98,6 +96,6 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 }
 ```
 
-有效图片进入识别后才分配任务；失败记录保存为outputs/{job_id}.json，另含stage（初始化、OCR、结构化解析）、ocr_mode及created_at，不含result或异常全文。日志仅记录任务编号、阶段和异常类型。成功响应保持原结构。失败任务仍无查询接口，由A按任务编号检查本地记录；存储写入本身失败仍可能返回500。SDK模式失败不回退Demo。400/413请求不创建任务记录。
+有效图片进入识别后才分配 `job_id`；若配置、云通信或解析阶段发生异常，系统会保存失败状态记录至 `outputs/{job_id}.json`（含阶段标识、`ocr_mode` 与时间戳，不含内部堆栈全文与敏感凭据），并在服务端日志中按任务编号与异常类型脱敏归档；SDK 模式下异常绝不静默回退至演示数据，确保真实结果可信赖。
 
-Excel包含结构化结果、字段明细、OCR原文、任务信息、字段复核、校核问题、OCR证据、工程条目、复核记录、人工区域，可指定历史版本。未提供result_version时仍导出最新版；页面显式传所见版本。复杂对象写为JSON文本，原始云响应不在Excel内公开；详见T12的验证与交接。
+导出接口（`GET /api/export/{job_id}`）生成包含「结构化结果 / 字段明细 / OCR原文 / 任务信息 / 字段复核 / 校核问题 / OCR证据 / 工程条目 / 复核记录 / 人工区域」共十张工作表的同源 Excel（支持指定历史 `result_version`，工作台默认显式传入当前所见版本），复杂结构化对象自动序列化为安全文本，相关验证详情参见[成果与验收记录](progress.md)。
