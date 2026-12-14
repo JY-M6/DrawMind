@@ -16,6 +16,7 @@ from config import Config
 from services.cloud_input import cloud_image_error
 from services.excel_exporter import export_excel
 from services.extractor import extract_structured
+from services.ocr_model import MAX_PIXELS
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
 from services.revisions import apply_patch, prepare_task, validate_patch
 from services.task_store import RevisionError, create_snapshot, list_drawings, load_snapshot, revise_snapshot
@@ -143,7 +144,9 @@ def recognize():
     image_format = {"jpg": "JPEG", "jpeg": "JPEG", "tif": "TIFF", "tiff": "TIFF"}.get(
         extension, extension.upper()
     )
-    cloud_mode = str(app.config["HUAWEI_MODE"]).strip().lower() in {"sdk", "huawei", "huaweicloud", "cloud"}
+    mode = str(app.config["HUAWEI_MODE"]).strip().lower()
+    cloud_mode = mode in {"sdk", "huawei", "huaweicloud", "cloud"}
+    local_mode = mode == "local"
     file.stream.seek(0, 2)
     byte_count = file.stream.tell()
     file.stream.seek(0)
@@ -155,10 +158,19 @@ def recognize():
             file.stream.seek(0)
             with Image.open(file.stream, formats=[image_format]) as image:
                 image_width, image_height = image.size
+                if local_mode and (
+                    image_width * image_height > MAX_PIXELS
+                    or min(image.size) < 32 or max(image.size) > 12 * min(image.size)
+                ):
+                    return jsonify({
+                        "error": "本地识别要求不超过1200万像素，短边至少32像素，长短边比不超过12。",
+                        "error_code": "LOCAL_IMAGE_INVALID",
+                    }), 400
                 if cloud_mode:
                     error = cloud_image_error(image_width, image_height, byte_count)
                     if error:
                         return jsonify({"error": error, "error_code": "CLOUD_IMAGE_INVALID"}), 400
+                if cloud_mode or local_mode:
                     if image.getexif().get(274, 1) != 1:
                         # 自动旋转和坐标映射尚未验收，先拒绝可能与页面显示不一致的输入。
                         return jsonify({
@@ -179,6 +191,17 @@ def recognize():
 
     stage = "初始化"
     try:
+        refine = local_mode or (cloud_mode and app.config.get("DRAWMIND_OCR_REFINE"))
+        if refine:
+            # 先确认本地依赖和权重可用，避免模型缺失时仍发生云调用费用。
+            stage = "局部复识初始化"
+            from services.local_ocr import LocalReview
+            from services.ocr_model import recognizer
+            recognizer()
+            if image_width * image_height > MAX_PIXELS:
+                refine = False
+                app.logger.info("图像超出局部复识范围，仅使用云结果：job_id=%s", job_id)
+            stage = "初始化"
         provider = build_ocr_provider(app.config)
         image_bytes = upload_path.read_bytes()
         stage = "OCR"
@@ -197,7 +220,7 @@ def recognize():
                     block.left = block.top = block.width = block.height = 0.0
         raw_response = getattr(provider, "raw_response", None)
         if raw_response is not None:
-            # 云识别正文仅在服务端关联留存，不向页面返回原始云响应。
+            # 原始识别响应仅在服务端按任务号留存。
             (_output_folder() / f"{job_id}.ocr.json").write_text(
                 json.dumps(raw_response, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -207,16 +230,27 @@ def recognize():
         coordinate_space = (
             "demo_placeholder" if provider.name == "demo" else "original_pixels"
         )
+        review = None
+        if refine and provider.name != "demo":
+            stage = "局部复识"
+            review = LocalReview(image_bytes, blocks, discover=local_mode, turned=getattr(provider, "turned", ()))
+            stage = "结构化解析"
         result = extract_structured(
             blocks,
             filename=file.filename,
             image_meta={"image_width": image_width, "image_height": image_height},
             coordinate_space=coordinate_space,
+            local_review=review,
         )
+        provider_name = provider.name
+        if review is not None and review.active:
+            blocks = [*blocks, *review.extra]
+            if cloud_mode:
+                provider_name += "+ppocrv4"
         result.update(
             {
                 "job_id": job_id,
-                "provider": provider.name,
+                "provider": provider_name,
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
         )
@@ -254,13 +288,13 @@ def recognize():
         "task": {
             "task_id": job_id,
             # provider/mode 必须随 task 下发：前端一旦看到 task 就不再回填默认值。
-            "provider": provider.name,
-            "mode": "demo" if provider.name == "demo" else "live",
+            "provider": provider_name,
+            "mode": "demo" if provider.name == "demo" else ("local" if local_mode else "live"),
             "image_width": image_width,
             "image_height": image_height,
             "coordinate_space": coordinate_space,
         },
-        "provider": provider.name,
+        "provider": provider_name,
         "result": result,
         "blocks": block_payload,
     }

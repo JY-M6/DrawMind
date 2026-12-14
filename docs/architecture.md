@@ -15,12 +15,12 @@ flowchart TB
 
     subgraph L2["2. 应用服务层 (Python 3.12 · Flask + Waitress)"]
         API1[安全预检: 格式/解码/EXIF/Base64上限]
-        API2[任务编排与 OCR Provider 调度]
+        API2[任务编排与 OCR 调度 · Demo / 云端 / 本地]
         API3[SQLite BEGIN IMMEDIATE 乐观锁事务]
         API4[同版十工作表 Excel 导出引擎]
     end
 
-    subgraph L3["3. 工程理解与校核层 (Services Rule Engine b0.11)"]
+    subgraph L3["3. 工程理解与校核层 (Services Rule Engine b0.22)"]
         ALG1[坐标标准化与 original_pixels 映射]
         ALG2[版面分区: 标题栏 / 技术要求 / 视图区]
         ALG3[工程语义解析与默认单位 MM/deg 传播]

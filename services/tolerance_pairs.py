@@ -36,13 +36,20 @@ def _right(block: dict[str, Any]) -> float:
     return block["left"] + max(block.get("width", 0.0), 0.0)
 
 
+def _decimal_value(text):
+    # 三位及以上的小数只放行 0,xxx，避免把 1,000 一类分组数字解作 1。
+    return re.sub(r"(?<![\d,])(0,\d{3,4}|\d+,\d{1,2})(?=\s*(?:/|$))",
+                  lambda m: m[0].replace(",", "."), text)
+
+
 def _parse_tolerance_text(text: str) -> dict[str, Any] | None:
-    match = SYMMETRIC_RE.match(text)
+    normalized = _decimal_value(text)
+    match = SYMMETRIC_RE.match(normalized)
     if match:
         value = float(match.group("value"))
         return {"kind": "symmetric", "upper": value, "lower": -value, "raw_text": text.strip()}
 
-    match = DEVIATION_RE.match(text)
+    match = DEVIATION_RE.match(normalized)
     if match:
         return {
             "kind": "deviation",
@@ -51,7 +58,7 @@ def _parse_tolerance_text(text: str) -> dict[str, Any] | None:
             "raw_text": text.strip(),
         }
 
-    match = UPPER_RE.match(text)
+    match = UPPER_RE.match(normalized)
     if match:
         return {
             "kind": "upper_only",
@@ -60,7 +67,7 @@ def _parse_tolerance_text(text: str) -> dict[str, Any] | None:
             "raw_text": text.strip(),
         }
 
-    match = LOWER_RE.match(text)
+    match = LOWER_RE.match(normalized)
     if match:
         return {
             "kind": "lower_only",
@@ -159,7 +166,7 @@ def pair_cross_block_tolerances(
         block
         for block in text_blocks
         if block["block_id"] not in covered
-        and TOLERANCE_ONLY_RE.fullmatch(str(block.get("text", "")))
+        and TOLERANCE_ONLY_RE.fullmatch(_decimal_value(str(block.get("text", ""))))
     ]
 
     for block in tolerance_blocks:

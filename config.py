@@ -25,6 +25,7 @@ class Config:
     ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"}
 
     HUAWEI_MODE = os.getenv("HUAWEI_MODE", "demo").strip().lower()
+    DRAWMIND_OCR_REFINE = _as_bool(os.getenv("DRAWMIND_OCR_REFINE"))
     HUAWEI_AK = os.getenv("HUAWEI_AK", "").strip()
     HUAWEI_SK = os.getenv("HUAWEI_SK", "").strip()
     HUAWEI_PROJECT_ID = os.getenv("HUAWEI_PROJECT_ID", "").strip()

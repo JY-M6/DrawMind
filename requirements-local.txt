@@ -1,0 +1,6 @@
+# 在基础依赖之外安装。RapidOCR 已依赖 opencv-python，无需再装 headless 变体。
+rapidocr-onnxruntime==1.4.4
+numpy>=1.26,<3
+onnxruntime>=1.18,<2
+opencv-python>=4.9,<6
+requests>=2.31,<3

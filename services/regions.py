@@ -9,9 +9,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from services.annotation_zones import signature_panel
+
 TITLE_BLOCK_LABEL_RE = re.compile(
-    r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|材料|材质|比例|数量|"
-    r"表面处理|图纸名称|图纸标题|图名|名称|日期|"
+    r"(?:图号|图纸编号|零件号|零件编号|件号|产品编号|材料|材质|比例|数量|阶段标记|图样标记|"
+    r"表面处理|图纸名称|图纸标题|图名|名称|日期|标题|"
     r"TITLE|MATERIAL|SCALE|QTY|PART\s*(?:NO\.?|NUM(?:BER)?)|DWG\s*(?:NO\.?|NUM(?:BER)?)|"
     r"DRAWING\s*(?:NO\.?|NUM(?:BER)?)|TOLERANCES?|DRAWN(?:\s+BY)?|APPROVED|SHEET|REV(?:\.|ISION)?|DATE)",
     re.IGNORECASE,
@@ -54,6 +56,19 @@ def _right(block: dict[str, Any]) -> float:
 
 def _bottom(block: dict[str, Any]) -> float:
     return block["top"] + max(block.get("height", 0.0), 0.0)
+
+
+def _detail_scale(label, blocks):
+    """剖面或放大图下的局部比例不能把右侧同排尺寸拉进标题栏。"""
+    if not re.match(r"^(?:SCALE\b|比例)", label["text"], re.I):
+        return False
+    return any(
+        re.fullmatch(r"(?:DETAIL|SECTION|VIEW|局部放大图|剖视图)\s*[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?",
+                     b["text"], re.I)
+        and 0 < label["top"] - b["top"] <= 2.2 * max(label["height"], b["height"])
+        and abs(label["left"] + _right(label) - b["left"] - _right(b)) <= max(label["width"], b["width"])
+        for b in blocks
+    )
 
 
 def _bbox(blocks: list[dict[str, Any]]) -> dict[str, float]:
@@ -151,8 +166,17 @@ def analyze_regions(
         and block["left"] >= width * TITLE_CORNER_X
         and block["top"] >= height * TITLE_CORNER_Y
         and TITLE_BLOCK_LABEL_RE.search(block["text"])
+        and not _detail_scale(block, usable)
     ]
-    if len(label_blocks) >= 2:
+    panel = signature_panel(usable, meta) if meta["basis"] == REGION_BASIS_IMAGE else []
+    if panel:
+        assigned.update(b["block_id"] for b in panel)
+        regions.append({
+            "region_id": "", "type": "title_block", "name": REGION_NAMES["title_block"],
+            "bbox": _bbox(panel), "block_ids": sorted(assigned),
+            "method": "signature_row+plan", "confidence": "high",
+        })
+    elif len(label_blocks) >= 2:
         min_label_left = min(label["left"] for label in label_blocks) - 4
         title_blocks: list[dict[str, Any]] = []
         for label in label_blocks:

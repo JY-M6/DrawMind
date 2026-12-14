@@ -25,14 +25,16 @@ DIMENSION_LABEL_RE = re.compile(
 # 整条标注会直接丢失（技术区）或退化成两个假条目（视图区）。数量由本模式负责吃掉。
 QUANTITY_PREFIX_RE = re.compile(
     r"(?<![\d.])(?P<quantity>\d{1,3})\s*[-×Xx*]\s*"
-    r"(?=(?:Ø\s*\d)|(?:[MR]\s*\d)|(?:C\s*\d))"
+    r"(?=(?:[ØR]\s*\.?\d)|(?:[MC]\s*\d))"
 )
 
 # 裸线性尺寸的数量乘号前缀（如 3X 179.0、5X 37.7）：
 # textnorm 对“紧贴数字 + 大写 X + 空格 + 数字”保留原样，此处单独提取数量前缀，
 # 既保留 30×40 的双值规格，也不误吞 50 X7 配合代号。
 LINEAR_QUANTITY_PREFIX_RE = re.compile(
-    r"(?<![\d.A-Za-z])(?P<quantity>\d{1,3})\s*[Xx]\s+(?=\d)"
+    r"(?<![\d.A-Za-z])(?P<quantity>\d{1,3})\s*(?:[Xx](?:\s+(?=\d)|\s*(?=\.\d))"
+    # 有深度和沉孔的重复槽孔，普通的长宽高三元组仍按三个尺寸处理。
+    r"|×(?=\d+(?:[.,]\d+)?×\d+(?:[.,]\d+)?\s*↧\s*\d+(?:[.,]\d+)?\s*⌴))"
 )
 
 THREAD_RE = re.compile(
@@ -55,7 +57,12 @@ ROUGHNESS_RE = re.compile(
 
 CHAMFER_RE = re.compile(r"(?<![A-WYZa-wyz0-9])C\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![A-Za-z0-9])")
 
-DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
+_LENGTH = r"(?:\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))|\.\d+)"
+DIAMETER_RE = re.compile(rf"Ø\s*(?P<value>{_LENGTH})")
+SINK_FACE_RE = re.compile(
+    rf"^⌵\s*Ø\s*(?P<value>{_LENGTH})\s*×\s*{_LENGTH}\s*°\s*,\s*(?:近端|远端)$"
+)
+SHEET_THICKNESS_RE = re.compile(r"^s(?P<value>\d+[.,]\d{1,2})\*{1,2}$")
 
 # 形位公差帧：⌀0.05 A、⌀0.05 |A|B、⌀0.05 A-B。
 # 形位公差值按 GB/T 1182 通常远小于 1 mm，且后面跟基准字母；
@@ -63,17 +70,43 @@ DIAMETER_RE = re.compile(r"Ø\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2
 # 判为公差帧时不产出尺寸条目——它是形位公差要求，不是零件的直径，
 # 产出一个直径 0.05 的条目属于凭空多出的假阳性。
 GDT_FRAME_RE = re.compile(
-    r"Ø\s*(?P<value>0\.\d+)"
+    r"Ø\s*(?P<value>0?\.\d+)"
     r"\s*(?:\|[A-Za-z]\|?|\|\|)?\s*"
     r"(?:(?P<datum1>[A-Za-z])(?:\s*[-|]\s*(?P<datum2>[A-Za-z]))?)"
     r"(?![A-Za-z0-9])"
 )
 
-RADIUS_RE = re.compile(r"(?<![A-WYZa-wyz])R\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))")
+RADIUS_RE = re.compile(rf"(?<![A-WYZa-wyz])R\s*(?P<value>{_LENGTH})")
 
 ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*°")
 
 LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![\d.])")
+
+# 英制图上的 .250 只在独立尺寸行放行，避免将 ±.005 或版本号的尾数拆出来。
+FRACTION_LINE_RE = re.compile(r"(?:\d{1,3}\s*[Xx]\s*)?\.\d+")
+FRACTION_VALUE_RE = re.compile(r"(?P<value>\.\d+)")
+SCALE_LINE_RE = re.compile(r"(?:SCALE|比例)\s*:?\s*\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)?", re.I)
+DRILL_NOTE_RE = re.compile(r'\s*\(\s*(?:No\.\s*\d+|"[A-Z]")\s*Dril[lI]\s*\)', re.I)
+# 字母标注的钻孔只读取显式深度，不把字母转换成直径。
+DRILL_DEPTH_RE = re.compile(rf'^"[A-Z]"\s+Drill\s+↧\s*(?P<value>{_LENGTH})$', re.I)
+UNIFIED_THREAD_RE = re.compile(
+    r'(?<![\w./-])(?P<size>#?\d+(?:/\d+)?\s*"?\s*-\s*\d+)\s+(?P<series>UNC|UNF)\b(?:\s+Thread\b)?',
+    re.I,
+)
+INCH_THREAD_RE = re.compile(r'^(?P<size>\d+(?:/\d+)?"\s*-\s*\d+)\s+Thread\b', re.I)
+# 有明确重复数量的独立倒角行。不能把沉头孔的锥角或单独的角度归到倒角。
+# 除常见 45° 外，仅接受小尺寸或带小数的倒角边长，避免把等分角数量当边长。
+_CHAMFER_ANGLE = r"(?:[1-8]\d|[1-9])(?:[.,]\d{1,2})?°"
+_CHAMFER_LENGTH = rf"(?:{_LENGTH}(?=\s*×\s*45°)|(?:[1-9]|\d{{0,2}}[.,]\d{{1,2}}))"
+REPEATED_CHAMFER_RE = re.compile(
+    rf"^(?P<count>\d{{1,3}})X\s+(?P<value>{_CHAMFER_LENGTH})\s*×\s*{_CHAMFER_ANGLE}$"
+)
+CHAMFER_DIMS_RE = re.compile(
+    rf"^(?:(?P<count>\d{{1,3}})\s*×\s*)?(?P<value>{_CHAMFER_LENGTH})\s*×\s*{_CHAMFER_ANGLE}(?=$|\s*\(T[ií]p\.\)$)"
+)
+SLOT_WIDTH_RE = re.compile(rf"^(?:槽宽|圆柱台高)\s*(?P<value>{_LENGTH})$")
+GROOVE_RE = re.compile(rf"^(?P<value>{_LENGTH})\s*退刀槽$")
+DIAMETER_LABEL_RE = re.compile(rf"^直径\s*(?P<value>{_LENGTH})(?=\s*(?:mm|毫米)?\s*(?:打穿|贯穿)?$)")
 
 # 管螺纹：G1/2、Rc1/2、NPT 1/2。只保留原文与系列，不推算螺距。
 PIPE_THREAD_RE = re.compile(
@@ -100,13 +133,21 @@ EXTRA_VALUE_RE = re.compile(
 # 「5×Ø8 PCD 100」被截成「5×Ø8 PCD」后，100 就不在基准里了。
 TRAILING_MARKER_RE = re.compile(
     r"\s*(?:"
-    r"[↧⌵⌴]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))"              # 深度/锥度/沉孔
+    rf"↧\s*(?:{_LENGTH}|(?:完全)?贯穿)"
+    rf"|[⌴⌵]\s*{_LENGTH}"
+    r"|(?:完全)?贯穿|通孔|打穿"
+    rf"|\(有效\s*[≥≤]\s*{_LENGTH}\)"
     r"|[ØΦφ⌀]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))"            # 后续直径（沉孔第二段）
-    r"|\b(?:THRU|DEEP|EQUALLY|EQ|SP|PCD|SF)\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))?"  # 通孔/深孔/分布标记（可带数值）
+    r"|(?:THRU(?:\s+(?:first|both|ALL))?|\b(?:DEEP|EQUALLY|EQ|SP|PCD|SF))\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))?"  # 通孔/深孔/分布标记（可带数值）
     r"|[A-F]/[A-F]"                        # A/F 形状公差
     r"|(?<![A-Za-z0-9])[Hh]\d{1,2}(?![A-Za-z0-9])"  # 配合代号 H5/h6
     r")(?![A-Za-z0-9])",
     re.IGNORECASE,
+)
+
+# 通孔可合并沉孔或锥孔。盲孔仅合并带完整角度的锥孔，两个独立深度仍分别解析。
+COUNTER_TAIL_RE = re.compile(
+    rf"\s*(?:⌴\s*Ø\s*{_LENGTH}|⌵\s*Ø?\s*{_LENGTH}\s*×\s*{_LENGTH}\s*°)"
 )
 
 _TOL_NUMBER_PATTERN = r"(?:\d+(?:\.\d+|,\d{1,2}(?!\d))?|\.\d+)(?!,\d{1,2}(?!\d))"
@@ -133,10 +174,20 @@ INCOMPLETE_TAIL_HINT_RE = re.compile(
 
 # 按优先级排列的强符号模式；同一区间只归一个类型。
 _SYMBOL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("linear", DRILL_DEPTH_RE),
     ("thread", THREAD_RE),
+    ("unified_thread", UNIFIED_THREAD_RE),
+    ("inch_thread", INCH_THREAD_RE),
     ("pipe_thread", PIPE_THREAD_RE),
     ("roughness", ROUGHNESS_RE),
     ("chamfer", CHAMFER_RE),
+    ("chamfer", REPEATED_CHAMFER_RE),
+    ("chamfer", CHAMFER_DIMS_RE),
+    ("linear", SLOT_WIDTH_RE),
+    ("linear", SHEET_THICKNESS_RE),
+    ("diameter", SINK_FACE_RE),
+    ("linear", GROOVE_RE),
+    ("diameter", DIAMETER_LABEL_RE),
     ("diameter", DIAMETER_RE),
     ("radius", RADIUS_RE),
     ("angle", ANGLE_RE),
@@ -196,7 +247,7 @@ def _parse_tolerance(text: str, start: int) -> tuple[dict[str, Any] | None, int]
 
 def _parse_fit_code(text: str, start: int) -> tuple[str | None, int]:
     match = FIT_CODE_RE.match(text, start)
-    if not match:
+    if not match or re.match(r"\.\d", text[match.end():]):
         return None, start
     return match.group("fit").strip(), match.end()
 
@@ -239,7 +290,12 @@ def _extend_with_trailing_markers(line: str, end: int) -> int:
 
     position = end
     while True:
-        match = TRAILING_MARKER_RE.match(line, position)
+        match = None
+        if line[:position].upper().endswith(("THRU", "THRU ALL", "贯穿", "通孔")):
+            match = COUNTER_TAIL_RE.match(line, position)
+        elif line[position:].lstrip().startswith("⌵") and re.search(rf"↧\s*{_LENGTH}$", line[:position]):
+            match = COUNTER_TAIL_RE.match(line, position)
+        match = match or TRAILING_MARKER_RE.match(line, position)
         if not match:
             return position
         # 标记与主体之间只能有空白或连接符，不跨越其它词。
@@ -265,6 +321,8 @@ def _build_item(
         start,
         pattern=LINEAR_QUANTITY_PREFIX_RE if item_type == "linear" else QUANTITY_PREFIX_RE,
     )
+    if match.re in (REPEATED_CHAMFER_RE, CHAMFER_DIMS_RE) and match.group("count"):
+        quantity = int(match.group("count"))
 
     extra_values: list[float] = []
     if item_type in ("diameter", "linear"):
@@ -279,10 +337,26 @@ def _build_item(
             end = extra.end()
 
     tolerance, end = _parse_tolerance(line, end)
+    if item_type == "angle" and (dev := re.fullmatch(r"\s*\(±\s*(\d+(?:[.,]\d+)?)°\)", line[end:])):
+        delta = _to_float(dev[1])
+        tolerance = dict(kind="symmetric", upper=delta, lower=-delta, raw_text=dev[0].strip())
+        end = len(line)
     fit_code, end = _parse_fit_code(line, end)
     if tolerance is None:
         # 配合代号后的括号偏差，如 H7(+0.025/0)。
         tolerance, end = _parse_tolerance(line, end)
+    if fit_code and tolerance is None:
+        # 带配合代号的单边偏差只记录图面给出的一侧，另一侧不推断为零。
+        signed = re.fullmatch(r"\s*([+-])\s*(\d+\.\d{1,4}|0,\d{1,4}|\d+,\d{1,2})", line[end:])
+        if signed:
+            positive = signed[1] == "+"
+            value = float(signed[2].replace(",", "."))
+            tolerance = {
+                "kind": "upper_only" if positive else "lower_only",
+                "upper": value if positive else None, "lower": None if positive else -value,
+                "raw_text": signed[0].strip(),
+            }
+            end = len(line)
     tolerance_grade = None
     grade = re.match(r"\s*(?P<grade>IT\d{1,2})(?![A-Za-z0-9])", line[end:])
     if grade:
@@ -309,9 +383,53 @@ def _build_item(
     # 这些后缀是图上真实存在的内容，raw_text 是「原文与比对基准」，
     # 丢掉它们会让「⌀3 ±0.05 ↧10」被截成「Ø3 ±0.05」——原文没丢，
     # 但评测基准与真值对不上，也让人看不到图纸上写的完整表达。
+    if item_type == "thread":
+        tapped = re.match(r"(?:\s+(?:TAPPED\s+HOLE|THREAD)\b|\s*[内外]?螺纹|\s*通$)", line[end:], re.I)
+        if tapped:
+            end += tapped.end()
+        elif quantity and (spacing := re.fullmatch(r"\s+(\d+(?:[.,]\d+)?)°(?:均分|均布)", line[end:])):
+            if abs(float(spacing[1].replace(",", ".")) * quantity - 360) < 1e-6:
+                end = len(line)
+    if item_type == "diameter":
+        drill = DRILL_NOTE_RE.match(line, end)
+        if drill:
+            end = drill.end()
+    if item_type in ("radius", "diameter"):
+        sphere = re.match(r"\s+sphere\b", line[end:], re.I)
+        if sphere:
+            end += sphere.end()
+        elif re.fullmatch(r"SPHERE\s+", line[:start], re.I):
+            start = 0
     end = _extend_with_trailing_markers(line, end)
+    if item_type in ("thread", "diameter"):
+        places = re.fullmatch(r"\s*TYP\s*([1-9]\d{0,2})\s*PLCS", line[end:], re.I)
+        if places and quantity in (None, int(places[1])):
+            quantity = int(places[1])
+            end = len(line)
+        count = re.fullmatch(r"\s*Cant\.\s*([1-9]\d{0,2})(?:\s*\(pasante\))?", line[end:], re.I)
+        if count and quantity in (None, int(count[1])):
+            quantity = int(count[1])
+            end = len(line)
+        elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasante\)|pasante|Prof\.\s*\d+(?:[.,]\d+)?)", line[end:], re.I):
+            end = len(line)
+    if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
+        end = len(line)
+    if item_type in ("linear", "diameter", "thread") and re.fullmatch(r"\s+(?:min|max)\.", line[end:], re.I):
+        end = len(line)
+    # 独立尺寸的星号是脚注索引。数字间的乘号已在文本归一时处理。
+    footnote = re.fullmatch(r"(?:\s+max\.)?\*{1,2}", line[end:], re.I)
+    if footnote and item_type in ("diameter", "radius", "linear", "angle"):
+        end = len(line)
 
+    if item_type == "linear" and line == f"({line[start:end]})" and tolerance is None:
+        start, end = 0, len(line)
+    if item_type == "linear" and re.fullmatch(r"\s*TYP", line[end:], re.I):
+        end = len(line)
     raw_text = line[start:end].strip()
+    if item_type == "linear" and raw_text.endswith("TYP"):
+        raw_text = raw_text[:-3].rstrip() + " TYP"
+    if item_type == "chamfer":
+        raw_text = re.sub(r"\s*×\s*", "×", raw_text)
     item: dict[str, Any] = {
         "item_id": "",
         "type": item_type,
@@ -337,7 +455,13 @@ def _build_item(
         else "needs_review",
     }
 
-    if item_type == "pipe_thread":
+    if item_type in ("unified_thread", "inch_thread"):
+        # 英制编号和每英寸牙数只保留规格，不折算为公制公称直径或螺距。
+        item["type"] = "thread"
+        item["value_text"] = match.group("size")
+        series = match.group("series").upper() if item_type == "unified_thread" else None
+        item["thread"] = {"series": series, "size": match.group("size")}
+    elif item_type == "pipe_thread":
         item["type"] = "thread"
         item["value_text"] = match.group("size")
         item["thread"] = {
@@ -414,6 +538,14 @@ _GENERAL_TOL_PREFIX_RE = re.compile(
 _DATE_LABEL_PREFIX_RE = re.compile(r"^\s*(?:DATE|日期)\b", re.IGNORECASE)
 
 
+# 料号模板、备选材质和质量说明中的 M61、6061 等不能按螺纹或裸尺寸提取。
+_PART_NOTE = re.compile(
+    r"(?:Example:\s*)?[A-Z0-9]+-[A-Z]{2,}-\d+-(?:[A-Z0-9]+-[A-Z0-9]+|<material>\s*-\s*<machinist specified>)"
+    r"|[A-Z0-9]{2,8}:\s*Machined\s+[\w.-]+(?:\s+Aluminum)?"
+    r"|Total mass:\s*~?\s*[\d.]+\s*(?:kg|g)(?:\s+from\s+[\w.-]+\s+Aluminum)?", re.I,
+)
+
+
 def parse_engineering_items(
     lines: list[str],
     line_meta: list[dict[str, Any]] | None = None,
@@ -436,7 +568,7 @@ def parse_engineering_items(
             continue
         meta = (line_meta or [{}] * len(lines))[line_index] if line_meta else {}
         meta = meta or {}
-        if meta.get("skip_items"):
+        if meta.get("skip_items") or SCALE_LINE_RE.fullmatch(line) or _PART_NOTE.fullmatch(line):
             continue
 
         occupied: list[tuple[int, int]] = []
@@ -479,15 +611,34 @@ def parse_engineering_items(
         # 标题栏与技术要求区不放行，避免把图号、比例、日期当尺寸。
         label_line = bool(DIMENSION_LABEL_RE.search(line))
         bare_allowed = bool(meta.get("allow_bare_number"))
-        date_spans = [item.span() for item in _CALENDAR_DATE_RE.finditer(line)]
+        non_dimension_spans = [item.span() for item in _CALENDAR_DATE_RE.finditer(line)]
+        non_dimension_spans.extend(
+            m.span() for m in re.finditer(
+                r"(?:^|(?<=[;:]))[☆★*]?\s*\d{1,2}\s*[.、)]\s*(?=[\u4e00-\u9fff])", line
+            )
+        )
+        non_dimension_spans.extend(
+            m.span() for m in re.finditer(r"\b\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?\s+SCALE\b", line, re.I)
+        )
+        non_dimension_spans.extend(m.span() for m in re.finditer(r"(?<![A-Za-z])Cant\.\s*\d+\b", line, re.I))
+        # 说明中的型号、件数、单独的公差残片和断裂分数均没有独立的线性尺寸语义。
+        if re.search(r"\brodamientos?\s+\d{3,}\b|\bver\s+nota\b|\binstalar\s+los\b", line, re.I):
+            continue
+        if re.fullmatch(r"(?:[(/][±+-]\s*\d+[.,]\d+[)\\]?|\d+/)", line):
+            continue
         date_prefixed = bool(_DATE_LABEL_PREFIX_RE.match(line))
-        for match in LINEAR_RE.finditer(line):
+        linear = FRACTION_VALUE_RE if bare_allowed and FRACTION_LINE_RE.fullmatch(line) else LINEAR_RE
+        for match in linear.finditer(line):
             if any(match.start() < end and start < match.end() for start, end in occupied):
                 continue
-            if any(match.start() < end and start < match.end() for start, end in date_spans):
+            if any(match.start() < end and start < match.end() for start, end in non_dimension_spans):
                 continue
             before = line[: match.start()].rstrip()
             after = line[match.end() :].lstrip()
+            if re.match(r"[23]D\s+(?:print|model|view)", line[match.start():], re.I):
+                continue
+            if re.match(r"(?:evenly[- ]spaced\s+)?(?:locations?|places?|holes?)\b", after, re.I):
+                continue
             if _GENERAL_TOL_PREFIX_RE.search(before):
                 continue
             local_before = before.endswith(("±", "×", "°", "+", "-", "/", "Ø"))
@@ -507,6 +658,7 @@ def parse_engineering_items(
             if (
                 not label_line
                 and not local
+                and linear is not FRACTION_VALUE_RE
                 and match.start() > 0
                 and (line[match.start() - 1].isalpha() or line[match.start() - 1] == "_")
             ):

@@ -1,8 +1,10 @@
-# 机械工程语义解析与校核规则规范（`rule_version: 2026.12-b0.11`）
+# 机械工程语义解析与校核规则规范（`rule_version: 2026.12-b0.22`）
 
 本文档阐述 DrawMind 工程解析引擎（`services/engineering.py`、`services/regions.py`、`services/extractor.py`）与机械可靠性校核引擎（`services/mechanical_checks.py`）的**已支持表达范围、防误报安全护栏、国标校核逻辑及严格评分口径**。
 
 ---
+
+当前规则版本为 `2026.12-b0.22`。本地整页模式按需检测竖排、斜排和漏检的短尺寸，结合原图核对工程符号。复杂交叉线、密集公差表及缺少明确标签的标题栏仍需复核。见[支持范围与回放口径](local-ocr.md#本机整页的复核与限制)。
 
 ## 1. 工程标注解析覆盖范围
 
@@ -61,4 +63,4 @@
 - **Q1：为什么裸数字仅在视图区放行，而不全局当成尺寸？**
   图框编号、比例、日期、序号与材料牌号均含裸数字。系统通过版面几何分区仅在 `drawing_area` 开启 `allow_bare_number`，同时在标题栏边界与辅助表格区域实施隔离护栏，从源头杜绝误报。
 - **Q2：真实输出如何转换为可复现评分预测并严格区分运行模式？**
-  使用 `tools/cloud_output_to_predictions.py --map job_id=sample_id`，自动回查 `source_block_ids` 还原坐标框并计算 `.ocr.json` 的 `input_sha256`，同时强制保留 `mode`（`live` / `replay` / `demo`）来源标记；对比工具 `tools/compare_reports.py` 仅在封存摘要与 `input_sha256` 完全一致时执行多指标对比判定。
+  使用 `tools/cloud_output_to_predictions.py --map job_id=sample_id`，自动回查 `source_block_ids` 还原坐标框并计算 `.ocr.json` 的 `input_sha256`，同时强制保留 `mode`（`live` / `replay` / `demo` / `local`）来源标记；对比工具 `tools/compare_reports.py` 仅在封存摘要与 `input_sha256` 完全一致时执行多指标对比判定。

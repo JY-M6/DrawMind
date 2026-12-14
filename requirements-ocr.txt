@@ -1,0 +1,4 @@
+# 只用于原图局部复识，基础应用与演示模式无需安装。
+numpy>=1.26,<3
+opencv-python-headless>=4.9,<6
+onnxruntime>=1.18,<2
