@@ -32,7 +32,7 @@ def _overlap(a, b):
     return area / small if small > 0 else 0
 
 
-def replacements(blocks, turned, view_ids, width, height, excluded):
+def replacements(blocks, turned, view_ids, width, height, excluded, *, split_ids=()):
     """不覆盖标题栏、辅助表和横向主行。复核时优先保留完整折弯行和有明确符号的长串。"""
     occupied = []
     for b in blocks:
@@ -43,17 +43,27 @@ def replacements(blocks, turned, view_ids, width, height, excluded):
         l, u, r, d = box = (b.left, b.top, b.left + b.width, b.top + b.height)
         if not (0.035 * width < l < r < 0.974 * width and 0.035 * height < u < d < 0.963 * height):
             continue
-        if b.width <= 0 or b.height < 1.07 * b.width or any(_overlap(box, q) > 0.3 for q in seen + excluded):
+        if b.width <= 0 or b.height < 0.80 * b.width or any(_overlap(box, q) > 0.3 for q in (*seen, *excluded)):
             continue
         text = normalize_line(b.text)
         bend = BEND.fullmatch(text)
         threshold = 0.75 if bend or text.startswith("Ø") else 0.88
         if (b.confidence or 0) < threshold or (
-            not bend and (not DIMENSION.fullmatch(text) or re.fullmatch(r"0\d+|\d|\d{5,}", text))
+            not bend and b.block_id not in split_ids and (not DIMENSION.fullmatch(text) or re.fullmatch(r"0\d+|\d|\d{5,}", text))
         ):
             continue
         neighbours = [o for o, bounds in occupied if _overlap(box, bounds) > 0.38]
-        if any(o["block_id"] not in view_ids or o["width"] > 1.6 * o["height"] for o in neighbours):
+        if b.block_id in split_ids and neighbours:
+            continue
+        # 竖排短数的外框接近方形，原方向有时只读出其中一位且框较宽。
+        fragment = (len(neighbours) == 1 and (b.confidence or 0) >= 0.985
+                    and re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{1,3})?", text)
+                    and re.fullmatch(r"\d", neighbours[0]["text"])
+                    and neighbours[0]["text"] in text and neighbours[0]["height"] < 0.77 * b.height
+                    and neighbours[0]["width"] < 1.25 * b.width)
+        if b.height < 1.07 * b.width and not fragment:
+            continue
+        if any(o["block_id"] not in view_ids or (not fragment and o["width"] > 1.6 * o["height"]) for o in neighbours):
             continue
         if len(neighbours) == 1:
             same = neighbours[0]
