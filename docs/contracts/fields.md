@@ -1,6 +1,23 @@
 # 字段与解析契约
 
-`schema_version` 为 `2026.10-b0.1`；`rule_version` 为 `2026.12-b0.11`。本规范定义 DrawMind 前后端与算法引擎之间统一的字段契约、工程条目结构、版面分区口径及机械制图校核规则（覆盖 `2026.12-b0.9` 标题栏/默认单位传播与防误报护栏、`b0.10` 线性数量前缀 `3X 179.0`/连字符螺距 `M3-0.5`/省前导零公差 `±.8`、以及 `b0.11` 标题栏并列单位冲突消歧与介词 `IN` 识别保护）。
+`schema_version` 为 `2026.10-b0.1`；`rule_version` 为 `2026.12-b0.22`。本规范定义 DrawMind 前后端与算法引擎之间统一的字段契约、工程条目结构、版面分区口径及机械制图校核规则（覆盖 `2026.12-b0.9` 标题栏/默认单位传播与防误报护栏、`b0.10` 线性数量前缀 `3X 179.0`/连字符螺距 `M3-0.5`/省前导零公差 `±.8`、以及 `b0.11` 标题栏并列单位冲突消歧与介词 `IN` 识别保护）。
+
+本文件由 B 维护字段口径、来源约定和校核规则，A 在 T04 会签接口样例，C 会签展示与证据消费。
+开发与审核按[当前路线图](../roadmap.md)执行，评测口径仍需冻结。
+
+`2026.12-b0.20` 增加分框偏差和竖排尺寸复核、浅灰线图对比度恢复。`2026.12-b0.21` 支持可选的粘连数字模型复核。`2026.12-b0.22` 补充多行孔注、倒角、角度和公差框判别。接口字段不变。
+
+`2026.12-b0.19` 核对孔标注及材料栏，整页本地低置信工程条目同步标为待复核。
+
+`2026.12-b0.18` 在本地整页模式复核尺寸线旁小字、竖排残字和有界线的粘连数字，字段结构保持不变。
+
+`2026.12-b0.17` 支持行首 `Dimensions are in mm.` 声明和 `THRU ALL` 尾缀。未标标签的名称仅作为待核候选。
+
+`2026.12-b0.16` 保留字段结构。西语会签行与图号定位的标题栏使用 `method=signature_row+plan`。双层偏差的 `local-stack-序号` 证据关联上下两块，仍使用 `deviation` 和 `needs_review`。材料冲突继续按 `field_conflict` 并列呈现。
+
+`2026.12-b0.15` 保留上述结构。单边偏差示例 `8 H9 +0,036` 对应 `{"kind":"upper_only","upper":0.036,"lower":null,"raw_text":"+0,036"}`。只有下偏差时用 `lower_only`，上偏差留空。由相邻单元格提供的字段候选和本地补识条目保留来源块并标为 `needs_review`。转向、局部拆分和同值复读均使用原图像素。多块来源仍绑定同一条目，见[证据编号与限制](../local-ocr.md#本机整页的复核与限制)。
+
+`2026.12-b0.14` 支持按真实文字高度查找标题栏下方值，并区分局部放大图的比例。只在有单位声明时传播长度单位，带度号的角度记录为 `deg`。分行孔标注须有几何证据且双向唯一，合并后的条目同时引用复识框和原始块。无原始检测框的小数补识仅用于 `local` 模式，证据编号为 `local-page-序号`。这些条目均标记 `needs_review`，原始文本和模型输出单独保留。
 
 ## 解析入口
 
@@ -95,6 +112,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 
 | 类型 | 中文 | 示例原文 | 结构化结果 |
 | --- | --- | --- | --- |
+| `tolerance` | 未注公差表行 | `.XX ±.15` | value=0.15，保留原精度标签与偏差，独立待复核，不计入 dimensions |
 | `linear` | 线性尺寸 | `120±0.05 mm` | value=120，tolerance 对称 ±0.05，unit=mm |
 | `diameter` | 直径 | `4-Φ10`、`Ø32×120` | quantity=4，value=10；`Ø32×120` 记 value=32、extra_values=[120] |
 | `radius` | 半径 | `R5` | value=5 |
@@ -102,6 +120,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `thread` | 螺纹 | `M8×1.25-6H` | thread={nominal_diameter:8, pitch:1.25, tolerance_class:"6H", hand:null, engagement:null} |
 | `thread`（带旋合长度） | 螺纹 | `M10-6H-S` | thread={nominal_diameter:10, pitch:null, tolerance_class:"6H", hand:null, engagement:"S"} |
 | `thread`（管螺纹） | 管螺纹 | `G1/2` | thread={series:"G", size:"1/2", tolerance_class:null, kind:"pipe"} |
+| `thread`（统一英制） | 带 UNC 或 UNF 的螺纹 | `10-32 UNF Thread` | thread={series:"UNF", size:"10-32"}，value 为空，不推算公称直径或螺距 |
 | `thread`（梯形螺纹） | 梯形螺纹 | `Tr16×4` | thread={nominal_diameter:16, pitch:4, series:"TR", kind:"trapezoidal"} |
 | `roughness` | 粗糙度 | `Ra3.2` | value=3.2，roughness={kind:"ra"} |
 | `chamfer` | 倒角 | `C2` | value=2 |
@@ -119,6 +138,7 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `Φ50 -0.01/+0.02` | `deviation` | -0.01 | 0.02，同时报 `value_suspected` |
 
 - 公差符号后缺值时保留残缺原文并报 `incomplete_expression`，不补猜数值。
+- `2026.12-b0.12` 新增有表头的一般公差行。角度行单位为 deg，长度行只沿用明确声明的单位。表格未唯一匹配时在 `tolerance_pairs.unpaired` 标记 `ambiguous_table_row`。复识证据使用 `local-原块ID-序号`，原云块仍然存在，见[复识说明](../local-ocr.md)。
 - 公差在 `raw_text` 中完整保留，`raw_text` 是评测与证据展示的基准。
 
 ### 跨块公差

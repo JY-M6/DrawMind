@@ -10,13 +10,28 @@ def configuration_errors(config, host):
     """仅返回配置项名称和规则，不回显凭证或其他配置值。"""
     errors = []
     mode = str(config.get("HUAWEI_MODE", "demo")).strip().lower()
-    if mode not in {"demo", "mock", "offline", "sdk", "huawei", "huaweicloud", "cloud"}:
+    if mode not in {"demo", "mock", "offline", "local", "sdk", "huawei", "huaweicloud", "cloud"}:
         errors.append("HUAWEI_MODE不在支持范围内。")
+    if mode == "local":
+        try:
+            from services.ocr_model import recognizer
+            from services.page_ocr import engine
+
+            engine()
+            recognizer()
+        except Exception:
+            errors.append("本地整页识别无法初始化，请安装 requirements-local.txt 并运行 tools/prepare_local_ocr.py。")
     if mode in {"sdk", "huawei", "huaweicloud", "cloud"}:
         missing = [key for key in ("HUAWEI_AK", "HUAWEI_SK", "HUAWEI_PROJECT_ID", "HUAWEI_REGION")
                    if not str(config.get(key, "") or "").strip()]
         if missing:
             errors.append("云模式缺少配置：" + "、".join(missing))
+        if config.get("DRAWMIND_OCR_REFINE"):
+            try:
+                from services.ocr_model import recognizer
+                recognizer()
+            except Exception:
+                errors.append("局部复识无法初始化，请检查 requirements-ocr.txt 和 tools/prepare_local_ocr.py。")
     limit = config.get("MAX_CONTENT_LENGTH")
     if type(limit) is not int or limit <= 0:
         errors.append("MAX_CONTENT_LENGTH_MB须为正整数。")

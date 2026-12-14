@@ -123,9 +123,10 @@ def convert(
     *,
     mapping: dict[str, str] | None = None,
     allow_positional: bool = False,
+    data_root: Path | None = None,
 ) -> dict[str, Any]:
     seal = load_seal(seal_path)
-    problems = verify_seal(seal)
+    problems = verify_seal(seal, data_root)
     if problems:
         raise SealError(problems)
 
@@ -279,7 +280,7 @@ def convert(
         if input_sha256:
             stats["fingerprinted"] += 1
 
-        # 带上来预测来源：实时云识别 / 回放既有响应 / 演示固定响应。
+        # 预测来源分为实时云识别、本地推理、回放、演示固定响应。
         # 不写这个字段，评分时无法区分「真实云结果」和「演示结果」，
         # 一个数里混着两种来源，语义不成立。
         mode = str(task.get("mode") or "").strip().lower()

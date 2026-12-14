@@ -30,6 +30,10 @@
 
 ## 识别请求与结果
 
+显式启用 `HUAWEI_MODE=local` 后，同一上传接口仅把图片交给本机 RapidOCR 和原图复核。忽略 `demo_text`，不读取云端识别结果。成功响应中的来源字段示例为 `{"provider":"rapidocr-ppocrv4","task":{"provider":"rapidocr-ppocrv4","mode":"local","coordinate_space":"original_pixels"},"result":{"provider":"rapidocr-ppocrv4"}}`，这里只展示来源。健康检查的 `ocr_mode`、图纸库的 `mode` 和十张工作表的运行模式均为 `local`。前端显示“本地识别”。原始引擎输出按任务号单独保存在服务端，含模型摘要和原始四点。可选的 `clockwise_90` 仅在服务端原始文件内使用旋转后坐标。响应的 `blocks` 一律映回上传图像，新增 `local-turn-` 转向块、`local-page-` 补识块及 `local-check-` 同值复读证据。一个条目可以绑定多个来源块，统计数量以 `engineering_items` 为准。见[真实接口响应留档方法](local-ocr.md#本地整页识别与全链路验收)。
+
+本机输入要求总像素不超过 1200 万、短边至少 32 像素、长短边比不超过 12，越限在入库前返回 400 与 `LOCAL_IMAGE_INVALID`。方向标记非 1 时也按 `EXIF_ORIENTATION_UNSUPPORTED` 拒绝。空白页未检测到文字时返回 502 与 `RECOGNITION_FAILED`，不回退 Demo。
+
 请求为multipart/form-data，file必填；demo_text可选，仅Demo使用。允许png、jpg、jpeg、bmp、tif、tiff、webp；图片须通过Pillow结构验证及首帧解码，真实格式须与后缀匹配。空文件、损坏图片及触发Pillow像素上限保护的图片在保存和构建OCR客户端前返回400。默认整体请求上限12MiB；云端尺寸和编码体积检查已实现，规则见本页云输入说明。PR #25已合并EXIF方向保护：SDK类模式拒绝非默认方向标记，返回400/EXIF_ORIENTATION_UNSUPPORTED；这不代表已实现自动旋转或坐标逆变换。
 
 ```json
@@ -51,11 +55,13 @@
 
 以上是部分字段的Demo示例，非真实云响应。result实际还包含quantity、surface_treatment、voltage、wire_spec、function、raw_text、lines、rows、job_id、provider和created_at。置信度为当前块均值，缺失时可为空；Demo固定1.0不能作准确率。
 
+启用[原图局部复识](local-ocr.md)并执行时，顶层、task、result 的 `provider` 均为 `huaweicloud-ocr+ppocrv4`。真实调用仍为 `live`。原云块和原文保留，`confidence` 总分只统计云块。新增的复识块示例为 `{"block_id":"local-b043-2","text":".X","text_raw":".X","left":120,"top":80,"width":48,"height":28,"polygon":null,"confidence":0.81}`，此为构造示例。复识框使用原图像素矩形，`source_block_ids` 可同时指向复识块和原云块。几何恢复的符号不填模型分数。Excel 沿用任务提供方、OCR证据和工程条目列。
+
 B侧解析新增以下键，均为附加字段，不改变已有键的语义，字段口径见[字段与解析契约](contracts/fields.md)：
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.11` |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.22` |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |

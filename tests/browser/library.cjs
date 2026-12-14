@@ -36,10 +36,12 @@ function check(name, ok, extra) {
     rows: document.querySelectorAll('#library-body tr').length,
     total: document.getElementById('library-total').textContent,
     prevDisabled: document.getElementById('library-prev').disabled,
+    firstMode: document.querySelector('#library-body tr:first-child td:nth-child(5)')?.textContent || '',
     firstTask: document.querySelector('.library-open')?.dataset.taskId || '',
     firstVersion: document.querySelector('.library-open')?.dataset.version || '',
   }));
   check('图纸库可查询并显示任务', initial.rows >= 1 && initial.total.includes('共'), JSON.stringify(initial));
+  check('图纸库模式与结果页使用相同中文标识', initial.firstMode === '演示样例', initial.firstMode);
   check('载入与导出携带同一任务版本', initial.firstTask.length === 32 && /^\d+$/.test(initial.firstVersion),
     initial.firstTask + ' / v' + initial.firstVersion);
 
