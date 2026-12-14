@@ -15,6 +15,7 @@ from services.regions import (
 )
 from services.textnorm import normalize_line as _normalize_line
 from services.textnorm import normalize_text as normalize_engineering_text
+from services.title_cells import cells
 from services.tolerance_pairs import pair_cross_block_tolerances
 from services.validator import RULE_VERSION, compute_completeness, validate_result
 
@@ -477,6 +478,8 @@ def _value_block_allowed(candidate: dict[str, Any], label: dict[str, Any]) -> bo
     text = str(candidate.get("text", "")).strip()
     if not text or text == label.get("text"):
         return False
+    if label["text"].strip(" :").upper() in ("材料", "材质", "MATERIAL") and re.fullmatch(r"A[0-6]|[A-Z]", text):
+        return False
     if len(text) > MAX_VALUE_LENGTH:
         return False
     if _is_label_block(text) or _contains_label(text):
@@ -643,6 +646,44 @@ _SKIP_TITLE_METADATA_RE = re.compile(
     r"\.?X+\s*[±＋]\s*\.?\d+(?:\.\d+)?)",
     re.IGNORECASE,
 )
+
+# 材料牌号、下料文件名、折弯系数和工艺说明保留在原文，不能拆成独立的视图尺寸。
+_NON_DIMENSION_NOTE = re.compile(
+    r"(?:[\d.]+mm\s*)?\d{3,4}(?:-[A-Z]\d+)?\s*(?:铝合金|不锈钢(?:方管|管|板)?)$"
+    r"|(?:\d+[*×]?/?\s*)?(?:外径\s*[\d.]+×[\d.]+(?:\s*mm)?\s*(?:壁厚|$)|[\d.]+×[\d.]+\s*mm\s*壁厚)"
+    r"|(?:\d+\s*(?:[根件]一组|个.+焊接)|\d{3,4}不锈钢圆管$)"
+    r"|(?:Sheet\s*Size\s*:?\s*[AB]\d\b|\d+\s*[*]+\s*(?:Reference\s*dimensions?|Dimensions?\s*provided))"
+    r"|(?:\d+\s*)?(?:File\s*.*\.dxf|General\s*[tf]olerance(?:s?\b|s?(?:DIN|IS[O0]))|Deburr\s*and\s*break|Coating\s*:)"
+    r"|(?:\d+\s*)?(?:Inner\s*b[ae]nding\s*)?R\s*=.*\bK\s*(?:-?\s*Factor\s*)?="
+    r"|(?:(?:[A-Z](?:-[A-Z])?|[Il]sometric|\[)\s*)?\(\s*\d+\s*:\s*\d+(?:\.\d+)?\s*\)$",
+    re.I,
+)
+
+
+_LIST_TEXT = re.compile(
+    r"^[*.\s]*(?:Reference\s*dimensions?|Dimensions?\s*provided|All\s*dimensions?|"
+    r"File.*\.dxf|General\s*[tf]olerance|Deburr|Coating|Inner\s*b[ae]nding|"
+    r"去毛刺|表面处理|未注公差|未注尺寸|锐边|未注倒角)", re.I,
+)
+
+
+def _list_indices(blocks):
+    """用多行对齐的说明正文划出窄序号列，供主识别、转正和漏检搜索共用。"""
+    notes = [b for b in blocks if b["height"] > 0 and _LIST_TEXT.match(b["text"])]
+    columns = []
+    for line in notes:
+        h = line["height"]
+        if any(abs(line["left"] - row["left"]) <= h
+               and 0.55 * h < abs(line["top"] - row["top"]) <= 4 * h for row in notes):
+            x, y = line["left"], line["top"]
+            columns.append((x - 2.1 * h, y - 0.1 * h, x, y + 1.1 * h))
+    indices = {
+        b["block_id"] for b in blocks
+        if re.fullmatch(r"\d{1,2}[.、]?", b["text"])
+        and any(l <= b["left"] and _block_right(b) <= r
+                and u <= b["top"] + b["height"] / 2 <= d for l, u, r, d in columns)
+    }
+    return indices, columns
 
 
 def _block_right(block: dict[str, Any]) -> float:
@@ -916,8 +957,10 @@ def _should_skip_engineering_block(
     block_id = block.get("block_id")
     if block_id in auxiliary_table_ids:
         return True
+    text = str(block.get("text") or "").strip()
+    if _NON_DIMENSION_NOTE.match(text):
+        return True
     if region_map.get(block_id) in title_region_ids:
-        text = str(block.get("text") or "").strip()
         if _SKIP_TITLE_METADATA_RE.fullmatch(text):
             return True
     return False
@@ -997,6 +1040,8 @@ def _scan_fields(
     fields: list[dict[str, Any]] = []
     for block in text_blocks:
         text = str(block.get("text", ""))
+        if re.fullmatch(r'["“]图样(?:名称|代号)["”]', text):
+            continue
         matched_field: tuple[str, str] | None = None
         for field_type, pattern in FIELD_LABEL_PATTERNS:
             match = pattern.search(text)
@@ -1121,9 +1166,31 @@ def parse_document(
         region["region_id"] for region in regions if region["type"] == "title_block"
     }
     fields = _scan_fields(text_blocks, region_map, title_region_ids)
+    if title_region_ids and image_meta and coordinate_space == ORIGINAL_PIXELS:
+        existing = {f["type"] for f in fields}
+        read_cell = local_review.cell_text if local_review is not None else None
+        for kind, value, evidence in cells(text_blocks, image_meta, read_cell):
+            ids = [b["block_id"] for b in evidence]
+            if kind in existing:
+                for field in fields:
+                    if (kind == field["type"] == "scale" and read_cell and ids == field["source_block_ids"]
+                            and field["value"].replace(" ", "") != value):
+                        field.update(value=value, review_status="needs_review")
+                continue
+            scores = [b["confidence"] for b in evidence if b["confidence"] is not None]
+            fields.append({
+                "field_id": f"F{len(fields) + 1:02d}", "type": kind, "type_label": FIELD_TYPE_LABELS[kind],
+                "value": value, "raw_text": " ".join(b["text"] for b in evidence), "source_block_ids": ids,
+                "ocr_confidence": min(scores) if scores else None, "value_origin": "ocr_adjacent_block",
+                "review_status": "needs_review",
+            })
+            existing.add(kind)
     title_sources = {
-        key for field in fields if field["type"] == "title"
-        for key in field["source_block_ids"] if region_map.get(key) in title_region_ids
+        key for field in fields for key in field["source_block_ids"]
+        if region_map.get(key) in title_region_ids or (
+            title_region_ids and field["value_origin"] == "ocr_adjacent_block"
+            and field["review_status"] == "needs_review"
+        )
     }
     # 视图区的裸数字是真实尺寸标注（「25」「22.5」没有符号），标题栏与技术要求区里的
     # 裸数字（图号、比例、日期、序号）不是尺寸。只放行视图区，并拦截辅助表格与边框刻度。
@@ -1133,6 +1200,7 @@ def parse_document(
     auxiliary_table_ids = _auxiliary_table_block_ids(
         text_blocks, region_map, title_region_ids
     )
+    note_indices, columns = _list_indices(text_blocks) if coordinate_space == ORIGINAL_PIXELS else (set(), [])
     default_length_unit = _detect_default_length_unit(
         text_blocks, region_map, title_region_ids
     )
@@ -1142,18 +1210,20 @@ def parse_document(
         if region["type"] == "title_block" and region.get("bbox")
     )
     if local_review is not None and coordinate_space == ORIGINAL_PIXELS:
+        excluded = auxiliary_table_ids | note_indices
         eligible = {
             b["block_id"] for b in text_blocks
             if _bare_number_allowed(
                 b, region_map, drawing_region_ids, image_meta, coordinate_space,
-                excluded_block_ids=auxiliary_table_ids, title_block_boxes=title_block_boxes,
+                excluded_block_ids=excluded, title_block_boxes=title_block_boxes,
             )
         }
-        text_blocks = local_review.apply(text_blocks, eligible, regions, auxiliary_table_ids)
+        text_blocks = local_review.apply(text_blocks, eligible, regions, auxiliary_table_ids, columns=columns)
         region_map = region_of_blocks(regions)
     general, table_ids = [], set()
     if coordinate_space == ORIGINAL_PIXELS:
         general, table_ids = table_items(text_blocks, default_length_unit)
+    skip = title_sources | note_indices | table_ids
     engineering_items = parse_engineering_items(
         [item["text"] for item in text_blocks],
         [
@@ -1169,7 +1239,7 @@ def parse_document(
                     excluded_block_ids=auxiliary_table_ids,
                     title_block_boxes=title_block_boxes,
                 ),
-                "skip_items": item["block_id"] in title_sources or item["block_id"] in table_ids or _should_skip_engineering_block(
+                "skip_items": item["block_id"] in skip or _should_skip_engineering_block(
                     item, auxiliary_table_ids, region_map, title_region_ids
                 ),
             }
@@ -1223,6 +1293,7 @@ def parse_document(
             ids = item["source_block_ids"]
             if ids and ids[0] in sources:
                 item["source_block_ids"] = list(dict.fromkeys([*ids, *sources[ids[0]]]))
+        local_review.confirm_dimensions(engineering_items, regions)
 
     # 条目的几何表达是权威来源；只有完全没有条目时才退回旧正则以兼容历史样例。
     dimensions = geometry_raw_texts(engineering_items)

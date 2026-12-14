@@ -9,6 +9,7 @@ from PIL import Image
 
 from services.ocr_model import MODEL_PATH, MODEL_SHA256, check_weights, rgb_on_white
 from services.ocr_provider import OCRBlock, OCRProvider, _location_polygon
+from services.vertical_ocr import needs_turn, turn_back
 
 
 MAX_SIDE = 3100
@@ -51,16 +52,29 @@ class LocalPageOCRProvider(OCRProvider):
     name = "rapidocr-ppocrv4"
 
     def recognize(self, image_bytes: bytes, filename: str = "", demo_text: str = "") -> list[OCRBlock]:
+        self.turned = []
+        self.raw_response = None
         # 同一个检测器在调用时修改预处理参数。串行使用推理会话，原始结果仅存于本次请求。
         with _ENGINE_LOCK, Image.open(io.BytesIO(image_bytes)) as source:
-            raw, timings = engine()(rgb_on_white(source))
+            model = engine()
+            page = rgb_on_white(source)
+            # 两次显式指定参数，避免 RapidOCR 沿用上一个请求的阈值。
+            raw, timings = model(page, box_thresh=0.5, text_score=0.5, unclip_ratio=1.6)
+            blocks = page_blocks(raw)
+            turned = None
+            if needs_turn(blocks, *source.size):
+                turned, costs = model(page.transpose(Image.Transpose.ROTATE_270),
+                                      box_thresh=0.35, text_score=0.45, unclip_ratio=1.85)
+                self.turned = page_blocks(turn_back(turned or [], source.height))
         self.raw_response = {
             "provider": self.name, "mode": "local", "version": version("rapidocr-onnxruntime"),
             "recognition_sha256": MODEL_SHA256, "max_side_len": MAX_SIDE, "lines": raw or [],
         }
         if timings and len(timings) == 3:
             self.raw_response["seconds"] = dict(zip(("detect", "classify", "recognize"), timings))
-        blocks = page_blocks(raw)
+        if turned is not None:
+            self.raw_response["clockwise_90"] = {"lines": turned, "seconds": costs,
+                                                 "coordinate_space": "clockwise_90_pixels"}
         if not blocks:
             raise ValueError("本地整页未识别到文字")
         return blocks

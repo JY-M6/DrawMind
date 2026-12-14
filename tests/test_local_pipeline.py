@@ -67,20 +67,23 @@ def test_missing_text_is_a_failure(client, monkeypatch):
     pytest.importorskip("cv2")
     monkeypatch.setattr(ocr_model, "recognizer", lambda: None)
     monkeypatch.setattr(page_ocr, "version", lambda name: "fixed")
-    monkeypatch.setattr(page_ocr, "engine", lambda: lambda image: (None, None))
+    monkeypatch.setattr(page_ocr, "engine", lambda: lambda image, **kwargs: (None, None))
     res = client.post("/api/recognize", data={"file": (picture(), "empty.png"), "demo_text": "M8"})
     assert res.status_code == 502 and res.json["status"] == "failed"
     assert client.get("/api/drawings").json["total"] == 0
 
 
-def test_page_snapshot_export_and_revision(client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("with_field", [True, False])
+def test_page_snapshot_export_and_revision(client, monkeypatch, tmp_path, with_field):
     pytest.importorskip("cv2")
     from services import local_ocr
 
-    def detect(page):
+    def detect(page, **kwargs):
         assert page.mode == "RGB" and page.getpixel((0, 0)) == (255, 255, 255)
-        return [[[[50, 80], [175, 80], [175, 106], [50, 106]], "Ø18", 0.97],
-                [[[340, 250], [480, 250], [480, 275], [340, 275]], "材料: Q235", 0.93]], [1, 2, 3]
+        rows = [[[[50, 80], [175, 80], [175, 106], [50, 106]], "Ø18", 0.97]]
+        if with_field:
+            rows.append([[[340, 250], [480, 250], [480, 275], [340, 275]], "材料: Q235", 0.93])
+        return rows, [1, 2, 3]
 
     monkeypatch.setattr(page_ocr, "version", lambda name: "fixed")
     monkeypatch.setattr(page_ocr, "engine", lambda: detect)
@@ -113,6 +116,10 @@ def test_page_snapshot_export_and_revision(client, monkeypatch, tmp_path):
     row = {"id": "page-001", "job_id": task}
     check_revision(request, tmp_path, row)
     assert row["revision_checked"] and row["revision_http"]["conflict"] == 409
+    if not with_field:
+        latest = client.get(f"/api/tasks/{task}").json
+        assert latest["fields"] and all(f["value"] is None for f in latest["fields"])
+        assert all(f["evidence_type"] == "unresolved" for f in latest["fields"])
 
 
 def test_latency_ignores_failures_and_uses_nearest_rank():
@@ -120,3 +127,28 @@ def test_latency_ignores_failures_and_uses_nearest_rank():
     rows = [{"status": "ok", "ms": dict.fromkeys(keys, n)} for n in range(1, 21)]
     rows.append({"status": "failed", "ms": {"total": 1000}})
     assert summarize(rows)["total"] == {"median": 10.5, "p95": 19, "max": 20}
+
+
+def test_turn_only_when_needed_and_clear_state_between_pages(monkeypatch):
+    sideways = [[80, 60], [105, 60], [105, 164], [80, 164]]
+    horizontal = [[136, 80], [240, 80], [240, 105], [136, 105]]
+    direct = [[110, 80], [170, 80], [170, 100], [110, 100]]
+    calls = []
+    data = iter([[sideways, "1 3", 0.87], [horizontal, "130", 0.99], [direct, "M5", 0.99]])
+
+    def fake(image, **params):
+        calls.append((image.size, params["box_thresh"], params["unclip_ratio"]))
+        return [next(data)], [0.1, 0.2, 0.3]
+
+    monkeypatch.setattr(page_ocr, "version", lambda name: "fixed")
+    monkeypatch.setattr(page_ocr, "engine", lambda: fake)
+    provider = page_ocr.LocalPageOCRProvider()
+    page = picture().getvalue()
+    assert provider.recognize(page)[0].text == "1 3"
+    block, = provider.turned
+    assert (block.text, block.left, block.top, block.width, block.height) == ("130", 80, 60, 25, 104)
+    assert provider.raw_response["lines"][0][0] == sideways
+    assert provider.raw_response["clockwise_90"]["lines"][0][0] == horizontal
+    assert provider.recognize(page)[0].text == "M5"
+    assert not provider.turned and "clockwise_90" not in provider.raw_response
+    assert calls == [((512, 300), 0.5, 1.6), ((300, 512), 0.35, 1.85), ((512, 300), 0.5, 1.6)]

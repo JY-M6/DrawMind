@@ -3,8 +3,13 @@
 import re
 
 
-_PATH = r"(?:\d+\s*[X×]\s*)?Ø\s*(?:\.\d+|\d+(?:[.,]\d+)?)"
-THROUGH = re.compile(rf"{_PATH}\s*THRU", re.I)
+_PATH = r"(?:\d+\s*[-X×]\s*)?Ø\s*(?:\.\d+|\d+(?:[.,]\d+)?)"
+THROUGH = re.compile(rf"{_PATH}\s*(?:THRU|(?:完全)?贯穿|通孔)", re.I)
+BLIND = re.compile(rf"{_PATH}\s*↧\s*\d+(?:[.,]\d+)?", re.I)
+SINK_HEAD = re.compile(rf"(?:{THROUGH.pattern}|{BLIND.pattern})", re.I)
+SLOT_HEAD = re.compile(r"\d+(?:×\d+(?:[.,]\d+)?){2}\s*↧\d+(?:[.,]\d+)?")
+_EFFECTIVE = re.compile(r"\(有效\s*[≥≤]\s*\d+(?:[.,]\d+)?\)")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 DRILL = re.compile(
     rf'(?:⌴\s*)?{_PATH}(?:\s*\(\s*(?:No\.\s*\d+|"[A-Z]")\s*Drill\s*\))?'
     r'|(?:M\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)?|#?\d+\s*-\s*\d+\s+UN[CF])'
@@ -27,10 +32,17 @@ def _adjacent(a, b):
 def callout_groups(rows):
     """只返回双向唯一且左右边或中心对齐的组，最多包含孔、沉孔、深度三行。"""
     links, incoming = {}, {}
-    holes = [(k, s, box) for k, (s, box, _) in rows.items() if THROUGH.fullmatch(s) or DRILL.fullmatch(s)]
+    heads = (SINK_HEAD, DRILL, SLOT_HEAD, _NUMBER)
+    holes = [(k, s, box) for k, (s, box, _) in rows.items() if any(p.fullmatch(s) for p in heads)]
     for key, (text, box, _) in rows.items():
         if DEPTH_LINE.fullmatch(text):
             pattern = DRILL
+        elif _EFFECTIVE.fullmatch(text):
+            pattern = _NUMBER
+        elif text.startswith("⌵") and text.endswith("°"):
+            pattern = SINK_HEAD
+        elif text.startswith("⌴") and re.match(r"⌴\s*\d", text):
+            pattern = SLOT_HEAD
         elif text.startswith(("⌴", "⌵")):
             pattern = THROUGH
         else:
@@ -48,4 +60,5 @@ def callout_groups(rows):
             group.append(pairs[group[-1]])
         texts, boxes, _ = zip(*(rows[k] for k in group))
         left, top, right, bottom = zip(*boxes)
-        yield group, (" ".join(texts), (min(left), min(top), max(right), max(bottom)), None)
+        sep = "" if _EFFECTIVE.fullmatch(texts[-1]) else " "
+        yield group, (sep.join(texts), (min(left), min(top), max(right), max(bottom)), None)

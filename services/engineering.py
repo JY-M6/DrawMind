@@ -32,7 +32,9 @@ QUANTITY_PREFIX_RE = re.compile(
 # textnorm 对“紧贴数字 + 大写 X + 空格 + 数字”保留原样，此处单独提取数量前缀，
 # 既保留 30×40 的双值规格，也不误吞 50 X7 配合代号。
 LINEAR_QUANTITY_PREFIX_RE = re.compile(
-    r"(?<![\d.A-Za-z])(?P<quantity>\d{1,3})\s*[Xx](?:\s+(?=\d)|\s*(?=\.\d))"
+    r"(?<![\d.A-Za-z])(?P<quantity>\d{1,3})\s*(?:[Xx](?:\s+(?=\d)|\s*(?=\.\d))"
+    # 有深度和沉孔的重复槽孔，普通的长宽高三元组仍按三个尺寸处理。
+    r"|×(?=\d+(?:[.,]\d+)?×\d+(?:[.,]\d+)?\s*↧\s*\d+(?:[.,]\d+)?\s*⌴))"
 )
 
 THREAD_RE = re.compile(
@@ -57,6 +59,10 @@ CHAMFER_RE = re.compile(r"(?<![A-WYZa-wyz0-9])C\s*(?P<value>\d+(?:\.\d+|,\d{1,2}
 
 _LENGTH = r"(?:\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))|\.\d+)"
 DIAMETER_RE = re.compile(rf"Ø\s*(?P<value>{_LENGTH})")
+SINK_FACE_RE = re.compile(
+    rf"^⌵\s*Ø\s*(?P<value>{_LENGTH})\s*×\s*{_LENGTH}\s*°\s*,\s*(?:近端|远端)$"
+)
+SHEET_THICKNESS_RE = re.compile(r"^s(?P<value>\d+[.,]\d{1,2})\*{1,2}$")
 
 # 形位公差帧：⌀0.05 A、⌀0.05 |A|B、⌀0.05 A-B。
 # 形位公差值按 GB/T 1182 通常远小于 1 mm，且后面跟基准字母；
@@ -95,7 +101,9 @@ REPEATED_CHAMFER_RE = re.compile(
 CHAMFER_DIMS_RE = re.compile(
     rf"^(?:(?P<count>\d{{1,3}})\s*×\s*)?(?P<value>{_LENGTH})\s*×\s*45°$"
 )
-SLOT_WIDTH_RE = re.compile(rf"^槽宽\s*(?P<value>{_LENGTH})$")
+SLOT_WIDTH_RE = re.compile(rf"^(?:槽宽|圆柱台高)\s*(?P<value>{_LENGTH})$")
+GROOVE_RE = re.compile(rf"^(?P<value>{_LENGTH})\s*退刀槽$")
+DIAMETER_LABEL_RE = re.compile(rf"^直径\s*(?P<value>{_LENGTH})(?=\s*(?:mm|毫米)?\s*(?:打穿|贯穿)?$)")
 
 # 管螺纹：G1/2、Rc1/2、NPT 1/2。只保留原文与系列，不推算螺距。
 PIPE_THREAD_RE = re.compile(
@@ -124,7 +132,8 @@ TRAILING_MARKER_RE = re.compile(
     r"\s*(?:"
     rf"↧\s*{_LENGTH}"
     rf"|[⌴⌵]\s*{_LENGTH}"
-    r"|(?:完全)?贯穿|通孔"
+    r"|(?:完全)?贯穿|通孔|打穿"
+    rf"|\(有效\s*[≥≤]\s*{_LENGTH}\)"
     r"|[ØΦφ⌀]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d))"            # 后续直径（沉孔第二段）
     r"|(?:THRU(?:\s+(?:first|both))?|\b(?:DEEP|EQUALLY|EQ|SP|PCD|SF))\b(?:\s*[-×xX*]?\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))?"  # 通孔/深孔/分布标记（可带数值）
     r"|[A-F]/[A-F]"                        # A/F 形状公差
@@ -133,7 +142,7 @@ TRAILING_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 只在通孔后合并沉孔/锥孔参数。两个分别给出深度的直径仍然各自解析。
+# 通孔可合并沉孔或锥孔。盲孔仅合并带完整角度的锥孔，两个独立深度仍分别解析。
 COUNTER_TAIL_RE = re.compile(
     rf"\s*(?:⌴\s*Ø\s*{_LENGTH}|⌵\s*Ø?\s*{_LENGTH}\s*×\s*{_LENGTH}\s*°)"
 )
@@ -172,6 +181,10 @@ _SYMBOL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("chamfer", REPEATED_CHAMFER_RE),
     ("chamfer", CHAMFER_DIMS_RE),
     ("linear", SLOT_WIDTH_RE),
+    ("linear", SHEET_THICKNESS_RE),
+    ("diameter", SINK_FACE_RE),
+    ("linear", GROOVE_RE),
+    ("diameter", DIAMETER_LABEL_RE),
     ("diameter", DIAMETER_RE),
     ("radius", RADIUS_RE),
     ("angle", ANGLE_RE),
@@ -275,7 +288,9 @@ def _extend_with_trailing_markers(line: str, end: int) -> int:
     position = end
     while True:
         match = None
-        if line[:position].upper().endswith("THRU"):
+        if line[:position].upper().endswith(("THRU", "贯穿", "通孔")):
+            match = COUNTER_TAIL_RE.match(line, position)
+        elif line[position:].lstrip().startswith("⌵") and re.search(rf"↧\s*{_LENGTH}$", line[:position]):
             match = COUNTER_TAIL_RE.match(line, position)
         match = match or TRAILING_MARKER_RE.match(line, position)
         if not match:
@@ -323,6 +338,18 @@ def _build_item(
     if tolerance is None:
         # 配合代号后的括号偏差，如 H7(+0.025/0)。
         tolerance, end = _parse_tolerance(line, end)
+    if fit_code and tolerance is None:
+        # 带配合代号的单边偏差只记录图面给出的一侧，另一侧不推断为零。
+        signed = re.fullmatch(r"\s*([+-])\s*(\d+\.\d{1,4}|0,\d{1,4}|\d+,\d{1,2})", line[end:])
+        if signed:
+            positive = signed[1] == "+"
+            value = float(signed[2].replace(",", "."))
+            tolerance = {
+                "kind": "upper_only" if positive else "lower_only",
+                "upper": value if positive else None, "lower": None if positive else -value,
+                "raw_text": signed[0].strip(),
+            }
+            end = len(line)
     tolerance_grade = None
     grade = re.match(r"\s*(?P<grade>IT\d{1,2})(?![A-Za-z0-9])", line[end:])
     if grade:
@@ -350,9 +377,12 @@ def _build_item(
     # 丢掉它们会让「⌀3 ±0.05 ↧10」被截成「Ø3 ±0.05」——原文没丢，
     # 但评测基准与真值对不上，也让人看不到图纸上写的完整表达。
     if item_type == "thread":
-        tapped = re.match(r"(?:\s+(?:TAPPED\s+HOLE|THREAD)\b|\s*螺纹)", line[end:], re.I)
+        tapped = re.match(r"(?:\s+(?:TAPPED\s+HOLE|THREAD)\b|\s*[内外]?螺纹)", line[end:], re.I)
         if tapped:
             end += tapped.end()
+        elif quantity and (spacing := re.fullmatch(r"\s+(\d+(?:[.,]\d+)?)°(?:均分|均布)", line[end:])):
+            if abs(float(spacing[1].replace(",", ".")) * quantity - 360) < 1e-6:
+                end = len(line)
     if item_type == "diameter":
         drill = DRILL_NOTE_RE.match(line, end)
         if drill:
@@ -544,6 +574,8 @@ def parse_engineering_items(
         label_line = bool(DIMENSION_LABEL_RE.search(line))
         bare_allowed = bool(meta.get("allow_bare_number"))
         non_dimension_spans = [item.span() for item in _CALENDAR_DATE_RE.finditer(line)]
+        if serial := re.match(r"^\d{1,2}、(?=[\u4e00-\u9fff])", line):
+            non_dimension_spans.append(serial.span())
         non_dimension_spans.extend(
             m.span() for m in re.finditer(r"\b\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?\s+SCALE\b", line, re.I)
         )

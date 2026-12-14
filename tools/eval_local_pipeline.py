@@ -152,6 +152,7 @@ def check_revision(request, out, row):
     """仅在隔离库里改复核状态。不得改值、代替人工确认或用第二版评分。"""
     name, job = row["id"], row["job_id"]
     original = json.loads((out / "outputs" / f"{name}.json").read_bytes())
+    require(original["fields"], "任务快照缺少可复核的字段占位")
     field = next((f for f in original["fields"] if f["value"]), original["fields"][0])
     body = {"field_id": field["field_id"], "review_status": "needs_review", "result_version": 1,
             "reason": "自动化版本检查，仅标记待复核，未人工审定"}
@@ -183,8 +184,10 @@ def check_revision(request, out, row):
     require(updated == results["current"] and original == results["history"], "修订快照回读不一致")
     require(updated["blocks"] == original["blocks"] and updated["engineering_items"] == original["engineering_items"],
             "修订覆盖了原始证据或工程条目")
-    saved = next(f for f in updated["fields"] if f["field_id"] == field["field_id"])
-    require(saved["review_status"] == body["review_status"] and saved["value"] == field["value"], "复核字段错误")
+    saved = next((f for f in updated["fields"] if f["field_id"] == field["field_id"]), None)
+    require(saved is not None and saved["review_status"] == body["review_status"], "复核字段状态错误")
+    require([(f["field_id"], f["value"]) for f in updated["fields"]]
+            == [(f["field_id"], f["value"]) for f in original["fields"]], "复核时字段值发生变化")
     row["revision_checked"] = True
 
 
