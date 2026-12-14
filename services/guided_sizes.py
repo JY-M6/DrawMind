@@ -148,6 +148,17 @@ def split_sizes(gray, source, agree):
 
 
 def touching_pair(gray, box, text, confidence, agree):
+    l, u, r, d = box
+    if d - u > r - l:
+        # 竖排按自下而上读，复核结果仍绑定原图坐标。
+        rotated = _touching_pair(np.rot90(gray, -1), (gray.shape[0] - d, l, gray.shape[0] - u, r),
+                                 text, confidence, agree)
+        if rotated:
+            return rotated[0], box, rotated[2]
+    return _touching_pair(gray, box, text, confidence, agree)
+
+
+def _touching_pair(gray, box, text, confidence, agree):
     """仅复查尺寸线上低置信的单字。细桥切开后，逐字与去桥整串必须读成同一数。"""
     l, u, r, d = box
     if not re.fullmatch(r"\d", text) or confidence is None or confidence >= 0.9:
@@ -184,3 +195,30 @@ def touching_pair(gray, box, text, confidence, agree):
             return None
         score = min(score, confidence)
     return value, box, score
+
+
+def spaced_decimal(gray, block):
+    """只有小数点在预测位置、字数和基线吻合时，才合并半径中的多余空格。"""
+    from dataclasses import replace
+
+    match = re.fullmatch(r"(R\d{1,3})\s+([.,]\d{1,3})", block.text)
+    if not match or not block.polygon or (block.confidence or 0) < 0.92:
+        return block
+    geom = label_axes(block.polygon, vertical=True)
+    if not geom:
+        return block
+    patch = strip(gray, geom)
+    h = patch.shape[0]
+    stats = cv2.connectedComponentsWithStats((patch < 185).astype(np.uint8))[2][1:]
+    chars = sorted((x, x + w, y + ch) for x, y, w, ch, _ in stats if 0.4 * h <= ch < h and w < ch)
+    if len(chars) != len(match[1]) + len(match[2]) - 1:
+        return block
+    i = len(match[1])
+    bottom = np.median([q[2] for q in chars])
+    if any(abs(q[2] - bottom) > 0.12 * h for q in chars):
+        return block
+    dots = [x for x, y, w, ch, area in stats if chars[i - 1][1] < x < chars[i][0]
+            and max(w, ch) < 0.2 * h and area >= 3 and abs(y + ch - bottom) < 0.12 * h]
+    if len(dots) == 1 and chars[i][0] - chars[i - 1][1] < 0.65 * h:
+        return replace(block, text="".join(match.groups()), text_raw=block.text_raw or block.text)
+    return block

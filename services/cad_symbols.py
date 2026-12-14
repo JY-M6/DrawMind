@@ -95,7 +95,7 @@ _ANGLE = re.compile(rf"({_NUM})\s*[×Xx]\s*({_NUM})\s*°(?:,\s*(近端|远端))?
 _SYMBOL = re.compile(r"^[ØDQPのO@]\s*")
 
 
-def label_axes(polygon, *, vertical=None):
+def label_axes(polygon, *, vertical=None, min_aspect=1.65):
     """将四点框投影到文字长边和法线；竖排尺寸按自下而上阅读。"""
     pts = np.float32([[p["x"], p["y"]] for p in polygon])
     if pts.shape != (4, 2) or not np.isfinite(pts).all():
@@ -103,7 +103,7 @@ def label_axes(polygon, *, vertical=None):
     edges = np.roll(pts, -1, axis=0) - pts
     sizes = np.linalg.norm(edges, axis=1)
     w, h = round(float(sizes.max())), round(float(sizes.min()))
-    if not 12 <= h <= 180 or w < 1.65 * h or w > min(2048, 22 * h):
+    if not 12 <= h <= 180 or w < min_aspect * h or w > min(2048, 22 * h):
         return None
     dx, dy = edges[sizes.argmax()] / sizes.max()
     if vertical is not None and (abs(dy) > abs(dx)) != vertical:
@@ -474,7 +474,7 @@ def recover_hole(gray, box, text, polygon, agree):
     )
     if not (through or numbered or damaged or limited):
         return None
-    geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0])
+    geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0], min_aspect=1.5)
     if geometry is None:
         return None
     _, axes, width, h = geometry

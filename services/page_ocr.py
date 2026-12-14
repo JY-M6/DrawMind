@@ -7,7 +7,7 @@ from threading import Lock
 
 from PIL import Image
 
-from services.ocr_model import MODEL_PATH, MODEL_SHA256, check_weights, rgb_on_white
+from services.ocr_model import MODEL_PATH, MODEL_SHA256, check_weights, restore_contrast, rgb_on_white
 from services.ocr_provider import OCRBlock, OCRProvider, _location_polygon
 from services.vertical_ocr import needs_turn, turn_back
 
@@ -57,7 +57,7 @@ class LocalPageOCRProvider(OCRProvider):
         # 同一个检测器在调用时修改预处理参数。串行使用推理会话，原始结果仅存于本次请求。
         with _ENGINE_LOCK, Image.open(io.BytesIO(image_bytes)) as source:
             model = engine()
-            page = rgb_on_white(source)
+            page = restore_contrast(rgb_on_white(source))
             # 两次显式指定参数，避免 RapidOCR 沿用上一个请求的阈值。
             raw, timings = model(page, box_thresh=0.5, text_score=0.5, unclip_ratio=1.6)
             blocks = page_blocks(raw)

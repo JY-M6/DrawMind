@@ -27,6 +27,24 @@ def rgb_on_white(source):
     return page
 
 
+def restore_contrast(page):
+    """浅灰底、窄灰阶的稀疏线图按分位点拉伸。普通白底图和大面积底纹不处理。"""
+    gray = page.convert("L")
+    bins = gray.histogram()
+    pixels = gray.width * gray.height
+    background = max(range(256), key=bins.__getitem__)
+    if not 185 <= background <= 249 or sum(bins[background - 5:background + 6]) < pixels * 0.82:
+        return page
+    count = 0
+    for dark, freq in enumerate(bins):
+        count += freq
+        if count >= 0.001 * pixels:
+            break
+    if not 52 <= background - dark <= 172 or sum(bins[:background - 20]) > 0.12 * pixels:
+        return page
+    return gray.point(lambda x: (x - dark) * 255 / (background - dark)).convert(page.mode)
+
+
 @lru_cache(maxsize=1)
 def recognizer():
     """每进程共用只读推理会话，限制并发请求下的线程开销。"""
