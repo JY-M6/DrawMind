@@ -103,13 +103,47 @@ def _neighbor_tail(gray, geom, rows):
     return options[0] if len(options) == 1 else ("", ())
 
 
+def _separate_limits(rows, vertical):
+    """主值与上下偏差各一框。只接受有符号的上偏差和明确读出的零或负下偏差。"""
+    def rect(b):
+        l, u, r, d = _box(b)
+        return (-d, l, -u, r) if vertical else (l, u, r, d)
+
+    valid = [(b, s, rect(b)) for b, s in rows if (b.confidence or 0) >= 0.90]
+    for upper, text, (l, u, r, d) in valid:
+        # 上下偏差共用圆括号，框可能仅截到左括号上半部，OCR 读成斜杠。
+        match = re.fullmatch(r"(?:[(/]([+-]\d+[.,]\d+)\)|([+-]\d+[.,]\d+))", text)
+        if not match:
+            continue
+        high = match[1] or match[2]
+        h = d - u
+        if not 14 <= h <= 160 or r - l < 1.3 * h:
+            continue
+        for lower, low, (a, b, c, e) in valid:
+            if not re.fullmatch(rf"(?:{_ZERO}|-{_NUMBER})", low):
+                continue
+            if not (0.6 * h < e - b < 1.35 * h and -0.28 * h <= b - d < 0.38 * h
+                    and l - 0.2 * h < a < r and c < r + 0.3 * h and abs(a + c - l - r) < 0.9 * h):
+                continue
+            if float(high.replace(",", ".")) <= float(low.replace(",", ".")):
+                continue
+            for base, value, (x, y, right, bottom) in valid:
+                if not re.fullmatch(rf"[ØR]?{_NUMBER}", value) or re.fullmatch(_ZERO, value):
+                    continue
+                if not (0.65 * h < bottom - y < 1.7 * h and -0.12 * h <= l - right < 0.77 * h
+                        and abs(bottom + y - b - e) < 0.68 * h and right - x >= 0.8 * h):
+                    continue
+                refs = base, upper, lower
+                yield f"{value} {high}/{low}", _bounds(refs), refs
+
+
 def stacked(gray, blocks, *, vertical=False):
     """仅返回双向唯一的配对及原图包围框。同号偏差仍按上下位置排序。"""
     rows = [(b, normalize_line(b.text)) for b in blocks if b.width > 0 and b.height > 0]
     tops = [(b, s) for b, s in rows if _UPPER.fullmatch(s) or re.fullmatch(_ZERO + "V", s)]
-    if not tops:
+    candidates = list(_separate_limits(rows, vertical))
+    if not tops and not candidates:
         return
-    candidates = []
     for base, text in rows:
         m = _BOTTOM.fullmatch(text)
         if not m or not base.polygon or (not m["low"] and not m["size"].endswith("0")):
@@ -155,3 +189,83 @@ def stacked(gray, blocks, *, vertical=False):
     for row in candidates:
         if all(uses[b.block_id] == 1 for b in row[2]):
             yield row
+
+
+def inclined_limits(gray, labels, parts, blocks, allowed, excluded, agree):
+    """主值漏框时，从有小数点的上偏差找相邻的斜排直径。仅支持印出的单字零下偏差。"""
+    import cv2
+    from services.cad_symbols import _slashed_ring, depth_mark
+    from services.dimension_scan import _intersects
+    from services.tilted_dimensions import _rotate, _rows
+
+    if parts is None or len(parts) > 10000:
+        return
+
+    def crop(ids, angle):
+        glyphs = parts[ids]
+        l, u = glyphs[:, :2].min(axis=0)
+        r, d = (glyphs[:, :2] + glyphs[:, 2:4]).max(axis=0)
+        ink = np.isin(labels[u:d, l:r], np.asarray(ids) + 1)
+        return _rotate(np.where(ink, gray[u:d, l:r], 255).astype(np.uint8), angle)
+
+    def has_symbol(index, angle, check):
+        mask = (crop([index], angle) < 175).astype(np.uint8)
+        a, b, w, h = cv2.boundingRect(mask)
+        return check(mask[b:b + h, a:a + w])
+
+    centers = parts[:, :2] + parts[:, 2:4] / 2
+    sizes = parts[:, 2:4].max(axis=1)
+    for ids, point, upper, angle, size in _rows(parts, excluded, *gray.shape[::-1]):
+        if upper or point != 2 or len(ids) < 4:
+            continue
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        x, y = ((centers - centers[ids[0]]) @ np.array([[c, -s], [s, c]])).T / size
+        band = (y > 0.82) & (y < 2.08) & (x > -7) & (x < x[ids[-2]] + 0.6)
+        # 下排如另有点或短划，不能当作零偏差或整数直径。
+        near = np.flatnonzero(band & (sizes > 0.09 * size))
+        row = near[x[near].argsort()]
+        if not 3 <= len(row) <= 8 or np.ptp(y[row]) > 0.4:
+            continue
+        if not (0.1 < x[row[-1]] < 1.4 and -2 < x[row[-2]] < -0.35):
+            continue
+        qty = len(row) >= 5 and crop([row[1]], angle).shape[0] < 0.28 * size
+        ring = 2 if qty else 0
+        if not 0.5 < sizes[row[-1]] / size < 1.45 or np.max(np.diff(x[row[:-1]])) > 1.6:
+            continue
+        if not has_symbol(row[ring], angle, _slashed_ring):
+            continue
+        if qty and not 0.38 * size < crop([row[1]], angle).shape[1] < size:
+            continue
+        # 偏差右边的孔深箭头意味着还有后半行，不输出截断的孔标注。
+        following = (x > x[ids[-2]]) & (x < x[ids[-2]] + 2.2) & (abs(y - y[row[-1]]) < 0.55)
+        tail = np.flatnonzero(following & (sizes > 0.55 * size) & (sizes < 1.7 * size))
+        if any(has_symbol(k, angle, depth_mark) for k in tail):
+            continue
+        group = parts[ids + list(row)]
+        l, u = map(int, group[:, :2].min(axis=0))
+        r, d = map(int, (group[:, :2] + group[:, 2:4]).max(axis=0))
+        if _intersects((l, u, r, d), excluded):
+            continue
+        old = [o for o in blocks if _intersects((l, u, r, d), [_box(o)])]
+        if any(o.block_id not in allowed or not re.fullmatch(r"[\d.,+]{1,3}", o.text)
+               or max(o.width, o.height) > 2.5 * size for o in old):
+            continue
+
+        def read(indices):
+            value, score = agree(crop(indices, angle))
+            return value if score >= 0.95 else ""
+
+        high = read(ids)
+        if not re.fullmatch(r"\+0[.,]\d{1,3}", high) or len(high) != len(ids) or not float(high[1:].replace(",", ".")):
+            continue
+        digits = row[ring + 1:-1]
+        size_text = read(digits)
+        if not re.fullmatch(r"[1-9]\d{0,3}", size_text) or len(digits) != len(size_text) or read([row[-1]]) != "0":
+            continue
+        prefix = ""
+        if qty:
+            count = read([row[0]])
+            if not re.fullmatch(r"[1-9]", count):
+                continue
+            prefix = count + "-"
+        yield f"{prefix}Ø{size_text} {high}/0", (l, u, r, d), old

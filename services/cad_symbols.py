@@ -95,7 +95,7 @@ _ANGLE = re.compile(rf"({_NUM})\s*[×Xx]\s*({_NUM})\s*°(?:,\s*(近端|远端))?
 _SYMBOL = re.compile(r"^[ØDQPのO@]\s*")
 
 
-def label_axes(polygon, *, vertical=None):
+def label_axes(polygon, *, vertical=None, min_aspect=1.65):
     """将四点框投影到文字长边和法线；竖排尺寸按自下而上阅读。"""
     pts = np.float32([[p["x"], p["y"]] for p in polygon])
     if pts.shape != (4, 2) or not np.isfinite(pts).all():
@@ -103,7 +103,7 @@ def label_axes(polygon, *, vertical=None):
     edges = np.roll(pts, -1, axis=0) - pts
     sizes = np.linalg.norm(edges, axis=1)
     w, h = round(float(sizes.max())), round(float(sizes.min()))
-    if not 12 <= h <= 180 or w < 1.65 * h or w > min(2048, 22 * h):
+    if not 12 <= h <= 180 or w < min_aspect * h or w > min(2048, 22 * h):
         return None
     dx, dy = edges[sizes.argmax()] / sizes.max()
     if vertical is not None and (abs(dy) > abs(dx)) != vertical:
@@ -461,6 +461,53 @@ def _read_segment(patch, parts, pad, agree):
     return None
 
 
+def _through_zero(gray, box, text, geometry, agree):
+    """通孔数字中的 O 只由整段复读纠正，不替换料号、数量或公差等级。"""
+    bore = re.fullmatch(r"(?:(\d{1,3})\s*[x×X]\s*)?Ø?([\dO]+[.,][\dO]+)\s+(THRU(?:\s+ALL)?)", text)
+    thread = re.fullmatch(r"(M\d+[x×X])([\dO]+[.,][\dO]+)(\s*-\s*\d+H\s+THRU(?:\s+ALL)?)", text)
+    if not (bore or thread):
+        return None
+    prefix, number, suffix = (bore or thread).groups()
+    center, axes, width, h = geometry
+    if abs(axes[0, 1]) > 0.15 or number.count("O") != 1:
+        return None
+    pad = 2 * h
+    # 检测框可能截断斜圈的上下出头，给两端各留少量高度。
+    patch = strip(gray, (center, axes, width, round(h * 1.32)), pad)
+    glyphs = sorted(_glyphs(patch, pad, round(h * 1.16), 202))
+    start = 0
+    if thread:
+        glyphs = [g for g in glyphs if g[0] >= -0.12 * h]
+        if any(g[3] for g in glyphs):
+            return None
+        start = len(prefix)
+    else:
+        rings = [i for i, g in enumerate(glyphs) if g[3] == "Ø"]
+        if len(rings) != 1 or any(g[3] not in ("", "Ø") for g in glyphs):
+            return None
+        i = rings[0]
+        x, w, _, _ = glyphs[i]
+        start = i + 1
+        if start == len(glyphs) or not -0.1 * h <= glyphs[start][0] - x - w <= 0.8 * h:
+            return None
+        if prefix:
+            if len([g for g in glyphs[:i] if g[0] >= -0.12 * h]) != len(prefix) + 1:
+                return None
+        elif not -1.65 * h < x < 0.5 * h:
+            return None
+        l, u, r, d = box
+        box = (max(0, l + min(0, x)), u, r, d)
+    end = start + len(number) - 1
+    if len(glyphs) != end + sum(c.isalnum() for c in suffix):
+        return None
+    value = _read_segment(patch, glyphs[start:end], pad, agree)
+    if value != number.replace("O", "0"):
+        return None
+    if thread:
+        return prefix + value + suffix, box, None
+    return (prefix + " x " if prefix else "") + "Ø" + value + " " + suffix, box, None
+
+
 def recover_hole(gray, box, text, polygon, agree):
     """整页识别遗漏斜圈或沉孔副行时，按原图字形复核。"""
     if not polygon:
@@ -472,18 +519,31 @@ def recover_hole(gray, box, text, polygon, agree):
         rf"(Ø?{_NUM}|M{_NUM}(?:[x×]{_NUM})?(?:\s*-\s*\d+[Hh])?)\s*[TV↧]\s*({_NUM})\s+((?:min|max)\.)",
         text, re.I,
     )
-    if not (through or numbered or damaged or limited):
+    zero = "O" in text and "THRU" in text
+    # 斜圈误读为前导零时交给原有逐字复核，避免得到 Ø011.0。允许合法的 0.5。
+    sink = None if re.match(r"0\d", text) else _ANGLE.fullmatch(text)
+    if not (through or numbered or damaged or limited or zero or sink):
         return None
-    geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0])
+    geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0], min_aspect=1.5)
     if geometry is None:
         return None
+    if zero:
+        return _through_zero(gray, box, text, geometry, agree)
     _, axes, width, h = geometry
-    pad = 2 * h
+    pad = (4 if sink else 2) * h
     patch = strip(gray, geometry, pad)
     # 浅灰细线在默认阈值下可能断开，斜圈仍须有两个封闭留白区。
     glyphs = sorted(_glyphs(patch, pad, h, cutoff=202))
     marks = [(i, g[3]) for i, g in enumerate(glyphs) if g[3]]
     l, u, r, d = box
+    if sink:
+        if [tag for _, tag in marks] != ["⌵", "Ø"] or abs(axes[0, 1]) > 0.1:
+            return None
+        first, ring = marks[0][0], marks[1][0]
+        x, w, _, _ = glyphs[first]
+        if ring != first + 1 or not 0 <= glyphs[ring][0] - x - w <= h or glyphs[ring][0] > 0.45 * h:
+            return None
+        return "⌵ Ø" + text, (max(0, l + min(0, x)), u, r, d), None
     if limited:
         stem, depth, limit = limited.groups()
         metric = stem.upper().startswith("M")
