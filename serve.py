@@ -17,6 +17,12 @@ def configuration_errors(config, host):
                    if not str(config.get(key, "") or "").strip()]
         if missing:
             errors.append("云模式缺少配置：" + "、".join(missing))
+        if config.get("DRAWMIND_OCR_REFINE"):
+            try:
+                from services.ocr_model import recognizer
+                recognizer()
+            except Exception:
+                errors.append("局部复识无法初始化，请检查 requirements-ocr.txt 和 tools/prepare_local_ocr.py。")
     limit = config.get("MAX_CONTENT_LENGTH")
     if type(limit) is not int or limit <= 0:
         errors.append("MAX_CONTENT_LENGTH_MB须为正整数。")

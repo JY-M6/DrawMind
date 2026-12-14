@@ -60,11 +60,13 @@
 
 以上是部分字段的Demo示例，非真实云响应。result实际还包含quantity、surface_treatment、voltage、wire_spec、function、raw_text、lines、rows、job_id、provider和created_at。置信度为当前块均值，缺失时可为空；Demo固定1.0不能作准确率。
 
+启用[原图局部复识](local-ocr.md)并执行时，顶层、task、result 的 `provider` 均为 `huaweicloud-ocr+ppocrv4`。真实调用仍为 `live`。原云块和原文保留，`confidence` 总分只统计云块。新增的复识块示例为 `{"block_id":"local-b043-2","text":".X","text_raw":".X","left":120,"top":80,"width":48,"height":28,"polygon":null,"confidence":0.81}`，此为构造示例。复识框使用原图像素矩形，`source_block_ids` 可同时指向复识块和原云块。几何恢复的符号不填模型分数。Excel 沿用任务提供方、OCR证据和工程条目列。
+
 B侧解析新增以下键，均为附加字段，不改变已有键的语义，字段口径见[字段与解析契约](contracts/fields.md)：
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.11`（T09 起），均未冻结 |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.13`（T09 起），均未冻结 |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |

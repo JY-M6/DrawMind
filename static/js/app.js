@@ -154,7 +154,7 @@
   const libraryNext = document.getElementById("library-next");
 
   const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
-  const PROVIDER_TEXT = { demo: "内置样例", "huaweicloud-ocr": "华为云 OCR" };
+  const PROVIDER_TEXT = { demo: "内置样例", "huaweicloud-ocr": "华为云 OCR", "huaweicloud-ocr+ppocrv4": "华为云 + 本地复识" };
   // 字段类型的中文名兜底：避免在页面上直接显示英文枚举
   const FIELD_LABELS = {
     drawing_number: "图号", part_number: "零件号", title: "名称", material: "材料", scale: "比例",
@@ -609,7 +609,7 @@
     return {
       demo: false,
       label: "真实识别",
-      detail: "结果来自华为云 OCR。",
+      detail: name === "huaweicloud-ocr+ppocrv4" ? "华为云 OCR 与本地 PP-OCRv4 联合解析，请核对复识条目。" : "结果来自华为云 OCR。",
     };
   }
 
