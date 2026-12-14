@@ -520,7 +520,8 @@ def recover_hole(gray, box, text, polygon, agree):
         text, re.I,
     )
     zero = "O" in text and "THRU" in text
-    sink = _ANGLE.fullmatch(text)
+    # 斜圈误读为前导零时交给原有逐字复核，避免得到 Ø011.0。允许合法的 0.5。
+    sink = None if re.match(r"0\d", text) else _ANGLE.fullmatch(text)
     if not (through or numbered or damaged or limited or zero or sink):
         return None
     geometry = label_axes(polygon, vertical=box[3] - box[1] > box[2] - box[0], min_aspect=1.5)

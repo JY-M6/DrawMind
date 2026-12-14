@@ -159,5 +159,7 @@ def test_countersink_requires_both_marks_in_order(monkeypatch):
         return cad_symbols.recover_hole(page, (240, 60, 590, 110), "9.40×90.00°", poly, None)
 
     assert recover()[:2] == ("⌵ Ø9.40×90.00°", (60, 60, 590, 110))
+    assert not cad_symbols.recover_hole(page, (240, 60, 590, 110), "011.0×90°", poly, None)
+    assert cad_symbols.recover_hole(page, (240, 60, 590, 110), "0.5×90°", poly, None)
     marks.pop(0)
     assert not recover()
