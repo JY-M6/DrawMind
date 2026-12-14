@@ -4,7 +4,10 @@ import hashlib
 from functools import lru_cache
 from pathlib import Path
 
+from PIL import Image
+
 MODEL_NAME = "ch_PP-OCRv4_rec_infer.onnx"
+MAX_PIXELS = 12_000_000
 MODEL_PATH = Path(__file__).resolve().parents[1] / ".local_eval" / "models" / MODEL_NAME
 MODEL_SHA256 = "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"
 
@@ -12,6 +15,16 @@ MODEL_SHA256 = "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b
 def check_weights(data):
     if hashlib.sha256(data).hexdigest() != MODEL_SHA256:
         raise ValueError("局部复识模型摘要不匹配")
+
+
+def rgb_on_white(source):
+    """整页和局部统一按白色图纸合成透明区域，避免把透明黑底当油墨。"""
+    if "A" not in source.getbands() and "transparency" not in source.info:
+        return source.convert("RGB")
+    rgba = source.convert("RGBA")
+    page = Image.new("RGB", source.size, "white")
+    page.paste(rgba, mask=rgba.getchannel("A"))
+    return page
 
 
 @lru_cache(maxsize=1)

@@ -24,7 +24,7 @@
     <div class="appbar-right">
       <button id="library-button" class="appbar-button" type="button">图纸库</button>
       <span class="mode-chip" data-demo="{{ 'true' if ocr_mode in ['demo', 'mock', 'offline'] else 'false' }}">
-        <i class="dot" aria-hidden="true"></i>{{ '演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else '在线识别' }}
+        <i class="dot" aria-hidden="true"></i>{{ '演示模式' if ocr_mode in ['demo', 'mock', 'offline'] else ('本地识别' if ocr_mode == 'local' else '在线识别') }}
       </span>
     </div>
   </header>

@@ -6,7 +6,7 @@
 
 | 变量 | 用途 |
 | --- | --- |
-| HUAWEI_MODE | demo使用预设文本，sdk调用云 |
+| HUAWEI_MODE | demo 使用预设文本，local 运行本机整页 OCR 和复核，sdk 调用云 |
 | HUAWEI_AK HUAWEI_SK | 仅服务端凭证 |
 | HUAWEI_PROJECT_ID HUAWEI_REGION | 实际项目与服务区域 |
 | HUAWEI_OCR_ENDPOINT | 可选自定义服务节点 |
@@ -15,6 +15,8 @@
 | DRAWMIND_STORAGE_ROOT | 可选存储根目录，包含uploads和outputs；默认项目目录，恢复时建议使用绝对路径 |
 
 环境变量优先于.env已有值。终端若设置HUAWEI_MODE=demo，修改.env后须清除该覆盖再重启。不能把健康接口ok当云识别通过。
+
+本地识别需要单独[安装并校验模型](local-ocr.md#本地整页识别与全链路验收)。`serve.py --check` 在 local 模式下初始化检测和识别会话，失败时停止。CPU 上每个进程串行使用整页模型，并发批量任务可能排队。不要同时安装两种 OpenCV 发行包。
 
 ## 真实云首张核验
 

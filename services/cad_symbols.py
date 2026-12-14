@@ -1,0 +1,293 @@
+"""从二维制图字形核对孔标注。字母近似、空格或两个数字连写本身均不足以恢复符号。"""
+
+import re
+
+import cv2
+import numpy as np
+
+
+def _slashed_ring(mask):
+    """直径符号须有两侧出头的斜线，且圆环内的两块留白位于斜线两侧。"""
+    h, w = mask.shape
+    if h < 12 or not 0.64 * h <= w <= 1.2 * h:
+        return False
+    # CAD 窄体的斜杠出头较陡，不能要求它恰好穿过包围框的角。
+    edge = max(2, round(min(h, w) * 0.14))
+    corners = mask[-edge:, :edge].any() and mask[:edge, -edge:].any()
+    # 圈内斜线与圆相交但不出头，最顶和最底行仍有圆弧，不能据此替换零。
+    upright = (w < 0.87 * h and mask[0, round(0.6 * w):].any() and not mask[0, :round(w * 0.54)].any()
+               and mask[-1, :round(0.36 * w)].any())
+    if not (corners or upright):
+        return False
+    contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None:
+        return False
+    holes = []
+    for contour, info in zip(contours, hierarchy[0]):
+        if info[3] < 0:
+            continue
+        m = cv2.moments(contour)
+        if m["m00"] >= 0.07 * w * h:
+            holes.append((m["m10"] / m["m00"] / (w - 1), m["m01"] / m["m00"] / (h - 1)))
+    if len(holes) != 2:
+        return False
+    (x1, y1), (x2, y2) = sorted(holes)
+    return x1 < 0.44 and x2 > 0.56 and x2 - x1 > 0.21 and y2 - y1 > 0.07 and y1 < 0.54 and y2 > 0.49
+
+
+def _counter_mark(mask):
+    """宽 U 形底边横贯全宽，宽 V 形两臂收拢至底部中心。"""
+    rows, cols = mask.shape
+    if rows < 12 or not 1.55 * rows < cols < 2.45 * rows:
+        return ""
+    glyph = cv2.resize(mask * 255, (40, 20), interpolation=cv2.INTER_AREA) > 40
+    if glyph[:4, :6].sum() < 2 or glyph[:4, -6:].sum() < 2 or glyph[:6, 13:27].any():
+        return ""
+    if (glyph[-4:].any(axis=0).sum() >= 36 and glyph[:, :5].any(axis=1).sum() >= 17
+            and glyph[:, -5:].any(axis=1).sum() >= 17 and not glyph[6:15, 6:34].any()):
+        return "⌴"
+    if (glyph[-4:, 16:24].sum() >= 3 and not glyph[-5:, :11].any() and not glyph[-5:, 29:].any()
+            and glyph[7:14, 7:15].sum() >= 3 and glyph[7:14, 25:33].sum() >= 3):
+        return "⌵"
+    return ""
+
+
+def depth_mark(mask):
+    """深度符号有顶横、贯穿的中竖和向下收拢的双臂。排除单独的 T、V 和一般箭头。"""
+    h, w = mask.shape
+    if h < 12 or not 0.72 * h <= w <= 1.25 * h:
+        return False
+    # 先保留完整笔画，细线在缩小时可能被最近邻跳过，此时再做面积采样。
+    if _depth_shape(cv2.resize(mask, (24, 24), interpolation=cv2.INTER_NEAREST)):
+        return True
+    return _depth_shape(cv2.resize(mask * 255, (24, 24), interpolation=cv2.INTER_AREA) > 36)
+
+
+def _depth_shape(g):
+    return (
+        g[:4].any(axis=0).sum() >= 19
+        and g[:, 10:14].any(axis=1).sum() >= 20
+        and g[12:20, :9].sum() >= 4 and g[12:20, 15:].sum() >= 4
+        and g[5:10, :8].sum() + g[5:10, 16:].sum() <= 6
+        and not g[-3:, :6].any() and not g[-3:, -6:].any()
+    )
+
+
+def _glyphs(patch, pad, height):
+    ink = (patch < 150).astype(np.uint8)
+    # 尺寸线可能与圆环或箭头端点相接。仅抹去贯穿整行的长线，再检查完整字形。
+    width = max(24, round(2.2 * height))
+    lines = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, width), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    ink[lines != 0] = 0
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    for index, (x, y, w, h, _) in enumerate(stats[1:], 1):
+        if not 0.3 * height <= h <= 1.16 * height or w > 2.55 * h:
+            continue
+        mask = (labels[y:y + h, x:x + w] == index).astype(np.uint8)
+        mark = ("Ø" if _slashed_ring(mask) else "↧" if depth_mark(mask) else _counter_mark(mask))
+        yield int(x - pad), int(w), int(h), mark
+
+
+_NUM = r"\d+(?:[.,]\d+)?"
+_PREFIX = re.compile(r"^([1-9]\d{0,2})\s*([-×xX])\s*(?=[ØDQPのO@]|\d)")
+_STEM = re.compile(rf"(?:M{_NUM}(?:\s*[-×]\s*(?:\d+[A-Za-z]|{_NUM}))?|[RØ]{_NUM}|(?:\d+×)?{_NUM}×{_NUM})")
+_ANGLE = re.compile(rf"({_NUM})\s*[×Xx]\s*({_NUM})\s*°(?:,\s*(近端|远端))?")
+_SYMBOL = re.compile(r"^[ØDQPのO@]\s*")
+
+
+def _read_depth(text, glyphs, height, *, counter=False):
+    arrows = [(x, w) for x, w, _, mark in glyphs if mark == "↧" and x > 0]
+    if len(arrows) != 1:
+        return None
+    x, w = arrows[0]
+    tail = [a for a in glyphs if a[0] >= x + w and a[2] >= 0.36 * height]
+    if not 1 <= len(tail) <= 6 or any(a[3] for a in tail):
+        return None
+    digits = [j for j, c in enumerate(text) if c.isdigit()]
+    if len(digits) <= len(tail):
+        return None
+    # 按箭头右边的完整数字个数定位分界。禁止靠小数位数猜测两段长度。
+    cut = digits[-len(tail)]
+    value = text[cut:]
+    head = re.sub(r"[VT↧]\s*$", "", text[:cut].rstrip()).rstrip()
+    head = re.sub(r"(?<=\d)\s*×\s*(?=\d)", "×", head)
+    if not re.fullmatch(_NUM, value) or not (_STEM.fullmatch(head) or (counter and re.fullmatch(_NUM, head))):
+        return None
+    if text[cut - 1] not in " VT↧":
+        # 数字连写时，任一侧缺笔或黏连都会使分界错一位。数量前缀在直径符号之前。
+        left = next((a + b for a, b, _, m in glyphs if m == "Ø" and a < x), 0)
+        before = [g for g in glyphs if left <= g[0] < x and g[2] >= 0.36 * height and not g[3]]
+        required = sum(c.isalnum() or c == "×" for c in head.removeprefix("Ø"))
+        if len(before) != required:
+            return None
+    head = re.sub(r"^(M[\d.,]+)\s*-\s*(\d+[A-Za-z])$", r"\1 - \2", head)
+    return head + " ↧" + value
+
+
+def callout(gray, box, text):
+    """只读短标注。按数量前缀定位圆环，按圆环、深度箭头的顺序分段。"""
+    l, u, r, d = box
+    vertical = d - u > r - l
+    height, width = sorted((d - u, r - l))
+    if not (0 <= l < r <= gray.shape[1] and 0 <= u < d <= gray.shape[0]):
+        return None
+    if not 15 <= height <= 180 or not 1.16 * height < width <= min(2048, 19 * height):
+        return None
+    if not (re.search(r"\d", text) and re.fullmatch(r"[\d.,°×xX* MHRØDQPのO@VT↧完全贯穿近远端-]{1,40}", text)):
+        return None
+    # 左边预留沉孔符号的位置。竖排先按阅读方向转正。
+    extra = round(0.12 * height)
+    if vertical:
+        pad = min(2 * height, gray.shape[0] - d)
+        patch = np.rot90(gray[u:d + pad, max(0, l - extra):r + extra], -1)
+    else:
+        pad = min(2 * height, l)
+        patch = gray[max(0, u - extra):d + extra, l - pad:r]
+    glyphs = sorted(_glyphs(patch, pad, height))
+    rings = [(x, w) for x, w, _, mark in glyphs if mark == "Ø" and -0.3 * height < x < width - 0.45 * height]
+    if len(rings) > 1:
+        return None
+    prefix, body = "", text
+    if rings:
+        xx, ww = rings[0]
+        if match := _PREFIX.match(body):
+            # 前缀和真实字形须一致，防止把另一处尺寸的圆环移到本行。
+            if not 0.7 * height < xx < (len(match[1]) + 2) * height:
+                return None
+            prefix = match[1] + ("-" if match[2] == "-" else " x ")
+            body = body[match.end():]
+        elif xx > 0.65 * height and not any(m in ("⌵", "⌴") for _, _, _, m in glyphs):
+            return None
+        # OCR 把直径读成前导零时，交给逐字对齐逻辑，不能在零前面直接加直径。
+        if body.startswith("0"):
+            return None
+        body = _SYMBOL.sub("", body)
+        if not re.match(r"^\d", body):
+            return None
+        body = "Ø" + body
+    marks = [(x, m) for x, w, _, m in glyphs if m in ("⌵", "⌴") and x < 0.4 * height
+             and (0 <= rings[0][0] - x - w < height if rings else 0 <= -x - w < height)]
+    mark = marks[0][1] if len(marks) == 1 else ""
+    if mark == "⌵" and rings and (angle := _ANGLE.fullmatch(body[1:])):
+        body = f"⌵ Ø{angle[1]}×{angle[2]}°" + (", " + angle[3] if angle[3] else "")
+    elif depth := _read_depth(body, glyphs, height, counter=mark == "⌴"):
+        body = ("⌴ " if mark == "⌴" else "") + depth
+    elif any(m == "↧" for _, _, _, m in glyphs):
+        return None
+    elif rings and re.fullmatch(rf"Ø{_NUM}(?:\s*(?:完全)?贯穿|\s*\*{{1,2}})?", body):
+        body = re.sub(r"\s*((?:完全)?贯穿)$", r" \1", body).replace(" *", "*")
+    else:
+        return None
+    if prefix + body == text:
+        return None
+    if mark:
+        delta = min(marks[0][0], 0)
+        box = (l, u, r, d - delta) if vertical else (l + delta, u, r, d)
+    return prefix + body, box, None
+
+
+def title_text(gray, box, text, agree):
+    """标题栏的比例、词间空格和短名称复读。只产生待复核候选。"""
+    l, u, r, d = box
+    if not (0 <= l < r <= gray.shape[1] and 0 <= u < d <= gray.shape[0]
+            and 12 <= d - u <= 180 and r - l <= 1200):
+        return text
+    patch = gray[max(0, u - 3):d + 3, max(0, l - 2):r + 2]
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((patch < 150).astype(np.uint8))
+    glyphs = sorted((int(x), int(y), int(w), int(h), i) for i, (x, y, w, h, _) in enumerate(stats[1:], 1)
+                    if h >= 0.43 * (d - u) and w <= 1.25 * h)
+    if not glyphs:
+        return text
+    compact = text.replace(" ", "")
+    if match := re.fullmatch(r"(\d+)([:.])(\d+(?:\.\d+)?)", compact):
+        left, sep, right = match.groups()
+        if len(glyphs) != len(left) + len(right.replace(".", "")):
+            return text
+        x, y, w, h, _ = glyphs[len(left) - 1]
+        after = glyphs[len(left)][0]
+        dots = [(a + c / 2, b + e / 2) for a, b, c, e, _ in stats[1:]
+                if x + 0.6 * w <= a and a + c <= after and 1 < c <= 0.22 * h and 1 < e <= 0.22 * h]
+        if sep == ".":
+            if (len(dots) != 2 or abs(dots[1][0] - dots[0][0]) > 0.2 * h
+                    or not 0.22 * h < abs(dots[1][1] - dots[0][1]) < 0.75 * h):
+                return text
+            sep = ":"
+        if left == "7":
+            # 分离斜体首字与冒号的下点，避免将其一并送进分类器。
+            x, y, w, h, i = glyphs[0]
+            if w < 0.5 * h:
+                mask = labels[y:y + h, x:x + w] == i
+                value, score = agree(np.where(mask, patch[y:y + h, x:x + w], 255).astype(np.uint8))
+                if value == "1" and score >= 0.96:
+                    left = value
+        return left + sep + right
+    if not re.fullmatch(r"[A-Za-z]{4,24}", text) or len(glyphs) != len(text):
+        return text
+    x = glyphs[0][0]
+    top = min(a[1] for a in glyphs)
+    end = max(a[0] + a[2] for a in glyphs)
+    bottom = max(a[1] + a[3] for a in glyphs)
+    if len(text) <= 8:
+        value, score = agree(patch[top:bottom, x:end])
+        if (re.fullmatch(r"[A-Za-z]+", value) and len(value) == len(text) and score >= 0.95
+                and sum(i != j for i, j in zip(value, text)) == 1):
+            text = value
+    cuts = [j for j in range(2, len(text) - 1)
+            if glyphs[j][0] - glyphs[j - 1][0] - glyphs[j - 1][2] >= 0.36 * (bottom - top)]
+    if len(cuts) == 1:
+        text = text[:cuts[0]] + " " + text[cuts[0]:]
+    return text
+
+
+_BEND = re.compile(
+    r"(Up|Down)\s*(\d{1,3})\s*([°。]?)\s*R\s*(\d+(?:[.,]\d+)?)", re.I
+)
+
+
+def bend_tokens(gray, box, text, confidence):
+    """折弯行按角度与 R 两侧的字间隙拆框。字形数量不符时保留整行。"""
+    match = _BEND.fullmatch(text)
+    if not match:
+        return []
+    l, u, r, d = box
+    vertical = d - u > r - l
+    patch = gray[u:d, l:r]
+    if vertical:
+        patch = np.rot90(patch, -1)
+    h, w = patch.shape
+    if not 12 <= h <= 160 or not 2.8 * h < w < 16 * h:
+        return []
+    _, _, stats, _ = cv2.connectedComponentsWithStats((patch < 165).astype(np.uint8))
+    chars = sorted((int(x), int(y), int(x + a), int(y + b)) for x, y, a, b, _ in stats[1:]
+                   if 0.34 * h < b <= h and 0.08 * h < a < 1.1 * h)
+    label, angle, degree, radius = match.groups()
+    digits = re.sub(r"[.,]", "", radius)
+    first = len(label)
+    letter = first + len(angle)
+    if len(chars) != letter + 1 + len(digits):
+        return []
+    start = (chars[first - 1][2] + chars[first][0]) // 2
+    prev, head = chars[letter - 1][2], chars[letter][0]
+    if not (0.14 * w < start < prev < head < w and head - prev >= 0.24 * h):
+        return []
+    small = [(x, y, a, b) for x, y, a, b, _ in stats[1:] if 1 < a < 0.35 * h and 1 < b < 0.35 * h]
+    rings = [int(x + a) for x, y, a, b in small if prev <= x and x + a < head
+             and y < 0.39 * h and 0.10 * h < a and 0.10 * h < b]
+    if not degree and len(rings) != 1:
+        return []
+    split = ((rings[0] if len(rings) == 1 else prev) + head) // 2
+    if digits == radius and len(digits) >= 2:
+        # 小数点须位于相邻数字的基线。斜体字的点可能处在前一字的外接框内。
+        places = [
+            j for j in range(1, len(digits)) for x, y, a, b in small
+            if chars[letter + j][2] - 0.22 * h <= x and x + a <= chars[letter + j + 1][0]
+            and abs(y + b - chars[letter + j][3]) < 0.08 * h
+            and 0.04 * h < a < 0.19 * h and 0.04 * h < b < 0.19 * h
+        ]
+        if len(places) == 1:
+            radius = digits[:places[0]] + "." + digits[places[0]:]
+
+    def span(a, b):
+        return (l, d - b, r, d - a) if vertical else (l + a, u, l + b, d)
+
+    return [(angle + "°", span(start, split), confidence), ("R " + radius, span(split, w), confidence)]

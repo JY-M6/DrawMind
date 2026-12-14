@@ -347,9 +347,9 @@ REGION_UNKNOWN_BASIS = "区域未判定"
 REGION_BASIS_IMAGE = "image_canvas"
 REGION_BASIS_VALUES = ("image_canvas", "keyword_only", "not_applicable")
 
-# 预测来源标记：line=实时云识别，replay=回放既有云响应，demo=演示/固定响应。
-# 三者的分数含义完全不同——混在一起报一个数，等于把演示成绩当真实效果。
-PREDICTION_MODES = ("live", "replay", "demo")
+# 预测来源标记：live=实时云识别，local=本地推理，replay=回放，demo=演示/固定响应。
+# 这些分数含义不同，必须分别标明来源。
+PREDICTION_MODES = ("live", "local", "replay", "demo")
 PREDICTION_MODE_UNKNOWN = "未标记"
 REGION_LABELS = {
     "title_block": "标题栏",
@@ -671,7 +671,7 @@ def read_predictions(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def _prediction_mode(prediction: Mapping[str, Any]) -> str:
-    """预测来源：live / replay / demo / 未标记。
+    """预测来源：live / local / replay / demo / 未标记。
 
     旧预测文件没有这个字段，不能当成 live——那会把演示成绩算成真实云成绩。
     """
@@ -1035,7 +1035,9 @@ def _disclaimer(report: Mapping[str, Any]) -> str:
 
     text = _disclaimer_base(report)
     modes = (report.get("predictions") or {}).get("modes") or {}
-    non_live = {name: count for name, count in modes.items() if name != "live"}
+    if modes.get("local"):
+        text = f"含 {modes['local']} 张本地整页推理，不能作为真实云识别成绩。{text}"
+    non_live = {name: count for name, count in modes.items() if name not in {"live", "local"}}
     if non_live:
         detail = "、".join(f"{name} {count}" for name, count in sorted(non_live.items()))
         text = f"预测来源含非实时数据（{detail}），不能作为真实云识别成绩。{text}"

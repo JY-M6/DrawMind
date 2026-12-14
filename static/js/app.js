@@ -153,8 +153,8 @@
   const libraryPrev = document.getElementById("library-prev");
   const libraryNext = document.getElementById("library-next");
 
-  const MODE_TEXT = { live: "真实识别", replay: "缓存回放", demo: "演示样例" };
-  const PROVIDER_TEXT = { demo: "内置样例", "huaweicloud-ocr": "华为云 OCR", "huaweicloud-ocr+ppocrv4": "华为云 + 本地复识" };
+  const MODE_TEXT = { local: "本地识别", live: "真实识别", replay: "缓存回放", demo: "演示样例" };
+  const PROVIDER_TEXT = { "rapidocr-ppocrv4": "本地 PP-OCRv4", demo: "内置样例", "huaweicloud-ocr": "华为云 OCR", "huaweicloud-ocr+ppocrv4": "华为云 + 本地复识" };
   // 字段类型的中文名兜底：避免在页面上直接显示英文枚举
   const FIELD_LABELS = {
     drawing_number: "图号", part_number: "零件号", title: "名称", material: "材料", scale: "比例",
@@ -606,6 +606,14 @@
         detail: "使用内置样例文本。",
       };
     }
+    if (name === "rapidocr-ppocrv4") {
+      return {
+        demo: false,
+        local: true,
+        label: "本地识别",
+        detail: "本机 PP-OCRv4 整页识别，请核对待复核的工程条目。",
+      };
+    }
     return {
       demo: false,
       label: "真实识别",
@@ -622,7 +630,7 @@
     if (!banner) return;
     const info = describeProvider(providerOf(payload));
     const sample = samples.find((item) => item.id === (snapshot ? snapshot.sampleId : ""));
-    banner.dataset.mode = info.demo ? "demo" : "live";
+    banner.dataset.mode = info.demo ? "demo" : (info.local ? "local" : "live");
     document.getElementById("result-mode-text").textContent = info.label;
     document.getElementById("result-mode-detail").textContent =
       (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail;
@@ -2294,7 +2302,7 @@
       tr.dataset.taskId = item.task_id;
       tr.dataset.version = String(item.result_version);
       [item.drawing_number, item.name, item.material, "v" + item.result_version,
-       item.mode, item.created_at].forEach((value) => {
+       MODE_TEXT[item.mode] || item.mode, item.created_at].forEach((value) => {
         const td = document.createElement("td");
         td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
         tr.appendChild(td);
