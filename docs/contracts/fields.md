@@ -105,6 +105,8 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 | `linear` | 线性尺寸 | `120±0.05 mm` | value=120，tolerance 对称 ±0.05，unit=mm |
 | `diameter` | 直径 | `4-Φ10`、`Ø32×120` | quantity=4，value=10；`Ø32×120` 记 value=32、extra_values=[120] |
 | `radius` | 半径 | `R5` | value=5 |
+| `linear`（显式深度、参考） | 深度/括号参考尺寸 | `↧ .30 ±.02`、`(.425)` | 原有线性值，分别加 `dimension_role="depth"` 或 `reference_dimension=true`；不凭字母补认箭头 |
+| `diameter`（打印界限） | 直径限值 | `Ø.045 MAX` | `limit="maximum"`，保留原文，不写成对称公差 |
 | `angle` | 角度 | `30°` | value=30 |
 | `thread` | 螺纹 | `M8×1.25-6H` | thread={nominal_diameter:8, pitch:1.25, tolerance_class:"6H", hand:null, engagement:null} |
 | `thread`（带旋合长度） | 螺纹 | `M10-6H-S` | thread={nominal_diameter:10, pitch:null, tolerance_class:"6H", hand:null, engagement:"S"} |
