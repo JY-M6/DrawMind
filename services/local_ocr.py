@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from services.cad_symbols import _counter_mark, _slashed_ring, bend_tokens, callout, depth_mark, extended_drill, recover_hole, thread_callout, title_text
-from services.cad_symbols import decimal_separator, degree_tolerance, framed_deviation
+from services.cad_symbols import decimal_separator, degree_tolerance, framed_deviation, recover_repeated_diameter
 from services.dimension_scan import missed_decimals, missed_numbers, reference_stars, split_decimals
 from services.general_tolerances import HEADER, LIMIT, below_header
 from services.guided_sizes import guided_sizes, spaced_decimal, split_sizes, touching_pair
@@ -633,6 +633,7 @@ class LocalReview:
         limits = [b for b in blocks if LIMIT.fullmatch(b["text"])]
         headers = [b for b in blocks if HEADER.fullmatch(b["text"]) and b["height"] > 0]
         changes, notes, paired = {}, {}, {}
+        repeated_holes = set()
         for b in blocks:
             key = b["block_id"]
             l, u, r, d = _box(b)
@@ -664,6 +665,10 @@ class LocalReview:
                         candidate = candidate or degree_tolerance(self.gray, (l, u, r, d), b["text"])
                         candidate = candidate or extended_drill(self.gray, (l, u, r, d), b["text"])
                         candidate = candidate or thread_callout(self.gray, (l, u, r, d), b["text"], source.polygon if source else None)
+                        if not candidate and source:
+                            candidate = recover_repeated_diameter(self.gray, (l, u, r, d), b["text"], source.polygon)
+                            if candidate:
+                                repeated_holes.add(key)
                         candidate = candidate or callout(self.gray, (l, u, r, d), b["text"])
                         if not candidate and source:
                             candidate = recover_hole(self.gray, (l, u, r, d), b["text"], source.polygon, self._agree)
@@ -713,10 +718,14 @@ class LocalReview:
                 seen.add(box)
                 x, y, right, bottom = box
                 local_id = f"local-{key}-{index + 1}"
-                block = OCRBlock(text, x, y, right - x, bottom - y, confidence, local_id, text)
+                # 本轮仅补回圈符时保持原始四点，不放大或移到邻居。
+                polygon = self.original[key].polygon if key in repeated_holes and key not in paired else None
+                block = OCRBlock(text, x, y, right - x, bottom - y, confidence, local_id, text, polygon)
                 self.extra.append(block)
                 if key in paired:
                     self.sources[local_id] = paired[key]
+                elif key in repeated_holes:
+                    self.sources[local_id] = [key]
                 result.append(block.to_dict())
                 for region in regions:
                     if key in region["block_ids"]:

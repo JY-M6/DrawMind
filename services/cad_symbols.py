@@ -508,6 +508,52 @@ def _through_zero(gray, box, text, geometry, agree):
     return (prefix + " x " if prefix else "") + "Ø" + value + " " + suffix, box, None
 
 
+_REPEATED_NOMINAL = re.compile(
+    r"([1-9]\d{0,2})\s*[×Xx]\s*((?:\d{1,6}(?:[.,]\d{1,6})?|\.\d{1,6}))"
+)
+
+
+def recover_repeated_diameter(gray, box, text, polygon):
+    """两种阈值下，数量符号与标称值间都须存在同一个完整斜圈。"""
+    match = _REPEATED_NOMINAL.fullmatch(text)
+    if not match or not polygon:
+        return None
+    left, top, right, bottom = box
+    if not (0 <= left < right <= gray.shape[1] and 0 <= top < bottom <= gray.shape[0]):
+        return None
+    try:
+        xs, ys = [p["x"] for p in polygon], [p["y"] for p in polygon]
+        extents = min(xs), min(ys), max(xs), max(ys)
+    except (TypeError, ValueError, KeyError):
+        return None
+    if (not all(0 <= x <= gray.shape[1] for x in xs)
+            or not all(0 <= y <= gray.shape[0] for y in ys)
+            or any(abs(a - b) > 2 for a, b in zip(extents, box))):
+        return None
+    geom = label_axes(polygon, vertical=bottom - top > right - left, min_aspect=1.5)
+    if geom is None:
+        return None
+    _, _, _, h = geom
+    # 不加外围 padding，避免借用相邻尺寸的直径符号。
+    patch = strip(gray, geom)
+    count, value = match.groups()
+    ring_index = len(count) + 1  # 每个数量数字、一个乘号，再到斜圈。
+    expected = ring_index + 1 + sum(char.isdigit() for char in value)
+    rings = []
+    for cutoff in (150, 202):
+        glyphs = sorted(_glyphs(patch, 0, h, cutoff=cutoff))
+        if (len(glyphs) != expected
+                or [(i, mark) for i, (_, _, _, mark) in enumerate(glyphs) if mark] != [(ring_index, "Ø")]):
+            return None
+        if any(not -0.1 * h <= b[0] - a[0] - a[1] <= 0.75 * h for a, b in zip(glyphs, glyphs[1:])):
+            return None
+        rings.append(glyphs[ring_index])
+    if any(abs(a - b) > 0.15 * h for a, b in zip(rings[0][:3], rings[1][:3])):
+        return None
+    # 只恢复可见标记，保留已读数字。几何复核不伪造模型置信度。
+    return f"{count}X Ø{value}", box, None
+
+
 def recover_hole(gray, box, text, polygon, agree):
     """整页识别遗漏斜圈或沉孔副行时，按原图字形复核。"""
     if not polygon:

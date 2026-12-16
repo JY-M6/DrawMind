@@ -1,4 +1,4 @@
-# 机械工程语义解析与校核规则规范（`rule_version: 2026.12-b0.23`）
+# 机械工程语义解析与校核规则规范（`rule_version: 2026.12-b0.25`）
 
 本文档阐述 DrawMind 工程解析引擎（`services/engineering.py`、`services/regions.py`、`services/extractor.py`）与机械可靠性校核引擎（`services/mechanical_checks.py`）的**已支持表达范围、防误报安全护栏、国标校核逻辑及严格评分口径**。
 
@@ -36,6 +36,8 @@
 ---
 
 b0.23 对显式均布角度记录数量而不是伪造线性尺寸；保留 `Cant.` 与 `pasantes` 同条表达，前后数量冲突不猜。实际使用须按[工程复核边界](engineering-review.md)把机器候选与人工确认区分。
+
+b0.24/25 增加保守的小数公差语法与数量孔注内部完整斜圈复核，参见[冻结规则与盲测结果](local-ocr-frozen-validation.md)。
 
 ## 2. 国标驱动机械校核规则（`services/mechanical_checks.py`）
 

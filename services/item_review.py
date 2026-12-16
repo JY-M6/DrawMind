@@ -18,6 +18,7 @@ _SUPPORTED_ITEM_TYPES = frozenset({"linear", "diameter", "radius", "angle", "thr
 _VALUE_KEYS = (
     "type", "raw_text", "quantity", "value", "value_text", "extra_values", "unit",
     "tolerance", "tolerance_grade", "thread", "fit_code", "roughness",
+    "limit", "dimension_role", "reference_dimension",
 )
 
 
