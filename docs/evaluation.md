@@ -33,3 +33,4 @@
 | `tools/score.py` | 输出字段/条目/定位/分区域的多维度 TP/FP/FN 与逐样本详细诊断 |
 | `tools/compare_reports.py` | 跨版本规则迭代的严格对照判定（改善 / 退化 / 分歧） |
 | `tools/parser_gap_report.py` | 离线针对真值原文逐条诊断解析规则覆盖度 |
+| `tools/audit_localization.py` | 按封存分组复算条目与定位，另列同值尺寸的联合命中；见 [Blind9 本地留出复核](blind9-validation.md) |
