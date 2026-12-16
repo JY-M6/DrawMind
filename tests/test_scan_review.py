@@ -1,4 +1,6 @@
 from io import BytesIO
+import sys
+from types import ModuleType
 
 from openpyxl import load_workbook
 from PIL import Image
@@ -57,6 +59,7 @@ def test_provider_leaves_primary_state_on_optional_failure(monkeypatch):
     raw = [[[[50, 60], [90, 60], [90, 77], [50, 77]], "40", 0.98]]
     monkeypatch.setattr("services.page_ocr.engine", lambda: (lambda *_a, **_kw: (raw, [1, 0, 1])))
     monkeypatch.setattr("services.page_ocr.needs_turn", lambda *_: False)
+    monkeypatch.setattr("services.page_ocr.version", lambda _package: "mocked-ocr")
     def fail(*a, **kw):
         raise RuntimeError("fault injected")
     monkeypatch.setattr("services.page_ocr.scan_tiles", fail)
@@ -103,7 +106,9 @@ def test_local_scan_route_review_requires_explicit_transcription_and_excel_versi
         def __init__(self, *args, **kwargs):
             pass
     monkeypatch.setattr(web, "build_ocr_provider", provider)
-    monkeypatch.setattr("services.local_ocr.LocalReview", Review)
+    mock_refine = ModuleType("services.local_ocr")
+    mock_refine.LocalReview = Review
+    monkeypatch.setitem(sys.modules, "services.local_ocr", mock_refine)
     monkeypatch.setattr("services.ocr_model.recognizer", lambda: None)
     actual_extract = web.extract_structured
     monkeypatch.setattr(web, "extract_structured",
