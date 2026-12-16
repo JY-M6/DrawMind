@@ -965,7 +965,13 @@ def _should_skip_engineering_block(
     text = str(block.get("text") or "").strip()
     if re.match(r"^(?:TOLERANCES?\s*(?:ARE|:)\s*(?:±|\+/-)|Realizar\s+roscado\b)", text, re.I):
         return True
-    if _NON_DIMENSION_NOTE.match(text):
+    # 带编号的单位声明以及明确开头的标准引用是上下文，不是视图区尺寸。
+    # 单位推断/原文仍可使用该块。不要用某张图特有的日期或标准版本号来筛数字。
+    if _NON_DIMENSION_NOTE.match(text) or re.match(
+        r"^(?:\d{1,2}\s*[.)]\s*)?(?:(?:ASME|ANSI)\s*[A-Z]\s*\d+(?:\.\d+)?"
+        r"|(?:ISO|ASTM|DIN|JIS|GB\s*/?\s*T)\s*[A-Z]?\s*\d{2,}"
+        r"|UNITS?\s*[:：])", text, re.I,
+    ):
         return True
     if region_map.get(block_id) in title_region_ids:
         if _SKIP_TITLE_METADATA_RE.fullmatch(text):

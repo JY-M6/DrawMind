@@ -87,9 +87,12 @@ DISTRIBUTED_ANGLE_RE = re.compile(
 
 LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![\d.])")
 
-# 英制图上的 .250 只在独立尺寸行放行，避免将 ±.005 或版本号的尾数拆出来。
-FRACTION_LINE_RE = re.compile(r"(?:\d{1,3}\s*[Xx]\s*)?\.\d+")
-FRACTION_VALUE_RE = re.compile(r"(?P<value>\.\d+)")
+# 只在视图区接受独立的省略前导零标注或显式深度，不从公差残片、标题或说明猜数值。
+_DECIMAL_SIZE_HEAD_RE = re.compile(
+    r"^(?P<reference>\(\s*)?(?:(?P<count>[1-9]\d{0,2})\s*[Xx]\s*)?"
+    rf"(?:(?P<depth>↧)\s*)?(?P<value>{_LENGTH})(?![\d.])"
+)
+_MATERIAL_LINE_RE = re.compile(r"^(?:MATERIAL|材料|材质)\s*:", re.I)
 SCALE_LINE_RE = re.compile(r"(?:SCALE|比例)\s*:?\s*\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?)?", re.I)
 DRILL_NOTE_RE = re.compile(r'\s*\(\s*(?:No\.\s*\d+|"[A-Z]")\s*Dril[lI]\s*\)', re.I)
 # 字母标注的钻孔只读取显式深度，不把字母转换成直径。
@@ -123,7 +126,7 @@ PIPE_THREAD_RE = re.compile(
 # 乘号后的第二个数值。后面紧跟 ° 时不算直径附加值：
 # 「⌵⌀12 × 82°」的 82 是锥角，吞成直径附加值会把角度整条丢掉。
 EXTRA_VALUE_RE = re.compile(
-    r"\s*×\s*(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))"
+    rf"\s*×\s*(?P<value>{_LENGTH})"
     r"(?![\d.])(?!,\d)(?!\s*°)"
 )
 
@@ -170,7 +173,10 @@ FIT_CODE_RE = re.compile(
     r"(?:\s*/\s*(?![MRr])(?:[A-Z]{1,2}|[a-z]{1,2})\d{1,2})?)(?![A-Za-z0-9])"
 )
 
-UNIT_RE = re.compile(r"\s*(?P<unit>mm|MM|毫米)")
+UNIT_RE = re.compile(
+    r"(?:\s*(?P<metric>mm|毫米)(?![A-Za-z0-9])|\s+(?P<imperial>in(?:ch(?:es)?)?|英寸)(?![A-Za-z0-9]))",
+    re.I,
+)
 
 # 公差或分隔符后缺少数值，例如 “120±”“Φ50 +0.02/”。
 INCOMPLETE_TAIL_HINT_RE = re.compile(
@@ -262,8 +268,8 @@ def _parse_unit(text: str, start: int) -> tuple[str | None, int]:
     match = UNIT_RE.match(text, start)
     if not match:
         return None, start
-    # mm 与“毫米”统一记为 mm；原文仍保留在 raw_text。
-    return "mm", match.end()
+    # 只有显式写出的本条单位才覆盖图纸默认；不把混用单位换算成新数值。
+    return ("inch" if match.group("imperial") else "mm"), match.end()
 
 
 def _quantity_before(
@@ -429,8 +435,13 @@ def _build_item(
             end = len(line)
     if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
         end = len(line)
-    if item_type in ("linear", "diameter", "thread") and re.fullmatch(r"\s+(?:min|max)\.", line[end:], re.I):
-        end = len(line)
+    limit = None
+    if item_type in ("linear", "diameter", "radius", "thread"):
+        bound = re.fullmatch(r"\s+(MIN|MAX)\.?", line[end:], re.I)
+        if bound:
+            end = len(line)
+            if tolerance is None and not extra_values:
+                limit = "maximum" if bound[1].casefold() == "max" else "minimum"
     # 独立尺寸的星号是脚注索引。数字间的乘号已在文本归一时处理。
     footnote = re.fullmatch(r"(?:\s+max\.)?\*{1,2}", line[end:], re.I)
     if footnote and item_type in ("diameter", "radius", "linear", "angle"):
@@ -512,10 +523,38 @@ def _build_item(
         item["value"] = _to_float(match.group("value"))
         item["value_text"] = match.group("value")
 
+    if limit is not None:
+        item["limit"] = limit
     if callout_conflict:
         item["callout_conflict"] = True
         item["review_status"] = "needs_review"
     return item, start, end
+
+
+def _single_decimal_size(line, line_index, meta):
+    """只接受一个完整的短标注；无法区分两个尺寸或备注时不补数字。"""
+    match = _DECIMAL_SIZE_HEAD_RE.match(line)
+    if not match or not (match["value"].startswith(".") or match["depth"]):
+        return None
+    item, _, end = _build_item(
+        item_type="linear", match=match, line=line, line_index=line_index, line_meta=meta,
+    )
+    tail = line[end:].strip()
+    if match["reference"]:
+        if tail != ")":
+            return None
+        item["reference_dimension"] = True
+    elif tail:
+        return None
+    # 偏差残缺时不补值；明确乘号分隔的多个标称值保留为同一条，不猜数量。
+    if item["incomplete_tail"]:
+        return None
+    if match["count"]:
+        item["quantity"] = int(match["count"])
+    if match["depth"]:
+        item["dimension_role"] = "depth"
+    item["raw_text"] = line
+    return item
 
 
 # 标识符里的数字段：图号、件号、材料牌号等。“DWG-001”“JX-2024-001”“45钢”里的数字
@@ -586,7 +625,12 @@ def parse_engineering_items(
             continue
         meta = (line_meta or [{}] * len(lines))[line_index] if line_meta else {}
         meta = meta or {}
-        if meta.get("skip_items") or SCALE_LINE_RE.fullmatch(line) or _PART_NOTE.fullmatch(line):
+        if (meta.get("skip_items") or SCALE_LINE_RE.fullmatch(line)
+                or _PART_NOTE.fullmatch(line) or _MATERIAL_LINE_RE.match(line)):
+            continue
+        if meta.get("allow_bare_number") and (item := _single_decimal_size(line, line_index, meta)):
+            item["item_id"] = f"E{len(items) + 1:02d}"
+            items.append(item)
             continue
 
         occupied: list[tuple[int, int]] = []
@@ -645,8 +689,7 @@ def parse_engineering_items(
         if re.fullmatch(r"(?:[(/][±+-]\s*\d+[.,]\d+[)\\]?|\d+/)", line):
             continue
         date_prefixed = bool(_DATE_LABEL_PREFIX_RE.match(line))
-        linear = FRACTION_VALUE_RE if bare_allowed and FRACTION_LINE_RE.fullmatch(line) else LINEAR_RE
-        for match in linear.finditer(line):
+        for match in LINEAR_RE.finditer(line):
             if any(match.start() < end and start < match.end() for start, end in occupied):
                 continue
             if any(match.start() < end and start < match.end() for start, end in non_dimension_spans):
@@ -655,7 +698,7 @@ def parse_engineering_items(
             after = line[match.end() :].lstrip()
             if re.match(r"[23]D\s+(?:print|model|view)", line[match.start():], re.I):
                 continue
-            if re.match(r"(?:evenly[- ]spaced\s+)?(?:locations?|places?|holes?)\b", after, re.I):
+            if re.match(r"(?:evenly[- ]spaced\s+)?(?:locations?|places?|holes?|surfaces?)\b", after, re.I):
                 continue
             if _GENERAL_TOL_PREFIX_RE.search(before):
                 continue
@@ -676,7 +719,6 @@ def parse_engineering_items(
             if (
                 not label_line
                 and not local
-                and linear is not FRACTION_VALUE_RE
                 and match.start() > 0
                 and (line[match.start() - 1].isalpha() or line[match.start() - 1] == "_")
             ):
