@@ -332,3 +332,52 @@ def test_legacy_workbook_has_no_release_authority():
             assert sheet.cell(2, headers.index("drawing_coverage") + 1).value == "not_signed_off"
     finally:
         book.close()
+
+
+@pytest.mark.parametrize("line", [
+    "Min 3.3% (1 in 30)", "Max 8% (1 in 12)", "1 in 20", "1.5 in 36",
+    "Fill slope 1V:1.5H", "Fill slope 2 H : 1 V", "9 %", "25％",
+    "1in20 max.slope", "1in12max.slope", "1in8 minimumgradient",
+    "SLOPE: 1in18", "minimum gradient1in25", "1in16SLOPE.",
+])
+def test_dimensionless_grade_is_not_an_inch_or_length_annotation(line):
+    assert not parse_engineering_items([line], [{"allow_bare_number": True, "block_ids": ["x"]}])
+
+
+def test_standalone_inch_label_and_real_geometry_after_route_grade_are_kept():
+    rows = parse_engineering_items([
+        "1 in", "Grade 1 in 30; Ø12 mm", "Min 3.3% (1 in 30); Ø12 mm",
+        "1in18min.slope; Ø12 mm", "SLOPE:1in18; Ø12 mm",
+    ], [{"allow_bare_number": True, "block_ids": ["x"]}] * 5)
+    assert [(q["raw_text"],q["unit"]) for q in rows] == [
+        ("1 in","inch"), ("Ø12 mm","mm"), ("Ø12 mm","mm"),
+        ("Ø12 mm","mm"), ("Ø12 mm","mm"),
+    ]
+
+
+@pytest.mark.parametrize("line", ["1 in 12 mm", "Slope: 1 in 12 mm"])
+def test_explicit_dimension_unit_on_second_value_is_not_a_grade_denominator(line):
+    rows = parse_engineering_items([line], [{"allow_bare_number": True, "block_ids": ["x"]}])
+    assert any(row["value"] == 12 and row["unit"] == "mm" for row in rows)
+
+
+def test_recognition_keeps_grade_evidence_out_of_confirmable_engineering_items(client, monkeypatch):
+    class GradeOCR(FixedOCR):
+        name = "fixture-ocr"
+
+        def recognize(self, **_):
+            return [block("rise", "Min 3.3% (1 in 30)", 70, 115, 150),
+                    block("run", "1V:1.5H", 90, 200, 75),
+                    block("compact", "1in22max.slope", 90, 265, 115),
+                    block("neighbor", "Ø12 in", 330, 220, 68)]
+
+    monkeypatch.setattr(web, "build_ocr_provider", lambda _: GradeOCR())
+    v1 = start(client)
+    assert {q["text_raw"] for q in v1["blocks"]} >= {"Min 3.3% (1 in 30)","1V:1.5H","1in22max.slope"}
+    assert {q["source_block_ids"][0] for q in v1["engineering_items"]} == {"neighbor"}
+    a = item_for(v1,"neighbor")
+    v2 = ok(patch(client,v1,"confirm",a))
+    assert len(v2["confirmed_engineering_items"]) == 1
+    assert v2["confirmed_engineering_items"][0]["unit"] == "inch"
+    assert workbook(client,v1)[1] is None
+    assert workbook(client,v2)[1] == "Ø12 in"

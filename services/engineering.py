@@ -86,6 +86,32 @@ DISTRIBUTED_ANGLE_RE = re.compile(
     rf"^(?P<count>[1-9]\d{{0,2}})\s*[×Xx]\s*(?P<value>{_LENGTH})\s*°\s*(?:均布|均分)$"
 )
 
+# Slope grades are dimensionless: "1 in 12" is not an inch label, and
+# vertical/horizontal ratios or percentages don't become lengths.
+_GRADE_NUMBER = r"(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)"
+# When OCR joins words, only interpret “in” as part of a grade if the
+# nearby text explicitly says slope/gradient. Do not hide the second
+# value of a pair such as "1 in 12 mm".
+_GRADE_DENOMINATOR_END = (
+    r"""(?![A-Za-z0-9_]|[.,][0-9]|\s*(?:["'″′°]|(?:mm|cm|m|in(?:ch(?:es)?)?|ft|feet|yds?|[µμ]m)\b))"""
+)
+_GRADE_SPAN_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.])(?:"
+    rf"{_GRADE_NUMBER}\s+in\s+{_GRADE_NUMBER}{_GRADE_DENOMINATOR_END}"
+    rf"|{_GRADE_NUMBER}\s*V\s*:\s*{_GRADE_NUMBER}\s*H"
+    rf"|{_GRADE_NUMBER}\s*H\s*:\s*{_GRADE_NUMBER}\s*V"
+    rf"|{_GRADE_NUMBER}\s*%"
+    r")(?![A-Za-z0-9_.])", re.IGNORECASE,
+)
+
+_QUALIFIED_GRADE_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.])(?P<before>{_GRADE_NUMBER}\s*in\s*{_GRADE_NUMBER})"
+    r"(?=\s*(?:(?:max(?:imum)?|min(?:imum)?)\.?\s*)?(?:slope|gradient)\b)"
+    r"|(?<![A-Za-z0-9_])(?:slope|gradient)[\s:=]*"
+    rf"(?P<after>{_GRADE_NUMBER}\s*in\s*{_GRADE_NUMBER}){_GRADE_DENOMINATOR_END}",
+    re.IGNORECASE,
+)
+
 LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![\d.])")
 
 # 只在视图区接受独立的省略前导零标注或显式深度，不从公差残片、标题或说明猜数值。
@@ -650,7 +676,11 @@ def parse_engineering_items(
             items.append(item)
             continue
 
-        occupied: list[tuple[int, int]] = []
+        occupied: list[tuple[int, int]] = [m.span() for m in _GRADE_SPAN_RE.finditer(line)]
+        occupied.extend(
+            m.span(m.lastgroup) for m in _QUALIFIED_GRADE_RE.finditer(line)
+            if m.lastgroup is not None
+        )
         candidates: list[tuple[int, re.Match[str], str]] = []
         for item_type, pattern in _SYMBOL_PATTERNS:
             for match in pattern.finditer(line):
