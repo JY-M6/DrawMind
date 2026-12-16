@@ -262,6 +262,10 @@
             <button type="button" class="field-filter" data-field-filter="not_applicable" aria-pressed="false">不适用 <span id="filter-na-count">0</span></button>
           </div>
         </div>
+        <div id="engineering-review-tools" class="field-tools" hidden>
+          <div id="engineering-review-summary" class="review-progress" role="status"></div>
+          <button type="button" class="btn" id="engineering-add">补记图面标注</button>
+        </div>
         <div id="field-list" class="field-list"></div>
       </section>
 
@@ -292,8 +296,15 @@
             <p class="candidate-note">来自相邻文字，语义可能不同。选中后仍需核对并保存修订。</p>
             <div id="candidate-list" class="candidate-list" role="list"></div>
           </section>
-          <label class="review-label" for="review-value">当前字段值</label>
+          <label class="review-label" id="review-value-label" for="review-value">当前字段值</label>
           <input id="review-value" class="review-input" type="text" autocomplete="off" maxlength="4096">
+          <div id="engineering-review-options" hidden>
+            <p id="engineering-review-note" class="candidate-note"></p>
+            <label class="review-label" for="engineering-reason">复核原因（必填）</label>
+            <input id="engineering-reason" class="review-input" type="text" maxlength="1000">
+            <button id="engineering-anchor" class="btn" type="button">在原图框选此标注</button>
+            <button id="engineering-reopen" class="btn" type="button">退回待复核</button>
+          </div>
           <div class="review-actions">
             <button id="review-confirm" class="btn" type="button">确认</button>
             <button id="review-save" class="btn btn-primary" type="button">保存修订</button>

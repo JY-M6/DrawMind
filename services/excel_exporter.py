@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,17 @@ def _snapshot_sheets(workbook, snapshot):
     """所有明细只读取调用方选定的快照，不另行查询最新任务。"""
     result = snapshot.get("result", {})
     task = snapshot.get("task", {})
+    approved = {item["item_id"]: item for item in result.get("confirmed_engineering_items", [])}
+    engineering_rows = [
+        {
+            **item,
+            "location_status": (item.get("location") or {}).get("status", "not_available"),
+            "confirmed_text": approved[item["item_id"]]["raw_text"] if item["item_id"] in approved else None,
+            "confirmed": approved.get(item["item_id"]),
+            "item_review_reason": (item.get("item_review") or {}).get("reason"),
+        }
+        for item in result.get("engineering_items", [])
+    ]
     definitions = [
         ("字段复核", result.get("fields", []), [
             ("字段ID", "field_id"), ("字段类型", "type"), ("字段名称", "type_label"),
@@ -53,15 +65,17 @@ def _snapshot_sheets(workbook, snapshot):
             ("块ID", "block_id"), ("OCR原文", "text_raw"), ("兼容文本", "text"),
             ("真实四点", "polygon"), ("左", "left"), ("上", "top"),
             ("宽", "width"), ("高", "height"), ("OCR置信度", "confidence")]),
-        ("工程条目", result.get("engineering_items", []), [
+        ("工程条目", engineering_rows, [
             ("条目ID", "item_id"), ("类型", "type"), ("原文", "raw_text"),
             ("数量", "quantity"), ("值", "value"), ("单位", "unit"),
             ("公差", "tolerance"), ("螺纹", "thread"), ("配合代号", "fit_code"),
             ("来源块", "source_block_ids"), ("OCR置信度", "ocr_confidence"),
-            ("复核状态", "review_status")]),
+            ("复核状态", "review_status"), ("定位状态", "location_status"),
+            ("待核原因代码", "review_flags"), ("人工确认原文", "confirmed_text"),
+            ("人工确认结构与位置", "confirmed"), ("人工决定原因", "item_review_reason")]),
         ("复核记录", snapshot.get("review_history", []), [
             ("修订至版本", "result_version"), ("原因", "reason"), ("修订时间UTC", "created_at"),
-            ("修改前", "before"), ("修改后", "after")]),
+            ("修改前", "before"), ("修改后", "after"), ("目标", "target"), ("动作", "action")]),
         ("人工区域", snapshot.get("manual_regions", []), [
             ("区域ID", "region_id"), ("原图四点", "polygon"), ("坐标空间", "coordinate_space"),
             ("原图宽", "image_width"), ("原图高", "image_height"),
@@ -81,6 +95,8 @@ def _snapshot_sheets(workbook, snapshot):
         ("原图宽", task.get("image_width")), ("原图高", task.get("image_height")),
         ("坐标空间", task.get("coordinate_space")), ("完整度", result.get("completeness")),
         ("说明", "Demo为预置文本演示；置信度不是准确率；空白置信度表示未提供。"),
+        ("工程条目说明", "工程条目表的原文和数值列是识别候选。仅人工确认列是逐项核对结果；不代表图纸没有漏识或已签发。"),
+        ("工程条目复核", result.get("engineering_review") or {"coverage": "not_signed_off"}),
         ("人工区域说明", "recorded_not_processed仅表示已保存，尚未执行区域重解析。"),
     ]:
         info.append([label, json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else value])
@@ -96,21 +112,23 @@ def _snapshot_sheets(workbook, snapshot):
                 sheet.cell(row, column + offset, values[offset])
 
 
-def export_excel(result: dict[str, Any], output_path: str | Path, *, snapshot=None) -> Path:
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
+def _build_workbook(result: dict[str, Any], *, snapshot=None) -> Workbook:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "结构化结果"
-    sheet.append(HEADERS)
+    headers = HEADERS.copy()
+    approved_text = None
+    if snapshot is not None:
+        headers[3] = "工程标注（仅人工确认）"
+        approved_text = [item["raw_text"] for item in result.get("confirmed_engineering_items", [])]
+    sheet.append(headers)
 
     sheet.append(
         [
             result.get("file_name", ""),
             result.get("title", ""),
             _joined(result.get("part_numbers", [])),
-            _joined(result.get("dimensions", [])),
+            _joined(result.get("dimensions", []) if approved_text is None else approved_text),
             _joined(result.get("materials", [])),
             _joined(result.get("remarks", [])),
             result.get("quantity", ""),
@@ -127,7 +145,10 @@ def export_excel(result: dict[str, Any], output_path: str | Path, *, snapshot=No
     detail = workbook.create_sheet("字段明细")
     detail.append(["字段", "结果", "说明"])
     for row in result.get("rows", []):
-        detail.append([row.get("field", ""), row.get("value", ""), "已存储结构化结果，来源与复核见字段复核表"])
+        if approved_text is not None and row.get("field") == "尺寸":
+            detail.append([headers[3], _joined(approved_text), "不含待复核候选；其它位置可能仍有漏识，见工程条目表"])
+        else:
+            detail.append([row.get("field", ""), row.get("value", ""), "已存储结构化结果，来源与复核见字段复核表"])
 
     raw = workbook.create_sheet("OCR原文")
     raw.append(["行号", "文本"])
@@ -172,5 +193,19 @@ def export_excel(result: dict[str, Any], output_path: str | Path, *, snapshot=No
         for index, width in enumerate(current_widths, start=1):
             current_sheet.column_dimensions[get_column_letter(index)].width = width
 
-    workbook.save(output_path)
+    return workbook
+
+
+def export_excel(result: dict[str, Any], output_path: str | Path, *, snapshot=None) -> Path:
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _build_workbook(result, snapshot=snapshot).save(output_path)
     return output_path
+
+
+def export_excel_stream(result: dict[str, Any], *, snapshot=None) -> BytesIO:
+    # 每次下载独立缓冲，避免同时读取同版时两个请求覆盖同一 ZIP 文件。
+    stream = BytesIO()
+    _build_workbook(result, snapshot=snapshot).save(stream)
+    stream.seek(0)
+    return stream

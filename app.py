@@ -14,11 +14,12 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 from services.cloud_input import cloud_image_error
-from services.excel_exporter import export_excel
+from services.excel_exporter import export_excel_stream
 from services.extractor import extract_structured
+from services.item_review import validate_item_patch
 from services.ocr_model import MAX_PIXELS
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
-from services.revisions import apply_patch, prepare_task, validate_patch
+from services.revisions import apply_engineering_patch, apply_patch, prepare_task, validate_patch
 from services.task_store import RevisionError, create_snapshot, list_drawings, load_snapshot, revise_snapshot
 
 app = Flask(__name__)
@@ -298,7 +299,7 @@ def recognize():
         "result": result,
         "blocks": block_payload,
     }
-    payload = prepare_task(payload)
+    payload = prepare_task(payload, enable_item_review=True)
     create_snapshot(_output_folder(), payload)
     _json_path(job_id).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
@@ -357,6 +358,21 @@ def patch_task_fields(task_id):
     return jsonify(payload)
 
 
+@app.patch("/api/tasks/<task_id>/engineering-items")
+def patch_engineering_item(task_id):
+    _validate_task_id(task_id)
+    body = request.get_json(silent=True)
+    validate_item_patch(body)
+    legacy = _load_job(task_id)
+    if legacy and legacy.get("status") != "failed" and "engineering_review" not in legacy.get("result", {}):
+        raise RevisionError("ITEM_REVIEW_UNAVAILABLE", "该历史任务需要以真实识别模式重新处理原图。", 422)
+    payload = revise_snapshot(
+        _output_folder(), task_id, body["result_version"],
+        lambda current: apply_engineering_patch(current, body), legacy=legacy,
+    )
+    return jsonify(payload)
+
+
 @app.errorhandler(RevisionError)
 def handle_revision_error(error):
     payload = {"error_code": error.code, "message": str(error), "error": str(error)}
@@ -377,12 +393,9 @@ def export(job_id: str):
         return jsonify({"error": "识别失败的任务不能导出，请重新识别。", "error_code": "JOB_FAILED", "job_id": job_id}), 409
 
     result = payload["result"]
-    _ensure_storage_dirs()
     version = payload.get("task", {}).get("result_version", 1)
-    output_path = _output_folder() / f"{job_id}_v{version}.xlsx"
-    export_excel(result, output_path, snapshot=payload)
     response = send_file(
-        output_path,
+        export_excel_stream(result, snapshot=payload),
         as_attachment=True,
         download_name=f"engineering_drawing_{job_id[:8]}_v{version}.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

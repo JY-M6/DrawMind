@@ -80,6 +80,11 @@ RADIUS_RE = re.compile(rf"(?<![A-WYZa-wyz])R\s*(?P<value>{_LENGTH})")
 
 ANGLE_RE = re.compile(r"(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))\s*°")
 
+# 书写中明确说明等分/均布时，首个数字是数量而不是长度或倒角边长。
+DISTRIBUTED_ANGLE_RE = re.compile(
+    rf"^(?P<count>[1-9]\d{{0,2}})\s*[×Xx]\s*(?P<value>{_LENGTH})\s*°\s*(?:均布|均分)$"
+)
+
 LINEAR_RE = re.compile(r"(?<![\d.])(?P<value>\d+(?:\.\d+|,\d{1,2}(?!\d))?(?!,\d{1,2}(?!\d)))(?![\d.])")
 
 # 英制图上的 .250 只在独立尺寸行放行，避免将 ±.005 或版本号的尾数拆出来。
@@ -190,6 +195,7 @@ _SYMBOL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("diameter", DIAMETER_LABEL_RE),
     ("diameter", DIAMETER_RE),
     ("radius", RADIUS_RE),
+    ("angle", DISTRIBUTED_ANGLE_RE),
     ("angle", ANGLE_RE),
 )
 
@@ -321,7 +327,7 @@ def _build_item(
         start,
         pattern=LINEAR_QUANTITY_PREFIX_RE if item_type == "linear" else QUANTITY_PREFIX_RE,
     )
-    if match.re in (REPEATED_CHAMFER_RE, CHAMFER_DIMS_RE) and match.group("count"):
+    if match.re in (REPEATED_CHAMFER_RE, CHAMFER_DIMS_RE, DISTRIBUTED_ANGLE_RE) and match.group("count"):
         quantity = int(match.group("count"))
 
     extra_values: list[float] = []
@@ -401,16 +407,25 @@ def _build_item(
         elif re.fullmatch(r"SPHERE\s+", line[:start], re.I):
             start = 0
     end = _extend_with_trailing_markers(line, end)
+    callout_conflict = False
     if item_type in ("thread", "diameter"):
         places = re.fullmatch(r"\s*TYP\s*([1-9]\d{0,2})\s*PLCS", line[end:], re.I)
         if places and quantity in (None, int(places[1])):
             quantity = int(places[1])
             end = len(line)
-        count = re.fullmatch(r"\s*Cant\.\s*([1-9]\d{0,2})(?:\s*\(pasante\))?", line[end:], re.I)
-        if count and quantity in (None, int(count[1])):
-            quantity = int(count[1])
+        count = re.fullmatch(
+            r"\s*Cant\.\s*([1-9]\d{0,2})(?:(?:\s+pasantes?|\s*\(pasantes?\)))?",
+            line[end:], re.I,
+        )
+        if count:
+            printed_count = int(count[1])
+            if quantity is None:
+                quantity = printed_count
+            elif quantity != printed_count:
+                quantity = None
+                callout_conflict = True
             end = len(line)
-        elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasante\)|pasante|Prof\.\s*\d+(?:[.,]\d+)?)", line[end:], re.I):
+        elif re.fullmatch(r"\s+(?:pasa\s+cables|\(pasantes?\)|pasantes?|Prof\.\s*\d+(?:[.,]\d+)?)", line[end:], re.I):
             end = len(line)
     if item_type in ("chamfer", "radius", "diameter") and re.fullmatch(r"\s*\(T[ií]p\.\)", line[end:], re.I):
         end = len(line)
@@ -497,6 +512,9 @@ def _build_item(
         item["value"] = _to_float(match.group("value"))
         item["value_text"] = match.group("value")
 
+    if callout_conflict:
+        item["callout_conflict"] = True
+        item["review_status"] = "needs_review"
     return item, start, end
 
 

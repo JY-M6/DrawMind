@@ -96,6 +96,15 @@
   const reviewState = document.getElementById("review-state");
   const reviewDirty = document.getElementById("review-dirty");
   const reviewValue = document.getElementById("review-value");
+  const reviewValueLabel = document.getElementById("review-value-label");
+  const engineeringTools = document.getElementById("engineering-review-tools");
+  const engineeringSummary = document.getElementById("engineering-review-summary");
+  const engineeringOptions = document.getElementById("engineering-review-options");
+  const engineeringNote = document.getElementById("engineering-review-note");
+  const engineeringReason = document.getElementById("engineering-reason");
+  const engineeringAdd = document.getElementById("engineering-add");
+  const engineeringAnchor = document.getElementById("engineering-anchor");
+  const engineeringReopen = document.getElementById("engineering-reopen");
   const reviewOriginal = document.getElementById("review-original");
   const reviewRaw = document.getElementById("review-raw");
   const reviewOrigin = document.getElementById("review-origin");
@@ -652,6 +661,7 @@
   }
 
   function fieldStatusText(field) {
+    if (field.engineeringItem && field.review_status === "not_applicable") return "已排除";
     if (emptyValue(field.value) && fieldPresence(field)) return presenceLabel(field);
     return REVIEW_TEXT[field.review_status] || "未复核";
   }
@@ -820,7 +830,9 @@
     status.textContent = fieldStatusText(field) + (candidates.length ? " · 候选" + candidates.length : "");
     status.title = candidates.length
       ? "存在 " + candidates.length + " 个候选值，默认不采用"
-      : ((field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置");
+      : (field.engineeringItem && field.locationStatus !== "located"
+        ? "无唯一定位，请核对原图"
+        : ((field.source_block_ids || []).length ? "已关联原文位置" : "未关联原文位置"));
 
     item.append(dot, name, value, status);
     item.setAttribute("aria-label", (labelOf(field) || field.field_id) + "，" +
@@ -965,6 +977,8 @@
     evidenceSource.textContent = label;
     evidenceSource.setAttribute("data-kind", kind);
     if (metricEvidence) metricEvidence.textContent = SOURCE_TEXT[kind] || "未知";
+    renderEngineeringReview();
+    updateReviewActions();
   }
 
   function setEvidenceNote(text) {
@@ -1124,7 +1138,34 @@
 
   function linkFieldEvidence(field) {
     const viewer = state.evidence.viewer;
-    if (!viewer || !field || !state.evidence.items.length) return;
+    if (!viewer || !field) return;
+    viewer.showReviewedPolygon();
+    selectEvidence(-1);
+    viewer.setHighlights([]);
+    if (field.engineeringItem) {
+      if (state.evidence.sourceKind !== "ocr") {
+        setEvidenceNote("当前没有真实原图坐标，不能确认工程标注。");
+        return;
+      }
+      const approved = field.confirmedItem && field.confirmedItem.evidence;
+      if (approved && approved.kind === "manual_region") {
+        viewer.showReviewedPolygon(approved.polygons[0]);
+        setEvidenceNote("这是该条标注经人工确认的原图框选。");
+        return;
+      }
+      const indexes = (field.locationIds || []).map((id) => state.evidence.indexById[id])
+        .filter((index) => typeof index === "number" && viewer.shapes[index]);
+      if (field.locationStatus !== "located" || !indexes.length) {
+        viewer.setHighlights(indexes, "hint");
+        setEvidenceNote("没有唯一原图位置。高亮仅为来源候选，请框选实际标注。");
+        return;
+      }
+      selectEvidence(indexes[0]);
+      viewer.setHighlights(indexes, "hint");
+      setEvidenceNote("已定位此条标注的原图证据，不按同值文字跨位置匹配。");
+      return;
+    }
+    if (!state.evidence.items.length) return;
     const ids = Array.isArray(field.source_block_ids) ? field.source_block_ids.filter(Boolean) : [];
     // 只有真实 OCR 坐标才与 source_block_ids 同源；
     // 示例标注（annotation）是另一套块，不能按 ID 硬查。
@@ -1209,6 +1250,7 @@
       : `${(averageConfidence * 100).toFixed(1)}%`;
     renderFieldList(doc.fields);
     renderTable(doc.fields);
+    renderEngineeringReview();
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
     emptyState.classList.add("hidden");
@@ -1240,6 +1282,11 @@
       const current = state.review.field
         ? updatedDoc.fields.filter(function (f) { return f.field_id === state.review.field.field_id; })[0]
         : null;
+      if (state.review.field && state.review.field.engineeringItem) {
+        clearRegion();
+        if (current) linkFieldEvidence(current);
+        else closeReview();
+      }
       if (current) openReview(current);
       if (reviewReload) reviewReload.hidden = true;
       setReviewMessage("已加载最新版本 v" + (updatedDoc.task.result_version || "?"), "ok");
@@ -1260,6 +1307,7 @@
   function missingTargetMessage(data, action) {
     const code = data && data.error_code;
     if (code === "FIELD_NOT_FOUND") return "该字段已不存在，请重新加载后再复核。";
+    if (code === "ITEM_NOT_FOUND") return "该工程条目已不存在，请重新加载后再复核。";
     if (code === "TASK_NOT_FOUND") return "该任务已不存在，请重新识别图纸。";
     return action + "未保存，请确认服务状态后重试。";
   }
@@ -1286,6 +1334,7 @@
       reviewPresence.title = presence;
     }
     if (reviewOriginal) reviewOriginal.textContent = displayValue(originalValueOf(field));
+    if (reviewValueLabel) reviewValueLabel.textContent = field.engineeringItem ? "核对后的完整标注" : "当前字段值";
     if (reviewRaw) reviewRaw.textContent = displayValue(field.raw_text);
     if (reviewOrigin) reviewOrigin.textContent = ORIGIN_TEXT[field.value_origin] || field.value_origin || "未知来源";
     if (reviewSource) {
@@ -1376,11 +1425,60 @@
   }
 
   function isReviewDirty() {
-    return !!state.review.field && reviewValue.value !== state.review.baseline;
+    const field = state.review.field;
+    return !!field && (reviewValue.value !== state.review.baseline ||
+      (field.engineeringItem && !!engineeringReason.value.trim()));
+  }
+
+  function canReviewEngineering() {
+    const doc = state.document;
+    const view = state.evidence.viewer && state.evidence.viewer.getView();
+    return !!(doc && doc.engineeringReview && doc.engineeringReview.available && state.snapshot &&
+      state.evidence.sourceKind === "ocr" && view &&
+      view.imageWidth === doc.task.image_width && view.imageHeight === doc.task.image_height);
+  }
+
+  function renderEngineeringReview() {
+    if (!engineeringTools) return;
+    const review = state.document && state.document.engineeringReview;
+    engineeringTools.hidden = !review;
+    if (!review) return;
+    engineeringSummary.textContent = "工程标注 · 已确认 " + review.confirmed_count +
+      " · 待复核 " + review.pending_count + " · 已排除 " + review.excluded_count +
+      "。逐项确认不代表全图无漏识或已签发。";
+    engineeringAdd.disabled = !canReviewEngineering() || reviewBusy;
+    engineeringAdd.title = engineeringAdd.disabled ? "需要载入本任务的真实原图" : "";
+  }
+
+  function activeItemRegion(field) {
+    const region = state.region.value;
+    const task = state.document && state.document.task;
+    return region && task && region.task_id === task.task_id &&
+      region.document_seq === documentSeq && region.item_id === field.field_id ? region : null;
   }
 
   function updateReviewActions() {
     const empty = !reviewValue || !reviewValue.value.trim();
+    const field = state.review.field;
+    if (field && field.engineeringItem) {
+      const ready = !reviewBusy && canReviewEngineering();
+      const reason = !!engineeringReason.value.trim();
+      const boxed = !!activeItemRegion(field);
+      const corrected = field.confirmedItem && field.confirmedItem.value_origin === "manual";
+      const invalid = field.reviewFlags.some((flag) =>
+        ["incomplete_expression", "quantity_conflict", "value_suspected", "tolerance_invalid"].includes(flag));
+      reviewValue.disabled = !ready;
+      engineeringReason.disabled = !ready;
+      engineeringAnchor.disabled = !ready;
+      engineeringReopen.disabled = !ready || !reason || field.newItem ||
+        !["confirmed", "not_applicable"].includes(field.review_status);
+      reviewConfirm.disabled = !ready || !reason || empty || reviewValue.value !== state.review.baseline ||
+        invalid || field.newItem || corrected || field.review_status === "confirmed" ||
+        (field.locationStatus !== "located" && !boxed);
+      reviewSave.disabled = !ready || !reason || empty || !boxed;
+      reviewNa.disabled = !ready || !reason || field.newItem || field.review_status === "not_applicable";
+      return;
+    }
     if (reviewConfirm) reviewConfirm.disabled = reviewBusy || empty || isReviewDirty();
     if (reviewSave) reviewSave.disabled = reviewBusy || empty;
     if (reviewNa) reviewNa.disabled = reviewBusy;
@@ -1390,12 +1488,14 @@
 
   function setReviewBusy(busy) {
     reviewBusy = !!busy;
-    if (reviewSave) reviewSave.textContent = reviewBusy ? "保存中…" : "保存修订";
+    if (reviewSave) reviewSave.textContent = reviewBusy ? "保存中…" :
+      (state.review.field && state.review.field.newItem ? "保存补记" : "保存修订");
+    renderEngineeringReview();
     updateReviewActions();
   }
 
   function selectReviewField(field) {
-    if (!field) return;
+    if (!field || reviewBusy) return;
     const current = state.review.field;
     if (current && current.field_id === field.field_id) {
       updateReviewDirtyState();
@@ -1407,6 +1507,7 @@
       focusReviewValue();
       return;
     }
+    if (current && current.engineeringItem) clearRegion();
     linkFieldEvidence(field);
     openReview(field);
     focusReviewValue();
@@ -1465,6 +1566,18 @@
     }
     reviewValue.value = state.review.baseline;
     state.review.candidate = null;
+    engineeringOptions.hidden = !field.engineeringItem;
+    engineeringReason.value = "";
+    reviewNa.textContent = field.engineeringItem ? "排除候选" : "不适用";
+    if (field.engineeringItem) {
+      engineeringNote.textContent = !canReviewEngineering()
+        ? "此快照未载入真实原图，不能确认标注。"
+        : (field.locationStatus === "located" ? "核对标注文字和所指位置；修订须重新框选。"
+          : "位置缺失、共用或为手工补记。须在原图逐一框选，不能按相同数字推断归属。");
+      if (field.reviewFlags.includes("low_confidence") || field.reviewFlags.includes("confidence_missing")) {
+        engineeringNote.textContent += " OCR 置信度不足或未提供。";
+      }
+    }
     setReviewBusy(false);
     reviewState.textContent = fieldStatusText(field);
     reviewState.setAttribute("data-status", field.review_status || "unreviewed");
@@ -1476,6 +1589,11 @@
   }
 
   function closeReview() {
+    if (state.review.field && state.review.field.engineeringItem) {
+      clearRegion();
+      state.evidence.viewer && state.evidence.viewer.showReviewedPolygon();
+    }
+    engineeringReason.value = "";
     state.review.field = null;
     state.review.baseline = "";
     state.review.candidate = null;
@@ -1509,7 +1627,21 @@
     const useCandidate = Object.prototype.hasOwnProperty.call(patch, "value") &&
       state.review.candidate && reviewValue.value === state.review.candidate.value;
     const reason = useCandidate ? candidateReviewReason(state.review.candidate) : "人工复核";
-    const body = Object.assign({ result_version: version, field_id: field.field_id, reason }, patch);
+    let endpoint = "/fields";
+    let body = Object.assign({ result_version: version, field_id: field.field_id, reason }, patch);
+    if (field.engineeringItem) {
+      if (!canReviewEngineering()) return;
+      const action = patch.action || (patch.review_status === "not_applicable" ? "reject" :
+        (Object.prototype.hasOwnProperty.call(patch, "value") ? (field.newItem ? "add" : "correct") : "confirm"));
+      body = { result_version: version, action, reason: engineeringReason.value.trim() };
+      if (!field.newItem) body.item_id = field.field_id;
+      if (action === "add" || action === "correct") body.expression = patch.value;
+      const region = activeItemRegion(field);
+      if (region && ["confirm", "correct", "add"].includes(action)) body.region = {
+        polygon: region.polygon, image_width: region.image_width, image_height: region.image_height,
+      };
+      endpoint = "/engineering-items";
+    }
     // 过期判定：任务已切换、文档已重渲染，或已有更新的保存请求
     const stale = function () {
       return state.document !== doc || documentSeq !== docSeq ||
@@ -1519,14 +1651,14 @@
     setReviewBusy(true);
     setReviewMessage("正在保存…");
     try {
-      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + "/fields", {
+      const response = await fetch("/api/tasks/" + encodeURIComponent(taskId) + endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await response.json().catch(function () { return {}; });
       if (stale()) return;
-      if (response.status === 409) {
+      if (response.status === 409 && data.error_code === "VERSION_CONFLICT") {
         setReviewMessage("该结果已被其他会话修订（当前版本 v" + (data.current_result_version || "?") +
                          "），请重新加载后再提交。", "error");
         if (reviewReload) reviewReload.hidden = false;
@@ -1539,7 +1671,13 @@
       if (!response.ok) throw new Error(data.message || data.error || "保存失败");
       const updatedDoc = applySnapshot(data);
       if (!updatedDoc) throw new Error("保存结果为空，请重新加载后再提交。");
-      const updated = updatedDoc.fields.filter(function (f) { return f.field_id === field.field_id; })[0];
+      const latest = Array.isArray(data.review_history) && data.review_history.at(-1);
+      const updatedId = field.newItem && latest && latest.after ? latest.after.item_id : field.field_id;
+      const updated = updatedDoc.fields.find((f) => f.field_id === updatedId);
+      if (field.engineeringItem) {
+        clearRegion();
+        if (updated) linkFieldEvidence(updated);
+      }
       openReview(updated || field);
       setReviewMessage("修订已保存（版本 " + (updatedDoc.task.result_version || version) + "）。", "ok");
     } catch (error) {
@@ -1561,6 +1699,27 @@
   });
   if (reviewCancel) reviewCancel.addEventListener("click", closeReview);
   if (reviewReload) reviewReload.addEventListener("click", reloadTask);
+  engineeringReason.addEventListener("input", () => { updateReviewDirtyState(); updateReviewActions(); });
+  engineeringReopen.addEventListener("click", () => patchField({ action: "reopen" }));
+  engineeringAnchor.addEventListener("click", () => {
+    if (!canReviewEngineering()) return;
+    clearRegion();
+    const button = document.querySelector('[data-ev="region"]');
+    button.setAttribute("aria-pressed", "true");
+    state.evidence.viewer.setRegionMode(true);
+    setMobilePane("center");
+    evidenceViewport.focus({ preventScroll: true });
+    setEvidenceNote("请框选这一处标注和必要的公差/数量尾注。");
+  });
+  engineeringAdd.addEventListener("click", () => {
+    if (!canReviewEngineering() || reviewBusy) return;
+    const field = {
+      engineeringItem: true, newItem: true, field_id: "new-engineering-item", type: "linear",
+      type_label: "补记工程标注", value: "", review_status: "needs_review",
+      value_origin: "manual", reviewFlags: [], source_block_ids: [],
+    };
+    selectReviewField(field);
+  });
 
   /* -------------------------------------------------------- 手工框选区域 */
   function setRegionMessage(text, kind) {
@@ -1580,12 +1739,14 @@
     const button = document.querySelector('[data-ev="region"]');
     if (button) button.setAttribute("aria-pressed", "false");
     if (regionBar) regionBar.hidden = true;
+    if (regionSubmit) regionSubmit.hidden = false;
     setRegionMessage("");
+    updateReviewActions();
   }
 
   async function submitRegion() {
     const region = state.region.value;
-    if (!region) return;
+    if (!region || region.item_id) return;
     const doc = state.document;
     const task = (doc && doc.task) || {};
     const taskId = task.task_id || state.jobId || "";
@@ -1732,20 +1893,28 @@
       const engineeringItems = Array.isArray(contractDoc.engineering_items)
         ? contractDoc.engineering_items
         : [];
+      const confirmed = Array.isArray(contractDoc.confirmed_engineering_items) ? contractDoc.confirmed_engineering_items : [];
+      const confirmedById = new Map(confirmed.map((item) => [item.item_id, item]));
       engineeringItems.forEach((item, index) => {
+        const approval = confirmedById.get(item.item_id);
+        const location = item.location || {};
         fields.push({
+          engineeringItem: true,
+          original_value: item.raw_text || null,
+          locationStatus: location.status || "not_available",
+          locationIds: Array.isArray(location.block_ids) ? location.block_ids.map(toBlockId) : [],
+          reviewFlags: Array.isArray(item.review_flags) ? item.review_flags : [],
+          confirmedItem: approval || null,
           field_id: item.item_id || ("E" + String(index + 1).padStart(2, "0")),
-          type: item.type || "unknown",
+          type: (approval && approval.type) || item.type || "unknown",
           type_label: item.type_label || "",
           raw_text: item.raw_text || "",
-          value: emptyValue(item.raw_text)
-            ? (item.value === null ? null : item.value)
-            : item.raw_text,
-          unit: item.unit === undefined ? null : item.unit,
+          value: approval ? approval.raw_text : (emptyValue(item.raw_text) ? item.value : item.raw_text),
+          unit: approval ? approval.unit : (item.unit === undefined ? null : item.unit),
           source_block_ids: (Array.isArray(item.source_block_ids) ? item.source_block_ids : []).map(toBlockId),
           ocr_confidence: item.ocr_confidence === undefined ? null : item.ocr_confidence,
           review_status: item.review_status || "unreviewed",
-          value_origin: item.value_origin || "ocr",
+          value_origin: (approval && approval.value_origin) || item.value_origin || "ocr",
           unit_source: "unknown",
           evidence_type: "ocr_block",
           field_status: item.field_status || item.status || "",
@@ -1843,6 +2012,8 @@
         ? payload.issues
         : (Array.isArray(result.issues) ? result.issues : []),
       completeness: payload.completeness || result.completeness || null,
+      engineeringReview: payload.engineering_review || result.engineering_review || null,
+      confirmedEngineering: payload.confirmed_engineering_items || result.confirmed_engineering_items || [],
       result,
     };
   }
@@ -1910,6 +2081,7 @@
 
     renderFieldList(doc.fields);
     renderTable(doc.fields);
+    renderEngineeringReview();
     mountEvidence(payload, snapshot, doc);
     rawText.textContent = result.raw_text || "未返回 OCR 文本";
     jsonText.textContent = JSON.stringify(payload, null, 2);
@@ -2093,15 +2265,24 @@
     },
     onRegion: (region) => {
       const taskId = (state.document && state.document.task && state.document.task.task_id) || state.jobId || "";
+      const field = state.review.field;
+      const itemId = field && field.engineeringItem && canReviewEngineering() ? field.field_id : null;
       state.region.value = Object.assign({}, region, {
         task_id: taskId,
         document_seq: documentSeq,
+        item_id: itemId,
       });
+      if (regionSubmit) regionSubmit.hidden = !!itemId;
       if (regionBar) {
         regionBar.hidden = false;
         regionInfo.textContent = "已框选 " + region.region.x0 + "," + region.region.y0 +
           " → " + region.region.x1 + "," + region.region.y1 + "（原图像素）";
-        setRegionMessage("");
+        setRegionMessage(itemId ? "已绑定当前工程条目；请在检查器确认或保存修订。" : "");
+      }
+      updateReviewActions();
+      if (itemId) {
+        setMobilePane("right");
+        focusReviewValue();
       }
     },
     onViewChange: (view) => {
@@ -2226,7 +2407,7 @@
       clearRegion();
       renderResult(payload, snapshot);
       setMobilePane("center");
-      setMessage("识别完成，结构化和 Excel 已准备就绪。", false);
+      setMessage("识别完成。工程标注是候选；复核工作簿会区分已确认和待复核结果。", false);
       showToast("识别完成");
     } catch (error) {
       URL.revokeObjectURL(snapshot.objectUrl);
@@ -2529,11 +2710,16 @@
     ];
     const seen = new Set(["title"]);
     doc.fields.forEach(function (field) {
-      if (seen.has(field.type)) return;
+      if (field.engineeringItem || field.type === "尺寸" || field.type === "dimensions" || seen.has(field.type)) return;
       seen.add(field.type);
       lines.push((labelOf(field) || field.field_id) + "：" +
                  (emptyValue(field.value) ? "-" : String(field.value)));
     });
+    lines.push("工程标注（仅人工确认，整图未签发）：");
+    const confirmed = Array.isArray(doc.confirmedEngineering) ? doc.confirmedEngineering : [];
+    if (!confirmed.length) lines.push("无已确认条目。");
+    else confirmed.forEach((item) => lines.push(item.item_id + "：" + item.raw_text));
+    if (doc.engineeringReview) lines.push("待复核候选：" + doc.engineeringReview.pending_count);
     return lines.join("\n");
   }
 

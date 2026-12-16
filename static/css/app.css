@@ -1180,3 +1180,10 @@ textarea:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 工程标注复核提示允许在窄检查器内换行。 */
+#engineering-review-tools[hidden], #engineering-review-options[hidden], #region-submit[hidden] { display: none; }
+#engineering-review-summary { white-space: normal; line-height: 1.45; margin-bottom: 4px; }
+#engineering-review-options { margin: 3px 0 6px; }
+#engineering-review-options .review-input { width: 100%; margin-bottom: 4px; }
+.ev-layer--review { pointer-events: none; }

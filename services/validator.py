@@ -44,7 +44,8 @@ from services.mechanical_checks import mechanical_findings
 # - 2026.12-b0.20：补斜排与分框偏差，复核竖排残字并恢复灰底线图对比度。
 # - 2026.12-b0.21：用可选数字模型交叉复核尺寸线上的粘连双字。
 # - 2026.12-b0.22：合并孔注与位置数量，复核倒角及斜排角度，过滤公差框误报。
-RULE_VERSION = "2026.12-b0.22"
+# - 2026.12-b0.23：明确均布角度数量与 Cant. 通孔尾缀，矛盾时不猜数量。
+RULE_VERSION = "2026.12-b0.23"
 
 # 暂定阈值：仅在开发样例上验证过触发逻辑，未用验证集标定。
 DEFAULT_LOW_CONFIDENCE = 0.9
@@ -240,6 +241,16 @@ def _check_items(
     for item in result.get("engineering_items", []) or []:
         raw_text = str(item.get("raw_text", "")).strip()
         tolerance = item.get("tolerance") or {}
+
+        if item.get("callout_conflict"):
+            issues.append(_issue(
+                rule_id="quantity_conflict",
+                severity=SEVERITY_NEEDS_REVIEW,
+                message=f"工程表达 {raw_text} 给出互相矛盾的数量。",
+                suggested_action="核对原图后人工修订，禁止自动选择其中一个数量。",
+                item_id=item.get("item_id"),
+                source_block_ids=item.get("source_block_ids"),
+            ))
 
         if INCOMPLETE_TAIL_RE.search(raw_text):
             issues.append(
