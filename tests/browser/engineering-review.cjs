@@ -90,7 +90,7 @@ const enabled = async (locator) => locator.page().waitForFunction(
 
     await page.click("#engineering-add");
     await chooseRegion(402, 268, 548, 300);
-    await page.fill("#review-value", "Ø9 Cant. 5 pasantes");
+    await page.fill("#review-value", "Ø9 mm Cant. 5 pasantes");
     const v5 = await review("#review-save", "补记独立孔注");
     assert.equal(v5.confirmed_engineering_items.at(-1).quantity, 5);
     const workbook = page.waitForEvent("download");

@@ -62,7 +62,7 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.27` |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.28` |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `default_length_unit` | 识别到的图面默认长度单位（`mm`、`cm`、`inch`）；未找到明确声明或存在冲突时为 `null`，旧快照可省略。它不是人工确认，不覆盖条目的显式单位，也不换算原数值。 |
@@ -77,6 +77,8 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 `fields` 与 `engineering_items` 均携带 `region_id`（跨块公差的条目包含两个以上来源块），与 `blocks[].region_id` 保持同源以便工作台高亮联动；当 `region_meta.degraded` 为真或处于演示模式（`basis=not_applicable`）时，区域仅作界面提示展示，不纳入区域级校核与评测分层。
 `severity` 取值为 `failed`、`needs_review`、`info`；低置信度预警与跨块配对距离支持通过规则配置项统一维护。
 
+
+本机识别可在表单中填写 `ocr_profile=scan`，默认 `standard`，非本机拒绝补读。响应在 `task.ocr_profile` 和 `result.ocr_profile` 标记所用配置；`result.scan_review` 记录补读状态与待按原图复录的数目。补读 `evidence_origin=scan_tile` 的候选不能直接确认。已有快照可以缺省这些字段。
 
 ## 工程条目复核
 

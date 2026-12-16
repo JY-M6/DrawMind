@@ -25,6 +25,7 @@ def block(key, text, left, top, width=36, score=0.98):
 
 
 class FixedOCR:
+    include_units = True
     name = "huaweicloud-ocr"
 
     def recognize(self, **_):
@@ -37,6 +38,7 @@ class FixedOCR:
             block("unknown", "Ø8", 0, 0, 0, None),
             block("partial", "Ø21±", 290, 230),
             block("conflicting", "3-Ø15 Cant. 5 pasantes", 140, 250, 150),
+            *([block("units", "UNITS: MM", 420, 350, 100)] if self.include_units else []),
         ]
 
 
@@ -133,6 +135,7 @@ def test_same_value_distinct_locations_and_version_pin(client, monkeypatch):
     approved = v3["confirmed_engineering_items"]
     assert [it["raw_text"] for it in approved] == ["Ø10", "Ø10"]
     assert [it["evidence"]["block_ids"] for it in approved] == [["left"], ["right"]]
+    assert approved[0]["unit_evidence"] == {"kind": "drawing_default", "source_block_ids": ["units"]}
     assert v3["blocks"] == v1["blocks"]
     assert ok(client.get(f"/api/tasks/{v1['job_id']}?result_version=1")) == v1
     assert workbook(client, v1)[1] is None
@@ -183,13 +186,13 @@ def test_correct_and_add_do_not_overwrite_ocr_or_create_partial_values(client, m
     assert value["raw_text"] == "Ø21±0.05 mm" and value["unit"] == "mm"
     assert value["tolerance"]["lower"] == -0.05 and value["value_origin"] == "manual"
     fail(patch(client, v2, "confirm", partial), "ITEM_CORRECTION_REQUIRED")
-    v3 = ok(patch(client, v2, "add", expression="Ø9 Cant. 5 pasantes", region=region(410, 280, 565, 301)))
+    v3 = ok(patch(client, v2, "add", expression="Ø9 mm Cant. 5 pasantes", region=region(410, 280, 565, 301)))
     new = v3["confirmed_engineering_items"][1]
     assert new["item_id"].startswith("M-")
     assert (new["quantity"], new["value"], new["value_origin"]) == (5, 9, "manual")
     assert v3["result"]["dimensions"] == doc["result"]["dimensions"]
     _, summary, rows, _ = workbook(client, v3)
-    assert summary == "Ø21±0.05 mm；Ø9 Cant. 5 pasantes"
+    assert summary == "Ø21±0.05 mm；Ø9 mm Cant. 5 pasantes"
     assert next(row for row in rows if row["条目ID"] == partial["item_id"])["原文"] == "Ø21±"
     assert next(row for row in rows if row["条目ID"] == new["item_id"])["原文"] is None
 
@@ -250,3 +253,32 @@ def test_legacy_json_fallback_does_not_grant_item_review(client, monkeypatch):
     assert "confirmed_engineering_items" not in migrated
     fail(patch(client, migrated, "confirm", item_for(migrated, "left")), "ITEM_REVIEW_UNAVAILABLE", 422)
     assert workbook(client, migrated)[1] is None
+
+
+
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_unknown_units_cannot_reach_confirmed_versions(client, monkeypatch, conflicting):
+    class NoAuthority(FixedOCR):
+        include_units = conflicting
+
+        def recognize(self, **kwargs):
+            blocks = super().recognize(**kwargs)
+            if conflicting:
+                blocks.append(block("inch", "ALL DIMENSIONS IN INCHES", 150, 350, 200))
+            return blocks
+
+    monkeypatch.setattr(web, "build_ocr_provider", lambda _: NoAuthority())
+    doc = start(client)
+    item = item_for(doc, "left")
+    assert item["unit"] is None and "length_unit_required" in item["review_flags"]
+    assert item["review_status"] == "needs_review"
+    fail(patch(client, doc, "confirm", item), "ITEM_LENGTH_UNIT_REQUIRED")
+    anchor = region(70, 74, 117, 99)
+    fail(patch(client, doc, "correct", item, expression="Ø10", region=anchor), "ITEM_LENGTH_UNIT_REQUIRED")
+    fail(patch(client, doc, "add", expression="R2", region=anchor), "ITEM_LENGTH_UNIT_REQUIRED")
+    assert ok(client.get(f"/api/tasks/{doc['job_id']}")) == doc
+    assert workbook(client, doc)[1] is None
+    revised = ok(patch(client, doc, "correct", item, expression="Ø10 mm", region=anchor))
+    assert revised["confirmed_engineering_items"][0]["unit_evidence"] == {"kind": "manual_expression"}
+    assert workbook(client, revised)[1] == "Ø10 mm"
+    assert workbook(client, doc)[1] is None
