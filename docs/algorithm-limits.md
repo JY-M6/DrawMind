@@ -1,4 +1,4 @@
-# 机械工程语义解析与校核规则规范（`rule_version: 2026.12-b0.26`）
+# 机械工程语义解析与校核规则规范（`rule_version: 2026.12-b0.27`）
 
 本文档阐述 DrawMind 工程解析引擎（`services/engineering.py`、`services/regions.py`、`services/extractor.py`）与机械可靠性校核引擎（`services/mechanical_checks.py`）的**已支持表达范围、防误报安全护栏、国标校核逻辑及严格评分口径**。
 
@@ -38,6 +38,14 @@
 b0.23 对显式均布角度记录数量而不是伪造线性尺寸；保留 `Cant.` 与 `pasantes` 同条表达，前后数量冲突不猜。实际使用须按[工程复核边界](engineering-review.md)把机器候选与人工确认区分。
 
 b0.24/25 增加保守的小数公差语法与数量孔注内部完整斜圈复核。b0.26 接纳独立印出的 `Dimensions in millimeters` 或 `Dimensions in inches`，不要求有 `ARE`。未读到声明或单位明确冲突时保持未知，已覆盖的前置否定和范围限定不作为全图默认依据。不换算原数值；自由文本中的其他限定仍须人工核对。参见[冻结规则与盲测结果](local-ocr-frozen-validation.md)。
+
+## b0.27：全图单位必须有文字依据
+
+标题栏的单独 `MM`、`CENTIMETERS`、`INCHES` 以及比例尺、仅适用于公差或局部详图的文字不再传播为默认单位。仅采纳写明适用整图的单位说明，或与明确单位标签相邻、没有别的文字隔开的值格；有冲突或无法定位依据时保持未知。API 的 `default_length_unit_evidence` 可区分声明、冲突和未知，并列出用于推断的原 OCR 块。这是机器候选的证据，不等同于工程确认，也不改图上已明确写出的条目单位。
+
+冻结 b0.26 `19aa0e1` 和 b0.27 `ea022f6`，同一 Windows 本机模型与十表 Excel 复跑。两个新来源由未看模型输出者先封存： [LulzBot 原生产图](https://devel.lulzbot.com/TAZ/2.0/production_parts/manufactured_parts/elec_case/sheet_metal_enclosure_rB.PDF)（CC BY-SA 3.0，明示毫米）、[HABS WI-324-A 第 6 张原扫描](https://www.loc.gov/resource/hhh.wi0305.sheet/?sp=6)（图形比例尺有单位、整图无默认）。图纸级判定两版均为 2/2，验证不牺牲上述声明或宁缺毋滥，不证明扫描准确率。封存计划摘要：`0a5281134d13b9cfd1c07b217ecab7f94a4db0c1cabb6b7493f13eb154a85ae8`。
+
+已见开发回归：NY‑67 混合单位和 CO‑91 原版图例不再误报整图厘米，已见 Jubilee 的明确毫米不变（1/3 → 3/3）。原始文字、数值、数量、类型与来源位置不变。两版共 10 次实跑识别和 Excel，确认列表和确认汇总均为空；739 项本机自动化测试通过。旧候选不回写，已归档版本的语义保持可查。
 
 ## 2. 国标驱动机械校核规则（`services/mechanical_checks.py`）
 

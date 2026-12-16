@@ -62,10 +62,11 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.26` |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.27` |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `default_length_unit` | 识别到的图面默认长度单位（`mm`、`cm`、`inch`）；未找到明确声明或存在冲突时为 `null`，旧快照可省略。它不是人工确认，不覆盖条目的显式单位，也不换算原数值。 |
+| `default_length_unit_evidence` | `status` 为 `declared`、`conflicting` 或 `unknown`；`unit` 同默认值；`source_block_ids` 列每个采取或冲突的声明证据。孤立单位词和局部说明不作为依据。旧快照可以省略。 |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |
 | `completeness` | `applicable_fields`、`recognized_fields`、`numerator`、`denominator`、`ratio` |
 | `regions` | 区域划分：`region_id`、`type`（title_block/technical_notes/drawing_area）、`name`（页面显示名）、`bbox`、`block_ids`、`method`、`confidence` |
