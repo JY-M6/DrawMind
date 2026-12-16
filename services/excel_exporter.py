@@ -6,8 +6,32 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+
+
+REVIEW_ARTIFACT = "review_artifact_only"
+DRAWING_COVERAGE = "not_signed_off"
+REVIEW_WARNING = "逐项确认只涉及已复核条目；不代表全图无漏识或已签发。字段完整度不是图纸覆盖率。"
+
+
+def _mark_review_artifact(workbook):
+    """Keep data columns stable; carry review-only status on every tab."""
+    for sheet in workbook.worksheets:
+        first = sheet.max_column + 1
+        for offset, (header, value) in enumerate((
+            ("artifact_kind", REVIEW_ARTIFACT), ("drawing_coverage", DRAWING_COVERAGE),
+        )):
+            sheet.cell(1, first + offset, header)
+            for row in range(2, max(2, sheet.max_row) + 1):
+                sheet.cell(row, first + offset, value)
+    summary = workbook.active
+    note_column = summary.max_column + 1
+    summary.cell(1, note_column, "未签发：复核用")
+    summary.cell(2, note_column, REVIEW_WARNING)
+    summary["D1"].comment = Comment(REVIEW_WARNING, "DrawMind")
+    return note_column
 
 
 HEADERS = [
@@ -157,6 +181,7 @@ def _build_workbook(result: dict[str, Any], *, snapshot=None) -> Workbook:
 
     if snapshot is not None:
         _snapshot_sheets(workbook, snapshot)
+    review_note_column = _mark_review_artifact(workbook)
 
     header_fill = PatternFill("solid", fgColor="1F4E78")
     header_font = Font(color="FFFFFF", bold=True)
@@ -193,6 +218,10 @@ def _build_workbook(result: dict[str, Any], *, snapshot=None) -> Workbook:
         for index, width in enumerate(current_widths, start=1):
             current_sheet.column_dimensions[get_column_letter(index)].width = width
 
+    sheet.column_dimensions[get_column_letter(review_note_column)].width = 57
+    sheet["D1"].fill = PatternFill("solid", fgColor="815800")
+    sheet.row_dimensions[2].height = 34
+    sheet.cell(1, review_note_column).fill = PatternFill("solid", fgColor="815800")
     return workbook
 
 

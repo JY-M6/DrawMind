@@ -282,3 +282,53 @@ def test_unknown_units_cannot_reach_confirmed_versions(client, monkeypatch, conf
     assert revised["confirmed_engineering_items"][0]["unit_evidence"] == {"kind": "manual_expression"}
     assert workbook(client, revised)[1] == "Ø10 mm"
     assert workbook(client, doc)[1] is None
+
+
+def test_export_with_zero_pending_remains_review_only(client, monkeypatch):
+    class OneOCR(FixedOCR):
+        def recognize(self, **kwargs):
+            return [block("left", "\u00d810 mm", 75, 80, 80)]
+
+    monkeypatch.setattr(web, "build_ocr_provider", lambda _: OneOCR())
+    v1 = start(client)
+    item, = v1["engineering_items"]
+    v2 = ok(patch(client, v1, "confirm", item))
+    assert v2["engineering_review"]["pending_count"] == 0
+    assert v2["engineering_review"]["coverage"] == "not_signed_off"
+
+    for version, expected in ((v1, None), (v2, item["raw_text"])):
+        n = version["result_version"]
+        r = client.get(f"/api/export/{version['job_id']}?result_version={n}")
+        assert r.status_code == 200
+        assert r.headers["X-DrawMind-Artifact"] == "review_artifact_only"
+        assert r.headers["X-Result-Version"] == str(n)
+        assert f"_v{n}.xlsx" in r.headers["Content-Disposition"]
+        book = load_workbook(BytesIO(r.data))
+        try:
+            assert len(book.worksheets) == 10
+            for sheet in book.worksheets:
+                headers = [cell.value for cell in sheet[1]]
+                for row in sheet.iter_rows(min_row=2, values_only=True):
+                    assert row[headers.index("artifact_kind")] == "review_artifact_only"
+                    assert row[headers.index("drawing_coverage")] == "not_signed_off"
+            summary = book.active
+            assert summary["D2"].value == expected
+            assert summary["D1"].comment and summary.cell(2, summary.max_column).value
+        finally:
+            book.close()
+        url = f"/api/tasks/{version['job_id']}?result_version={n}"
+        assert ok(client.get(url)) == version
+
+
+def test_legacy_workbook_has_no_release_authority():
+    from services.excel_exporter import export_excel_stream
+
+    book = load_workbook(export_excel_stream({"dimensions": ["42"]}))
+    try:
+        assert book.active["D2"].value == "42"
+        for sheet in book.worksheets:
+            headers = [cell.value for cell in sheet[1]]
+            assert sheet.cell(2, headers.index("artifact_kind") + 1).value == "review_artifact_only"
+            assert sheet.cell(2, headers.index("drawing_coverage") + 1).value == "not_signed_off"
+    finally:
+        book.close()

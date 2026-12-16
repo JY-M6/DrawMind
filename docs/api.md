@@ -124,3 +124,5 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 有效图片进入识别后才分配 `job_id`；若配置、云通信或解析阶段发生异常，系统会保存失败状态记录至 `outputs/{job_id}.json`（含阶段标识、`ocr_mode` 与时间戳，不含内部堆栈全文与敏感凭据），并在服务端日志中按任务编号与异常类型脱敏归档；SDK 模式下异常绝不静默回退至演示数据，确保真实结果可信赖。
 
 导出接口（`GET /api/export/{job_id}`）生成包含「结构化结果 / 字段明细 / OCR原文 / 任务信息 / 字段复核 / 校核问题 / OCR证据 / 工程条目 / 复核记录 / 人工区域」共十张工作表的同源 Excel（支持指定历史 `result_version`，工作台默认显式传入当前所见版本），复杂结构化对象自动序列化为安全文本，相关验证详情参见[成果与验收记录](progress.md)。
+
+导出的 Excel 只供复核，不是已签发的图纸。HTTP 响应带有 `X-DrawMind-Artifact: review_artifact_only`；每张工作表在原有列之后追加 `artifact_kind=review_artifact_only` 和 `drawing_coverage=not_signed_off`。待复核条目为零不表示原图无漏识。原数据列和按版本指定的下载地址不变。
