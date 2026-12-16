@@ -608,9 +608,9 @@ LENGTH_UNIT_ALIASES: dict[str, str] = {
 }
 EXPLICIT_UNIT_LINE_RE = re.compile(
     r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?(?:\s+IN\b)?|"
-    r"尺寸\s*(?:使用|采用|均为)|(?:ALL\s*DIMENSIONS\s*(?:ARE\s*)?|^\s*DIMENSIONS\s+ARE\s+)IN|TOLERANCES?\s+IN)"
-    r"\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|inch(?:es)?|"
-    r"in(?!\s*[A-Za-z0-9_(\[])|英寸)",
+    r"尺寸\s*(?:使用|采用|均为)|(?:\bALL\s*DIMENSIONS\s*(?:ARE\s*)?|^\s*DIMENSIONS\s*(?:ARE\s*)?)IN"
+    r"|TOLERANCES?\s+IN)\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|"
+    r"inch(?:es)?|in(?!\s*[A-Za-z0-9_(\[])|英寸)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 UNIT_LABEL_ONLY_RE = re.compile(
@@ -886,13 +886,14 @@ def _detect_default_length_unit(
         if not text:
             continue
         stripped = text.strip(" \t:：.")
-        if re.fullmatch(r"DIMENSIONS\s*ARE\s*IN\s*MM", stripped, re.I):
-            found_units.add("mm")
         # 纯标签块（含「UNITS IN」）本身不含单位值，单位在相邻单元格里，
         # 不能让末尾的 IN 被当成英寸缩写。
         label_only = UNIT_LABEL_ONLY_RE.fullmatch(stripped) is not None
         if not label_only:
             for match in EXPLICIT_UNIT_LINE_RE.finditer(text):
+                # “Not all dimensions in …”或“Only tolerances in …”不能当作统一图面单位。
+                if re.search(r"\b(?:not|only|reference)\s*$", text[:match.start()], re.I):
+                    continue
                 canonical = LENGTH_UNIT_ALIASES.get(match.group("unit").lower())
                 if canonical:
                     found_units.add(canonical)
@@ -1407,6 +1408,7 @@ def parse_document(
         "rows": rows,
         "fields": fields,
         "engineering_items": engineering_items,
+        "default_length_unit": default_length_unit,
         "regions": regions,
         "region_meta": region_report["meta"],
         "tolerance_pairs": tolerance_report,
