@@ -80,6 +80,8 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 
 本机识别可在表单中填写 `ocr_profile=scan`，默认 `standard`，非本机拒绝补读。响应在 `task.ocr_profile` 和 `result.ocr_profile` 标记所用配置；`result.scan_review` 记录补读状态与待按原图复录的数目。补读 `evidence_origin=scan_tile` 的候选不能直接确认。已有快照可以缺省这些字段。
 
+本机表单可选 `ocr_rotate_clockwise` 为 `0`、`90`、`180` 或 `270`，按用户明确选择旋转识别副本，默认 `0`。接口的 `task.source_image_sha256` 是上传原文件摘要，原尺寸和输出证据仍用原图坐标。非本机拒绝旋正；原图含 EXIF 旋转或是多帧时先单页正常导出。详见[原图回映复测](manual-scan-orientation.md)。
+
 ## 工程条目复核
 
 识别结果中的 `result.dimensions`、`result.rows` 尺寸行和 `engineering_items` 原文、数值仍是兼容性候选（新结果的 `result.dimensions_role` 为 `ocr_candidates`），**不能作为已确认数据使用**。只消费同版 `confirmed_engineering_items` 才能取得人工确认记录；该列表不代表整图签发。新结果附 `engineering_review`，含 `version`、`available`、`pending_count`、`confirmed_count`、`excluded_count` 和 `coverage: "not_signed_off"`。两键均在顶层和 `result` 镜像；旧快照缺省视为未确认。

@@ -4,7 +4,9 @@ import json
 import re
 import uuid
 import warnings
+from dataclasses import replace
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_file
@@ -19,6 +21,7 @@ from services.extractor import extract_structured
 from services.item_review import validate_item_patch
 from services.ocr_model import MAX_PIXELS
 from services.ocr_provider import DEMO_DRAWING_TEXT, build_ocr_provider
+from services.page_rotation import working_png
 from services.revisions import apply_engineering_patch, apply_patch, prepare_task, validate_patch
 from services.task_store import RevisionError, create_snapshot, list_drawings, load_snapshot, revise_snapshot
 
@@ -111,6 +114,35 @@ def _coordinates_within_image(block, image_width: int, image_height: int) -> boo
     return all(0 <= x <= image_width and 0 <= y <= image_height for x, y in points)
 
 
+def _restore_original_pixel_frame(result, blocks, rotation):
+    """Map every displayed geometry back; a bad block stays text-only, never clipped."""
+    mapped = []
+    invalid = 0
+    for block in blocks:
+        try:
+            mapped.append(rotation.original_block(block))
+        except (ValueError, OverflowError):
+            invalid += 1
+            mapped.append(replace(block, polygon=None, left=0.0, top=0.0, width=0.0, height=0.0))
+    for region in result.get("regions", []):
+        if not region.get("bbox"):
+            continue
+        try:
+            region["bbox"] = rotation.original_bbox(region["bbox"])
+        except (ValueError, OverflowError):
+            region["bbox"] = None
+    for key in ("image_meta", "region_meta"):
+        result.setdefault(key, {}).update(image_width=rotation.width, image_height=rotation.height)
+    result["ocr_orientation"] = {
+        "requested_clockwise": rotation.clockwise,
+        "working_width": rotation.working_size[0],
+        "working_height": rotation.working_size[1],
+        "missing_geometry_count": invalid,
+        "evidence_space": "original_pixels",
+    }
+    return mapped
+
+
 @app.get("/")
 def index():
     return render_template(
@@ -153,6 +185,11 @@ def recognize():
         return jsonify({"error": "未知识别配置。", "error_code": "OCR_PROFILE_INVALID"}), 400
     if profile == "scan" and not local_mode:
         return jsonify({"error": "扫描图补读只支持本机 OCR。", "error_code": "OCR_PROFILE_LOCAL_ONLY"}), 400
+    turn = request.form.get("ocr_rotate_clockwise", "0")
+    if turn not in {"0", "90", "180", "270"} or len(request.form.getlist("ocr_rotate_clockwise")) > 1:
+        return jsonify({"error": "旋正角度须选 0、90、180 或 270 度。", "error_code": "OCR_ROTATION_INVALID"}), 400
+    if turn != "0" and not local_mode:
+        return jsonify({"error": "手动旋正只支持本机 OCR。", "error_code": "OCR_ROTATION_LOCAL_ONLY"}), 400
     file.stream.seek(0, 2)
     byte_count = file.stream.tell()
     file.stream.seek(0)
@@ -176,6 +213,11 @@ def recognize():
                     error = cloud_image_error(image_width, image_height, byte_count)
                     if error:
                         return jsonify({"error": error, "error_code": "CLOUD_IMAGE_INVALID"}), 400
+                if turn != "0" and getattr(image, "n_frames", 1) != 1:
+                    return jsonify({
+                        "error": "多页图像不能一次旋正，请先单页导出。",
+                        "error_code": "OCR_ROTATION_SINGLE_FRAME_ONLY",
+                    }), 400
                 if cloud_mode or local_mode:
                     if image.getexif().get(274, 1) != 1:
                         # 自动旋转和坐标映射尚未验收，先拒绝可能与页面显示不一致的输入。
@@ -211,6 +253,13 @@ def recognize():
         options = {**app.config, "DRAWMIND_OCR_PROFILE": "scan"} if profile == "scan" else app.config
         provider = build_ocr_provider(options)
         image_bytes = upload_path.read_bytes()
+        original_sha = sha256(image_bytes).hexdigest()
+        rotation = None
+        work_width, work_height = image_width, image_height
+        if turn != "0":
+            stage = "手动旋正"
+            image_bytes, rotation = working_png(image_bytes, int(turn))
+            work_width, work_height = rotation.working_size
         stage = "OCR"
         blocks = provider.recognize(
             image_bytes=image_bytes,
@@ -221,12 +270,17 @@ def recognize():
         # 若按原图范围判越界会把所有占位块清零并打乱行序，因此只校验真实 OCR。
         if provider.name != "demo":
             for block in blocks:
-                if not _coordinates_within_image(block, image_width, image_height):
+                if not _coordinates_within_image(block, work_width, work_height):
                     # 越界或非法坐标不截断成假证据；原始响应仍按任务号留存。
                     block.polygon = None
                     block.left = block.top = block.width = block.height = 0.0
         raw_response = getattr(provider, "raw_response", None)
         if raw_response is not None:
+            if rotation:
+                raw_response["input_rotation"] = {
+                    "clockwise": rotation.clockwise, "coordinate_space": "ocr_working_pixels",
+                    "original_size": [image_width, image_height], "working_size": [work_width, work_height],
+                }
             # 原始识别响应仅在服务端按任务号留存。
             (_output_folder() / f"{job_id}.ocr.json").write_text(
                 json.dumps(raw_response, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -245,7 +299,7 @@ def recognize():
         result = extract_structured(
             blocks,
             filename=file.filename,
-            image_meta={"image_width": image_width, "image_height": image_height},
+            image_meta={"image_width": work_width, "image_height": work_height},
             coordinate_space=coordinate_space,
             local_review=review,
         )
@@ -257,11 +311,13 @@ def recognize():
         if profile == "scan":
             from services.scan_fusion import append_scan_items
             supplement = [b for b in getattr(provider, "scan_candidates", ())
-                          if _coordinates_within_image(b, image_width, image_height)]
+                          if _coordinates_within_image(b, work_width, work_height)]
             added = append_scan_items(result, blocks, supplement)
             blocks = [*blocks, *added]
             stats = getattr(provider, "scan_review_meta", {"status": "unavailable"})
             result["scan_review"] = {**stats, "queued_for_review": len(added)}
+        if rotation:
+            blocks = _restore_original_pixel_frame(result, blocks, rotation)
         result.update(
             {
                 "ocr_profile": profile,
@@ -307,6 +363,8 @@ def recognize():
             "provider": provider_name,
             "mode": "demo" if provider.name == "demo" else ("local" if local_mode else "live"),
             "ocr_profile": profile,
+            "ocr_rotate_clockwise": int(turn),
+            "source_image_sha256": original_sha,
             "image_width": image_width,
             "image_height": image_height,
             "coordinate_space": coordinate_space,

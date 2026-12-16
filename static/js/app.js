@@ -43,6 +43,8 @@
   const fileSize = document.getElementById("file-size");
   const demoText = document.getElementById("demo-text");
   const scanProfile = document.getElementById("scan-profile");
+  const orientationSelect = document.getElementById("ocr-orientation");
+  const requestedRotation = () => orientationSelect ? orientationSelect.value : "0";
   const wantsScanReview = () => Boolean(scanProfile && scanProfile.checked);
   const submitButton = document.getElementById("submit-button");
   const buttonLabel = submitButton.querySelector(".button-label");
@@ -651,8 +653,12 @@
         ? `扫描补读：${Number(scan.queued_for_review) || 0} 处待复录。`
         : "扫描补读未完成，保留首读结果。")
       : "";
+    const rotation = payload.result && payload.result.ocr_orientation;
+    const orientationSuffix = rotation
+      ? `识别用手动旋正 ${Number(rotation.requested_clockwise) || 0}°，证据仍在原图。`
+      : "";
     document.getElementById("result-mode-detail").textContent =
-      (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail + scanSuffix;
+      (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail + scanSuffix + orientationSuffix;
   }
 
   // 字段清单：点一行即回看该字段在原图中的证据。
@@ -2388,6 +2394,10 @@
     if (!guardTaskSwitch()) return;
     markTaskIntent();
     if (state.batch.items.length > 1) {
+      if (requestedRotation() !== "0") {
+        setMessage("各图方向可能不同，请单张选择旋正角度，或恢复批量的不旋正。", true);
+        return;
+      }
       runBatch();
       return;
     }
@@ -2411,6 +2421,8 @@
     formData.append("file", state.file);
     if (snapshot.demoText) formData.append("demo_text", snapshot.demoText);
     if (wantsScanReview()) formData.append("ocr_profile", "scan");
+    const turn = requestedRotation();
+    if (turn !== "0") formData.append("ocr_rotate_clockwise", turn);
 
     setLoading(true);
     setMessage("");

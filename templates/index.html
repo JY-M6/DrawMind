@@ -129,6 +129,14 @@
           <label class="scan-profile-option">
             <input type="checkbox" id="scan-profile"> 扫描图补读（本机，较慢；结果需复录）
           </label>
+          <label class="scan-orientation-option">扫描正文方向
+            <select id="ocr-orientation">
+              <option value="0">不旋正</option>
+              <option value="90">顺时针转 90°</option>
+              <option value="180">转 180°</option>
+              <option value="270">逆时针转 90°</option>
+            </select>
+          </label>
           {% endif %}
           <button id="submit-button" class="primary-button" type="submit">
             <span class="button-label">开始识别</span>
