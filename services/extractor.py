@@ -1320,6 +1320,10 @@ def parse_document(
         engineering_items = [
             item for item in engineering_items if item["item_id"] not in dangling
         ]
+    # 直接定位框和其它复识/原始追溯块不是同一角色。保留工程条目真正用来定位的块，
+    # 防止复读扩大框或宽的合并原块把两个同值标注当作同一处。
+    for item in engineering_items:
+        item["location_block_ids"] = list(item["source_block_ids"])
     # 跨块公差按复识后的框配对，完成后再补回合并标注所依据的每个原始块。
     if local_review is not None:
         sources = local_review.sources

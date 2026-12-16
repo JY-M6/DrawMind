@@ -136,7 +136,7 @@
     this.pointer = null;
     this.groups = {};
     var self = this;
-    ["base", "hint", "select", "hit", "region"].forEach(function (name) {
+    ["base", "hint", "select", "hit", "review", "region"].forEach(function (name) {
       self.groups[name] = svgEl("g", { "class": "ev-layer ev-layer--" + name }, self.svg);
     });
     this._bind();
@@ -177,6 +177,7 @@
     this.groups.hint.replaceChildren();
     this.groups.select.replaceChildren();
     this.groups.hit.replaceChildren();
+    this.groups.review.replaceChildren();
     this.shapes = [];
     this.items.forEach(function (item, index) {
       if (item.quad.length < 3) { self.shapes.push(null); return; }
@@ -340,7 +341,19 @@
   Viewer.prototype.zoomTo = function (index) {
     var item = this.items[index];
     if (!item || item.quad.length < 3) return this;
-    var bound = boundsOf(item.quad);
+    return this._zoomToQuad(item.quad);
+  };
+
+  Viewer.prototype.showReviewedPolygon = function (points) {
+    this.groups.review.replaceChildren();
+    var quad = toQuad({ polygon: points });
+    if (quad.length !== 4) return this;
+    svgEl("polygon", { "class": "ev-box--manual", points: pointsAttr(quad) }, this.groups.review);
+    return this._zoomToQuad(quad);
+  };
+
+  Viewer.prototype._zoomToQuad = function (quad) {
+    var bound = boundsOf(quad);
     var box = this._origin();
     var spanX = Math.max(bound.x1 - bound.x0, 1);
     var spanY = Math.max(bound.y1 - bound.y0, 1);

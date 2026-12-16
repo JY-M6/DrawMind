@@ -5,12 +5,13 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from services.extractor import FIELD_TYPE_LABELS
+from services.item_review import apply_item_patch, initialize_item_review, refresh_item_review
 from services.ocr_provider import _location_polygon
 from services.task_store import RevisionError
 from services.validator import compute_completeness, validate_result
 
 
-def prepare_task(payload):
+def prepare_task(payload, *, enable_item_review=False):
     if payload.get("status") == "failed":
         return payload
     result = payload["result"]
@@ -39,13 +40,17 @@ def prepare_task(payload):
     })
     payload["status"] = "completed"
     payload["result_version"] = 1
+    if enable_item_review and "engineering_review" not in result:
+        initialize_item_review(payload)
     return expose_result(payload)
 
 
 def expose_result(payload):
     # 保留旧result，同时给C提供同一快照的顶层结构；不维护两套独立字段。
-    for key in ("fields", "issues", "completeness", "engineering_items"):
-        payload[key] = payload["result"][key]
+    for key in ("fields", "issues", "completeness", "engineering_items",
+                "engineering_review", "confirmed_engineering_items"):
+        if key in payload["result"]:
+            payload[key] = payload["result"][key]
     return payload
 
 
@@ -141,5 +146,17 @@ def apply_patch(payload, body):
         "result_version": payload["task"]["result_version"] + 1,
         "reason": body["reason"].strip(), "created_at": datetime.now(timezone.utc).isoformat(),
         "before": before, "after": changed,
+    })
+    return expose_result(payload)
+
+
+
+def apply_engineering_patch(payload, body):
+    before, after = apply_item_patch(payload, body)
+    refresh_item_review(payload)
+    payload.setdefault("review_history", []).append({
+        "result_version": payload["task"]["result_version"] + 1,
+        "reason": body["reason"].strip(), "created_at": datetime.now(timezone.utc).isoformat(),
+        "target": "engineering_item", "action": body["action"], "before": before, "after": after,
     })
     return expose_result(payload)

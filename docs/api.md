@@ -9,6 +9,7 @@
 | GET /api/drawings | 图纸库查询与分页 | items、total、page、page_size；每任务最新成功快照 |
 | GET /api/tasks/{task_id} | 当前任务及结果 | 完整快照；可选result_version读取历史，缺失404 |
 | PATCH /api/tasks/{task_id}/fields | 基础字段复核或独立区域保存 | result_version、field_id、review_status、reason；冲突409 |
+| PATCH /api/tasks/{task_id}/engineering-items | 不覆盖 OCR 的单条工程复核 | 确认、修订、补记、排除、撤回；共享快照版本锁 |
 | POST /api/recognize | 同步上传识别 | job_id、provider、result、blocks |
 | GET /api/export/{job_id} | 结果Excel | 可选result_version；响应头及文件名标版本，缺省最新版 |
 
@@ -55,13 +56,13 @@
 
 以上是部分字段的Demo示例，非真实云响应。result实际还包含quantity、surface_treatment、voltage、wire_spec、function、raw_text、lines、rows、job_id、provider和created_at。置信度为当前块均值，缺失时可为空；Demo固定1.0不能作准确率。
 
-启用[原图局部复识](local-ocr.md)并执行时，顶层、`task` 与 `result` 中的 `provider` 统一标为 `huaweicloud-ocr+ppocrv4`，实时调用来源仍记为 `live`。系统完整保留原始云端识别块（整体 `confidence` 仍只统计云块，几何拓扑恢复的符号不填充模型置信度），新增复识块按原图像素矩形定位（示例：`{"block_id":"local-b043-2","text":".X","text_raw":".X","left":120,"top":80,"width":48,"height":28,"polygon":null,"confidence":0.81}`），`source_block_ids` 支持同时追溯复识块与原始云块，Excel 导出列保持完全向后兼容。
+启用[原图局部复识](local-ocr.md)并执行时，顶层、`task` 与 `result` 中的 `provider` 统一标为 `huaweicloud-ocr+ppocrv4`，实时调用来源仍记为 `live`。系统完整保留原始云端识别块（整体 `confidence` 仍只统计云块，几何拓扑恢复的符号不填充模型置信度），新增复识块按原图像素矩形定位（示例：`{"block_id":"local-b043-2","text":".X","text_raw":".X","left":120,"top":80,"width":48,"height":28,"polygon":null,"confidence":0.81}`），`source_block_ids` 支持同时追溯复识块与原始云块，Excel 保留十表和原始证据列；总览中的尺寸已改为仅包含人工确认的标注。
 
 B侧解析新增以下键，均为附加字段，不改变已有键的语义，字段口径见[字段与解析契约](contracts/fields.md)：
 
 | 键 | 内容 |
 | --- | --- |
-| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.22` |
+| `schema_version` / `rule_version` | 结构版本 `2026.10-b0.1`；规则版本 `2026.12-b0.23` |
 | `fields` | 基础字段列表：`type`、`value`、`raw_text`、`source_block_ids`、`ocr_confidence`、`value_origin`、`review_status` |
 | `engineering_items` | 工程条目：`type`、`raw_text`、`quantity`、`value`、`unit`、`tolerance`、`thread`、`fit_code`、`source_block_ids` |
 | `issues` | 校核问题：`issue_id`、`rule_id`、`severity`、`field_id`/`item_id`、`message`、`suggested_action` |
@@ -73,6 +74,24 @@ B侧解析新增以下键，均为附加字段，不改变已有键的语义，�
 `source_block_ids` 优先引用 `blocks[].block_id`（由服务端持久化阶段统一生成全局唯一块编号），缺失时自动按 `b{序号:03d}` 兜底。
 `fields` 与 `engineering_items` 均携带 `region_id`（跨块公差的条目包含两个以上来源块），与 `blocks[].region_id` 保持同源以便工作台高亮联动；当 `region_meta.degraded` 为真或处于演示模式（`basis=not_applicable`）时，区域仅作界面提示展示，不纳入区域级校核与评测分层。
 `severity` 取值为 `failed`、`needs_review`、`info`；低置信度预警与跨块配对距离支持通过规则配置项统一维护。
+
+
+## 工程条目复核
+
+识别结果中的 `result.dimensions`、`result.rows` 尺寸行和 `engineering_items` 原文、数值仍是兼容性候选（新结果的 `result.dimensions_role` 为 `ocr_candidates`），**不能作为已确认数据使用**。只消费同版 `confirmed_engineering_items` 才能取得人工确认记录；该列表不代表整图签发。新结果附 `engineering_review`，含 `version`、`available`、`pending_count`、`confirmed_count`、`excluded_count` 和 `coverage: "not_signed_off"`。两键均在顶层和 `result` 镜像；旧快照缺省视为未确认。
+
+`PATCH /api/tasks/{task_id}/engineering-items` 提交一个动作：
+
+```json
+{"result_version":1,"item_id":"E03","action":"confirm","reason":"已对照此处图面孔径和公差"}
+```
+
+- `confirm`：确认已有候选，须具备独立的真实原图位置；缺框、重叠或与其它候选共用原图框时须提供 `region`，原文残缺、数量冲突不允许原样确认。多个同值条目在不同位置各有自己的 ID。
+- `correct`：保留 OCR 原值，用 `expression` 提交完整文字，同时提供 `region`。选区须与原候选主框有交集（如果主框存在）；另一处应另行补记，不把位置硬移到邻近尺寸。
+- `add`：补记遗漏，不传 `item_id`，提交 `expression`、`region`，由服务端分配 ID。若文本只被部分解析或结构校核失败，拒绝确认，不截取近似值。
+- `reject` / `reopen`：排除或退回待复核，无 `expression` 或 `region`。每次成功使用同一个快照并发锁写出新版本，保留原 OCR 值和复核记录。
+
+`region` 为 `{polygon, image_width, image_height}`：四点须在该任务的原图像素范围内，不能退化或用全图覆盖；`evidence.kind` 分 `ocr_location`、`manual_region`。过期版本返回 `409 VERSION_CONFLICT` 及最新版本号，失败动作不生成版本。Demo 或没有新复核结构的历史任务返回 `422 ITEM_REVIEW_UNAVAILABLE`；原图位置、冲突或不完整表达返回可区分的 400 错误。导出 Excel 请显式传 `result_version`，并按新标题读取「工程标注（仅人工确认）」和工程条目表的人工确认列，不读取候选值作最终结果。见[复核与生产验收边界](engineering-review.md)。
 
 ## 状态码
 

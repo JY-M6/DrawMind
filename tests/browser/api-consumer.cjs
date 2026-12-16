@@ -24,7 +24,7 @@ const context = {
   document: { getElementById: element }, window: { innerWidth: 1400 },
   MODE_TEXT: { live: "真实识别", demo: "演示样例" },
   REQUIRED_FIELDS: ["title", "part_numbers", "dimensions", "materials", "remarks"],
-  renderFieldList() {}, renderTable() {}, mountEvidence() {},
+  renderFieldList() {}, renderTable() {}, renderEngineeringReview() {}, mountEvidence() {},
   normalizeQuad: require(path.join(root, "static/js/evidence.js")).DrawMindEvidence.normalizeQuad,
   toQuad: require(path.join(root, "static/js/evidence.js")).DrawMindEvidence.toQuad,
 };

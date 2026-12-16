@@ -118,6 +118,8 @@ issues = validate_result(result, {"low_confidence_threshold": 0.9})
 > 封存真值的条目可选带 **`region`** 语义标签（`title_block` / `technical_notes` /
 > `drawing_area`），供区域级评测分桶；不写就进「未标注」，不从 `region_id` 或坐标反推。
 
+工程条目按位置编号，不按同值去重。`source_block_ids` 保留全部可追溯来源，`location.block_ids` 单独记录直接定位块，`location.status` 区分已定位、歧义、缺失、人工和不可用。位置不清或低/无置信的候选只供复核；人工当前值及其位置在同版 `confirmed_engineering_items`，保留 OCR 原值不覆盖。该列表不表示整图签发。详见[工程条目 API](../api.md#工程条目复核)。
+
 ### 公差
 
 | 写法 | kind | upper | lower |
