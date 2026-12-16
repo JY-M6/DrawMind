@@ -96,6 +96,10 @@ const enabled = async (locator) => locator.page().waitForFunction(
     const workbook = page.waitForEvent("download");
     await page.click("#export-button");
     assert.match((await workbook).suggestedFilename(), /_v5\.xlsx$/);
+    const draftExport = await page.request.get(origin + "/api/export/" + v1.job_id + "?result_version=5");
+    assert.equal(draftExport.status(), 200);
+    assert.equal(draftExport.headers()["x-drawmind-artifact"], "review_artifact_only");
+    assert.equal(draftExport.headers()["x-result-version"], "5");
 
     const base = "/api/tasks/" + v1.job_id;
     const race = await page.request.patch(origin + base + "/engineering-items", {

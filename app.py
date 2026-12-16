@@ -16,7 +16,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 from services.cloud_input import cloud_image_error
-from services.excel_exporter import export_excel_stream
+from services.excel_exporter import REVIEW_ARTIFACT, export_excel_stream
 from services.extractor import extract_structured
 from services.item_review import validate_item_patch
 from services.ocr_model import MAX_PIXELS
@@ -476,6 +476,7 @@ def export(job_id: str):
     )
     response.headers["X-Result-Version"] = str(version)
     response.headers["X-Task-Id"] = job_id
+    response.headers["X-DrawMind-Artifact"] = REVIEW_ARTIFACT
     return response
 
 
