@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from services.textnorm import normalize_line
+from services.explicit_length import ambiguous_quoted_length, explicit_length
 
 # 尺寸类标签行允许提取裸数字；其它行必须带工程符号，避免把图号、比例、日期当尺寸。
 DIMENSION_LABEL_RE = re.compile(
@@ -627,6 +628,22 @@ def parse_engineering_items(
         meta = meta or {}
         if (meta.get("skip_items") or SCALE_LINE_RE.fullmatch(line)
                 or _PART_NOTE.fullmatch(line) or _MATERIAL_LINE_RE.match(line)):
+            continue
+        if meta.get("allow_bare_number") and (measurement := explicit_length(line)):
+            value, unit = measurement
+            ids = list(meta.get("block_ids", []))
+            items.append({
+                "item_id": f"E{len(items) + 1:02d}", "type": "linear",
+                "raw_text": line, "raw_line": line, "line_index": line_index,
+                "quantity": None, "value": float(value), "value_text": str(value),
+                "extra_values": [], "unit": unit, "tolerance": None,
+                "tolerance_grade": None, "incomplete_tail": False, "thread": None,
+                "fit_code": None, "source_block_ids": ids,
+                "ocr_confidence": meta.get("confidence"), "value_origin": "ocr",
+                "review_status": "unreviewed" if ids else "needs_review",
+            })
+            continue
+        if ambiguous_quoted_length(line):
             continue
         if meta.get("allow_bare_number") and (item := _single_decimal_size(line, line_index, meta)):
             item["item_id"] = f"E{len(items) + 1:02d}"

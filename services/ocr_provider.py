@@ -417,7 +417,7 @@ def build_ocr_provider(config: Mapping[str, Any]) -> OCRProvider:
     if mode == "local":
         from services.page_ocr import LocalPageOCRProvider
 
-        return LocalPageOCRProvider()
+        return LocalPageOCRProvider(scan_review=config.get("DRAWMIND_OCR_PROFILE") == "scan")
     if mode in {"demo", "mock", "offline"}:
         return DemoOCRProvider()
     if mode in {"sdk", "huawei", "huaweicloud", "cloud"}:

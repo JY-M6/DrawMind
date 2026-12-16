@@ -125,6 +125,11 @@
           <p id="process-note" class="process-note"></p>
         </div>
         <form id="recognize-form">
+          {% if ocr_mode|trim|lower == 'local' %}
+          <label class="scan-profile-option">
+            <input type="checkbox" id="scan-profile"> 扫描图补读（本机，较慢；结果需复录）
+          </label>
+          {% endif %}
           <button id="submit-button" class="primary-button" type="submit">
             <span class="button-label">开始识别</span>
             <span class="button-spinner hidden"></span>

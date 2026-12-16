@@ -42,6 +42,8 @@
   const fileName = document.getElementById("file-name");
   const fileSize = document.getElementById("file-size");
   const demoText = document.getElementById("demo-text");
+  const scanProfile = document.getElementById("scan-profile");
+  const wantsScanReview = () => Boolean(scanProfile && scanProfile.checked);
   const submitButton = document.getElementById("submit-button");
   const buttonLabel = submitButton.querySelector(".button-label");
   const buttonSpinner = submitButton.querySelector(".button-spinner");
@@ -459,11 +461,12 @@
     return true;
   }
 
-  async function recognizeBatchItem(item) {
+  async function recognizeBatchItem(item, scan) {
     const formData = new FormData();
     formData.append("file", item.file);
     const demo = demoText ? demoText.value : "";
     if (demo) formData.append("demo_text", demo);
+    if (scan) formData.append("ocr_profile", "scan");
     const response = await fetch("/api/recognize", { method: "POST", body: formData });
     const payload = await response.json().catch(function () { return {}; });
     if (!response.ok) throw new Error(payload.error || "识别失败");
@@ -479,6 +482,7 @@
       return;
     }
     const runId = ++batchRunSeq;
+    const scan = wantsScanReview();
     const intentSeq = taskIntentSeq;
     const isCurrentRun = () => state.batch.runId === runId &&
       state.batch.items === queueItems && taskIntentSeq === intentSeq;
@@ -495,7 +499,7 @@
       item.error = "";
       renderBatch();
       try {
-        const payload = await recognizeBatchItem(item);
+        const payload = await recognizeBatchItem(item, scan);
         // 队列被清空、任务意图变化或另一轮批量启动后，旧响应只能丢弃。
         if (!isCurrentRun()) return;
         item.payload = payload;
@@ -641,8 +645,14 @@
     const sample = samples.find((item) => item.id === (snapshot ? snapshot.sampleId : ""));
     banner.dataset.mode = info.demo ? "demo" : (info.local ? "local" : "live");
     document.getElementById("result-mode-text").textContent = info.label;
+    const scan = payload.result && payload.result.scan_review;
+    const scanSuffix = scan
+      ? (scan.status === "completed"
+        ? `扫描补读：${Number(scan.queued_for_review) || 0} 处待复录。`
+        : "扫描补读未完成，保留首读结果。")
+      : "";
     document.getElementById("result-mode-detail").textContent =
-      (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail;
+      (sample ? `来源：示例图纸「${sample.name}」。` : "") + info.detail + scanSuffix;
   }
 
   // 字段清单：点一行即回看该字段在原图中的证据。
@@ -1466,7 +1476,8 @@
       const boxed = !!activeItemRegion(field);
       const corrected = field.confirmedItem && field.confirmedItem.value_origin === "manual";
       const invalid = field.reviewFlags.some((flag) =>
-        ["incomplete_expression", "quantity_conflict", "value_suspected", "tolerance_invalid"].includes(flag));
+        ["incomplete_expression", "quantity_conflict", "value_suspected", "tolerance_invalid",
+         "length_unit_required", "scan_tile_needs_transcription"].includes(flag));
       reviewValue.disabled = !ready;
       engineeringReason.disabled = !ready;
       engineeringAnchor.disabled = !ready;
@@ -1475,11 +1486,17 @@
       reviewConfirm.disabled = !ready || !reason || empty || reviewValue.value !== state.review.baseline ||
         invalid || field.newItem || corrected || field.review_status === "confirmed" ||
         (field.locationStatus !== "located" && !boxed);
+      reviewConfirm.title = field.reviewFlags.includes("length_unit_required")
+        ? "请对照原图修订并写明长度单位；无法确认时保留待复核。"
+        : (field.reviewFlags.includes("scan_tile_needs_transcription") ? "请框选原图并复录扫描补读项。" : "");
       reviewSave.disabled = !ready || !reason || empty || !boxed;
       reviewNa.disabled = !ready || !reason || field.newItem || field.review_status === "not_applicable";
       return;
     }
-    if (reviewConfirm) reviewConfirm.disabled = reviewBusy || empty || isReviewDirty();
+    if (reviewConfirm) {
+      reviewConfirm.title = "";
+      reviewConfirm.disabled = reviewBusy || empty || isReviewDirty();
+    }
     if (reviewSave) reviewSave.disabled = reviewBusy || empty;
     if (reviewNa) reviewNa.disabled = reviewBusy;
     if (reviewValue) reviewValue.disabled = reviewBusy;
@@ -2393,6 +2410,7 @@
     const formData = new FormData();
     formData.append("file", state.file);
     if (snapshot.demoText) formData.append("demo_text", snapshot.demoText);
+    if (wantsScanReview()) formData.append("ocr_profile", "scan");
 
     setLoading(true);
     setMessage("");

@@ -21,7 +21,10 @@ _DASH_VARIANTS = ("－", "–", "—", "−")
 def normalize_line(line: str) -> str:
     """归一单行文本：全半角、直径符号、数字间乘号、空白。"""
 
-    line = unicodedata.normalize("NFKC", str(line or ""))
+    line = str(line or "")
+    # Preserve the whole-part boundary in an explicitly quoted mixed fraction.
+    line = re.sub(r"(?<=[0-9])([¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])(?=\s*[\"″”′'])", r" \1", line)
+    line = unicodedata.normalize("NFKC", line)
     for symbol in DIAMETER_SYMBOLS:
         line = line.replace(symbol, "Ø")
     for dash in _DASH_VARIANTS:

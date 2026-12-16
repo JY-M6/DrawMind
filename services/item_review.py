@@ -14,6 +14,8 @@ from services.validator import DEFAULT_LOW_CONFIDENCE, validate_result
 REVIEW_VERSION = 1
 _SAME_LOCATION = 0.8
 _BLOCKING = frozenset({"incomplete_expression", "value_suspected", "tolerance_invalid"})
+_LENGTH_TYPES = frozenset({"linear", "diameter", "radius", "chamfer", "tolerance"})
+_LENGTH_UNITS = frozenset({"mm", "cm", "m", "inch"})
 _SUPPORTED_ITEM_TYPES = frozenset({"linear", "diameter", "radius", "angle", "thread", "roughness", "chamfer"})
 _VALUE_KEYS = (
     "type", "raw_text", "quantity", "value", "value_text", "extra_values", "unit",
@@ -137,8 +139,12 @@ def initialize_item_review(payload):
             flags.append("location_" + location["status"])
         if item.get("callout_conflict"):
             flags.append("quantity_conflict")
+        if item.get("evidence_origin") == "scan_tile":
+            flags.append("scan_tile_needs_transcription")
         if item.get("incomplete_tail"):
             flags.append("incomplete_expression")
+        if _requires_length_unit(item) and item.get("unit") not in _LENGTH_UNITS:
+            flags.append("length_unit_required")
         item["location"] = location
         item["review_flags"] = list(dict.fromkeys(flags))
         item["review_status"] = "needs_review" if flags else "unreviewed"
@@ -297,6 +303,35 @@ def _guard_duplicate(item_id, value, anchor, items):
             raise RevisionError("DUPLICATE_ITEM_LOCATION", "这处原图位置已有确认条目。请复核其位置，不能把同一处重复计入。")
 
 
+def _requires_length_unit(value):
+    kind = value.get("type")
+    return kind in _LENGTH_TYPES and not (kind == "tolerance" and value.get("unit") == "deg")
+
+
+def _require_length_unit(value, *, explicit_value=None, result=None):
+    if not _requires_length_unit(value):
+        return
+    unit = value.get("unit")
+    if unit in _LENGTH_UNITS:
+        if result is None:
+            value["unit_evidence"] = {"kind": "manual_expression"}
+            return
+        if explicit_value and explicit_value.get("unit") == unit:
+            value["unit_evidence"] = {"kind": "callout"}
+            return
+        declaration = result.get("default_length_unit_evidence") or {}
+        if (declaration.get("status") == "declared" and declaration.get("unit") == unit
+                and declaration.get("source_block_ids")):
+            value["unit_evidence"] = {
+                "kind": "drawing_default", "source_block_ids": list(declaration["source_block_ids"]),
+            }
+            return
+    raise RevisionError(
+        "ITEM_LENGTH_UNIT_REQUIRED",
+        "缺少可核对的长度单位。请对照原图修订并写明支持的单位；无法确认时保留待复核。",
+    )
+
+
 def apply_item_patch(payload, body):
     result, task = payload["result"], payload["task"]
     frame = _frame(task)
@@ -321,19 +356,24 @@ def apply_item_patch(payload, body):
             previous = item.get("item_review") or {}
             if item.get("value_origin") == "manual" or previous.get("action") in {"correct", "add"}:
                 raise RevisionError("ITEM_CORRECTION_REQUIRED", "请保存完整的人工修订文本，不能切回原 OCR 值。")
+            if item.get("evidence_origin") == "scan_tile":
+                raise RevisionError("SCAN_EVIDENCE_TRANSCRIPTION_REQUIRED", "扫描补读不能原样确认，请在原图框选后复录完整尺寸。")
             if (
                 not item.get("raw_text") or item.get("quantity") == 0 or
                 _BLOCKING.intersection(item.get("review_flags", [])) or item.get("callout_conflict")
                 or item.get("incomplete_tail") or not _all_values_finite(item)
             ):
                 raise RevisionError("ITEM_CORRECTION_REQUIRED", "候选残缺或冲突，不能原样确认。请核对原图再修订。")
+            explicit_value = None
             if item.get("type") in _SUPPORTED_ITEM_TYPES:
-                _expression(item["raw_text"])
+                explicit_value = _expression(item["raw_text"])
             elif item.get("type") != "tolerance" or not item.get("tolerance"):
                 raise RevisionError("UNSUPPORTED_ITEM_EXPRESSION", "该条目无法完整确认，请核对原图和支持的标注类型。")
             value = _pick_value(item)
+            _require_length_unit(value, explicit_value=explicit_value, result=result)
         else:
             value = _expression(body["expression"])
+            _require_length_unit(value)
         anchor = _make_anchor(item, body, payload.get("blocks", []), frame)
         key = item["item_id"] if item else "M-" + uuid4().hex
         _guard_duplicate(key, value, anchor, items)

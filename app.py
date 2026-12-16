@@ -148,6 +148,11 @@ def recognize():
     mode = str(app.config["HUAWEI_MODE"]).strip().lower()
     cloud_mode = mode in {"sdk", "huawei", "huaweicloud", "cloud"}
     local_mode = mode == "local"
+    profile = request.form.get("ocr_profile", "standard")
+    if profile not in {"standard", "scan"} or len(request.form.getlist("ocr_profile")) > 1:
+        return jsonify({"error": "未知识别配置。", "error_code": "OCR_PROFILE_INVALID"}), 400
+    if profile == "scan" and not local_mode:
+        return jsonify({"error": "扫描图补读只支持本机 OCR。", "error_code": "OCR_PROFILE_LOCAL_ONLY"}), 400
     file.stream.seek(0, 2)
     byte_count = file.stream.tell()
     file.stream.seek(0)
@@ -203,7 +208,8 @@ def recognize():
                 refine = False
                 app.logger.info("图像超出局部复识范围，仅使用云结果：job_id=%s", job_id)
             stage = "初始化"
-        provider = build_ocr_provider(app.config)
+        options = {**app.config, "DRAWMIND_OCR_PROFILE": "scan"} if profile == "scan" else app.config
+        provider = build_ocr_provider(options)
         image_bytes = upload_path.read_bytes()
         stage = "OCR"
         blocks = provider.recognize(
@@ -248,8 +254,17 @@ def recognize():
             blocks = [*blocks, *review.extra]
             if cloud_mode:
                 provider_name += "+ppocrv4"
+        if profile == "scan":
+            from services.scan_fusion import append_scan_items
+            supplement = [b for b in getattr(provider, "scan_candidates", ())
+                          if _coordinates_within_image(b, image_width, image_height)]
+            added = append_scan_items(result, blocks, supplement)
+            blocks = [*blocks, *added]
+            stats = getattr(provider, "scan_review_meta", {"status": "unavailable"})
+            result["scan_review"] = {**stats, "queued_for_review": len(added)}
         result.update(
             {
+                "ocr_profile": profile,
                 "job_id": job_id,
                 "provider": provider_name,
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -291,6 +306,7 @@ def recognize():
             # provider/mode 必须随 task 下发：前端一旦看到 task 就不再回填默认值。
             "provider": provider_name,
             "mode": "demo" if provider.name == "demo" else ("local" if local_mode else "live"),
+            "ocr_profile": profile,
             "image_width": image_width,
             "image_height": image_height,
             "coordinate_space": coordinate_space,
