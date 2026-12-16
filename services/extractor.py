@@ -606,15 +606,25 @@ LENGTH_UNIT_ALIASES: dict[str, str] = {
     "in": "inch",
     "英寸": "inch",
 }
+_LENGTH_UNIT_CELL_LABEL_RE = (
+    r"(?:尺寸单位|线性单位|单位|(?:(?:LINEAR|LENGTH|DIMENSION(?:AL)?)\s+)?UNITS?(?:\s+OF\s+MEASURE)?)"
+)
 EXPLICIT_UNIT_LINE_RE = re.compile(
-    r"(?:单位|尺寸单位|线性单位|UNITS?(?:\s+OF\s+MEASURE)?(?:\s+IN\b)?|"
-    r"尺寸\s*(?:使用|采用|均为)|(?:\bALL\s*DIMENSIONS\s*(?:ARE\s*)?|^\s*DIMENSIONS\s*(?:ARE\s*)?)IN"
-    r"|TOLERANCES?\s+IN)\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|"
+    r"(?:^|(?<=[.;!?。；]))\s*(?:\d{1,2}[.)]\s*)?"
+    r"(?:(?:GENERAL\s+NOTES?|NOTES?|说明|备注)\s*[:：]\s*)?"
+    r"(?:(?:UNLESS\s+OTHERWISE\s+(?:SPECIFIED|NOTED|INDICATED))\s*[,;:]?\s*)?"
+    rf"(?:{_LENGTH_UNIT_CELL_LABEL_RE}(?:\s+IN\b)?|"
+    r"尺寸\s*(?:使用|采用|均为)|(?:ALL\s*)?DIMENSIONS\s*(?:ARE\s*)?IN)"
+    r"\s*[:：]?\s*[(\[]?\s*(?P<unit>mm|millimeters?|毫米|cm|centimeters?|厘米|"
     r"inch(?:es)?|in(?!\s*[A-Za-z0-9_(\[])|英寸)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
-UNIT_LABEL_ONLY_RE = re.compile(
-    r"^(?:单位|尺寸单位|线性单位|UNITS?(?:\s+IN)?|TOLERANCES?)$",
+UNIT_LABEL_ONLY_RE = re.compile(rf"^{_LENGTH_UNIT_CELL_LABEL_RE}(?:\s+IN)?$", re.IGNORECASE)
+# 后置的适用范围不能冒充全图声明；通常的 UNLESS OTHERWISE NOTED 全图例外仍允许。
+_UNIT_LOCAL_SCOPE_RE = re.compile(
+    r"^[\s,;:.()\[\]]*(?:FOR\s+(?:REFERENCE|(?:THIS\s+)?(?:DETAIL|FIGURE|VIEW|SCALE))\b|"
+    r"(?:ON|IN)\s+(?:THIS\s+)?(?:DETAIL|FIGURE|VIEW)\b|REF(?:ERENCE)?\s+ONLY\b|"
+    r"仅供参考|仅用于|参考用)",
     re.IGNORECASE,
 )
 STANDALONE_UNIT_RE = re.compile(
@@ -873,71 +883,89 @@ def _unit_value_units(text: str) -> set[str]:
     return units
 
 
+def _paired_unit_cells(
+    label: dict[str, Any],
+    text_blocks: list[dict[str, Any]],
+    region_map: dict[str, str],
+    title_region_ids: set[str],
+):
+    """A literal label is required; pair only nearby cells with no intervening content."""
+    right = _block_right(label)
+    bottom = _block_bottom(label)
+    for candidate in text_blocks:
+        if candidate is label:
+            continue
+        text = str(candidate.get("text") or "").strip(" \t:：.")
+        units = _unit_value_units(text)
+        if not units:
+            continue
+        height = max(1.0, label["height"], candidate["height"])
+        horiz_gap = candidate["left"] - right
+        same_row = (
+            abs(candidate["top"] - label["top"]) <= max(ROW_TOLERANCE, 0.6 * height)
+            and candidate["left"] > label["left"]
+            and -0.25 * height <= horiz_gap <= min(RIGHT_VALUE_MAX_GAP, 4.0 * height)
+        )
+        label_region = region_map.get(label["block_id"])
+        below = (
+            label_region in title_region_ids and label_region == region_map.get(candidate["block_id"])
+            and 0 <= candidate["top"] - bottom <= min(NEXT_ROW_TOLERANCE, 1.5 * height)
+            and _horizontal_overlap(candidate, label)
+        )
+        intervenes = any(
+            other is not candidate and other is not label
+            and str(other.get("text") or "").strip()
+            and not _unit_value_units(str(other.get("text") or "").strip(" \t:：."))
+            and (
+                (same_row and right <= other["left"] < candidate["left"]
+                 and abs(other["top"] - label["top"]) <= max(ROW_TOLERANCE, 0.6 * height))
+                or (below and bottom <= other["top"] < candidate["top"]
+                    and _horizontal_overlap(other, label))
+            )
+            for other in text_blocks
+        )
+        if (same_row or below) and not intervenes:
+            yield units, candidate["block_id"]
+
+
+def _default_length_unit_evidence(
+    text_blocks: list[dict[str, Any]],
+    region_map: dict[str, str],
+    title_region_ids: set[str],
+) -> dict[str, Any]:
+    """Only sheet-wide written declarations or a matched unit-label cell have authority."""
+    found: dict[str, set[str]] = {}
+    for block in text_blocks:
+        text = str(block.get("text") or "").strip()
+        if not text:
+            continue
+        if UNIT_LABEL_ONLY_RE.fullmatch(text.strip(" \t:：.")):
+            for units, source_id in _paired_unit_cells(block, text_blocks, region_map, title_region_ids):
+                for unit in units:
+                    found.setdefault(unit, set()).update({block["block_id"], source_id})
+            continue
+        for match in EXPLICIT_UNIT_LINE_RE.finditer(text):
+            if _UNIT_LOCAL_SCOPE_RE.match(text[match.end():]):
+                continue
+            units = _chained_units_after(text, match.end())
+            units.add(LENGTH_UNIT_ALIASES[match.group("unit").lower()])
+            for unit in units:
+                refs = found.setdefault(unit, set())
+                if block.get("block_id"):
+                    refs.add(block["block_id"])
+    return {
+        "status": "declared" if len(found) == 1 else "conflicting" if found else "unknown",
+        "unit": next(iter(found)) if len(found) == 1 else None,
+        "source_block_ids": sorted({key for refs in found.values() for key in refs}),
+    }
+
+
 def _detect_default_length_unit(
     text_blocks: list[dict[str, Any]],
     region_map: dict[str, str],
     title_region_ids: set[str],
 ) -> str | None:
-    """从标题栏或显式单位说明识别整图默认线性单位；存在冲突（如 MM 与 INCH 并存）时不推断。"""
-
-    found_units: set[str] = set()
-    for block in text_blocks:
-        text = str(block.get("text") or "").strip()
-        if not text:
-            continue
-        stripped = text.strip(" \t:：.")
-        # 纯标签块（含「UNITS IN」）本身不含单位值，单位在相邻单元格里，
-        # 不能让末尾的 IN 被当成英寸缩写。
-        label_only = UNIT_LABEL_ONLY_RE.fullmatch(stripped) is not None
-        if not label_only:
-            for match in EXPLICIT_UNIT_LINE_RE.finditer(text):
-                # “Not all dimensions in …”或“Only tolerances in …”不能当作统一图面单位。
-                if re.search(r"\b(?:not|only|reference)\s*$", text[:match.start()], re.I):
-                    continue
-                canonical = LENGTH_UNIT_ALIASES.get(match.group("unit").lower())
-                if canonical:
-                    found_units.add(canonical)
-                # 同一行并列的单位（UNITS: MM / INCH）只取首个会漏判冲突，必须整段采集。
-                found_units.update(_chained_units_after(text, match.end()))
-
-        if (
-            region_map.get(block.get("block_id")) in title_region_ids
-            and STANDALONE_UNIT_RE.fullmatch(stripped)
-        ):
-            canonical = LENGTH_UNIT_ALIASES.get(stripped.lower())
-            if canonical:
-                found_units.add(canonical)
-
-        if label_only:
-            block_right = _block_right(block)
-            for candidate in text_blocks:
-                if candidate is block:
-                    continue
-                cand_text = str(candidate.get("text") or "").strip(" \t:：.")
-                chained_units = _unit_value_units(cand_text)
-                if not chained_units and not STANDALONE_UNIT_RE.fullmatch(cand_text):
-                    continue
-                same_row = (
-                    abs(candidate["top"] - block["top"]) <= ROW_TOLERANCE
-                    and candidate["left"] > block["left"]
-                    and candidate["left"] - block_right <= RIGHT_VALUE_MAX_GAP
-                )
-                delta_top = candidate["top"] - block["top"]
-                below_cell = 0 < delta_top <= NEXT_ROW_TOLERANCE and (
-                    abs(candidate["left"] - block["left"]) <= COLUMN_TOLERANCE
-                    or _horizontal_overlap(candidate, block)
-                )
-                if same_row or below_cell:
-                    if chained_units:
-                        found_units.update(chained_units)
-                        continue
-                    canonical = LENGTH_UNIT_ALIASES.get(cand_text.lower())
-                    if canonical:
-                        found_units.add(canonical)
-
-    if len(found_units) == 1:
-        return next(iter(found_units))
-    return None
+    return _default_length_unit_evidence(text_blocks, region_map, title_region_ids)["unit"]
 
 
 def _apply_default_units(
@@ -1234,9 +1262,8 @@ def parse_document(
         text_blocks, region_map, title_region_ids
     )
     note_indices, columns = _list_indices(text_blocks) if coordinate_space == ORIGINAL_PIXELS else (set(), [])
-    default_length_unit = _detect_default_length_unit(
-        text_blocks, region_map, title_region_ids
-    )
+    unit_evidence = _default_length_unit_evidence(text_blocks, region_map, title_region_ids)
+    default_length_unit = unit_evidence["unit"]
     # 分段查表值不参与尺寸提取、局部复识或跨块配对，原始块和区域仍供查看。
     chart_ids = set()
     if coordinate_space == ORIGINAL_PIXELS:
@@ -1409,6 +1436,7 @@ def parse_document(
         "fields": fields,
         "engineering_items": engineering_items,
         "default_length_unit": default_length_unit,
+        "default_length_unit_evidence": unit_evidence,
         "regions": regions,
         "region_meta": region_report["meta"],
         "tolerance_pairs": tolerance_report,

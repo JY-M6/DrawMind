@@ -41,7 +41,7 @@ def _sample_title_blocks() -> list[dict]:
         _block("b08", "Rev.", 2120, 1520, 60, 26),
         _block("b09", "Scale", 1780, 1609, 75, 26),
         _block("b10", "1:3", 1800, 1641, 50, 24),
-        _block("b11", "MM", 2051, 1674, 48, 24),
+        _block("b11", "UNITS: MM", 2051, 1674, 80, 24),
         _block("b12", "Sheet", 2140, 1609, 75, 26),
         _block("b13", "1/1", 2150, 1641, 45, 24),
         _block("b14", "Date 09/11/20", 1780, 1674, 150, 24),
@@ -105,7 +105,7 @@ def test_default_unit_propagation_and_conflict_guard():
     assert set(by_text) == {"174", "Ø19.5", "R5", "C2", "M6", "45°", "Ra3.2"}
 
     # 出现冲突单位（MM 与 INCH 并存）时不猜测单位
-    conflicting = [*blocks_with_mm, _block("u_conflict", "INCH", 2051, 1698, 60, 22)]
+    conflicting = [*blocks_with_mm, _block("u_conflict", "UNITS: INCH", 2051, 1698, 100, 22)]
     conflict_result = parse_document(
         conflicting, image_meta=CANVAS_META, coordinate_space="original_pixels"
     )
@@ -343,8 +343,8 @@ def test_split_unit_label_and_dual_value_cell_conflict():
 
     base = [
         _block("b01", "TOLERANCES", 1170, 1521, 140, 28),
-        # 图上另一处单单位来源，只有并列单元格也被采集时才会形成冲突
-        _block("b02", "MM", 1252, 1554, 48, 24),
+        # 图上另一处明确全图声明，只有并列单元格也被采集时才会形成冲突
+        _block("b02", "ALL DIMENSIONS IN MM", 1252, 1554, 200, 24),
         _block("b04", "Part Numer", 1376, 1609, 148, 28),
         _block("b05", "MGAALU-001001", 1483, 1641, 219, 28),
         _block("b09", "Scale", 1780, 1609, 75, 26),
@@ -448,7 +448,6 @@ def test_single_unit_and_unrelated_suffix_still_infer():
         # 数值、孤立分隔符与并列表头都不是第二种单位
         "UNITS: MM 0.5": "mm",
         "UNITS: MM /": "mm",
-        "TOLERANCES IN MM AND ANGLE ±2.0": "mm",
         # 裸 IN 只在行尾/分隔符前按英寸缩写处理，不能把单词 in 吃成单位
         "UNITS: MM, IN HOUSE": "mm",
         "UNITS: MM / IN ACCORDANCE": "mm",
